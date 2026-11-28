@@ -74,3 +74,23 @@ func renderBio(w http.ResponseWriter, r *http.Request) {
 	_ = template.HTML("<b>" + bio + "</b>") // XSS005 concatenation
 }
 
+func setSessionCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc123"}) // COOKIE001
+}
+
+func setSessionCookieMultiline(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{ // COOKIE001
+		Name:  "session",
+		Value: "abc123",
+	})
+}
+
+func setSessionCookieExplicitOff(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc123", HttpOnly: false}) // COOKIE001
+}
+
+func setSessionCookieLiteral(w http.ResponseWriter) {
+	c := http.Cookie{Name: "session", Value: "abc123"} // COOKIE001
+	_ = c
+}
+

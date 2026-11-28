@@ -75,3 +75,18 @@ func renderStatic() {
 	_ = template.HTML(`<i>fixed markup</i>`)
 }
 
+func setSessionCookieSecure(w http.ResponseWriter) {
+	// COOKIE001-safe: HttpOnly set
+	http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc123", HttpOnly: true, Secure: true})
+}
+
+func setSessionCookieSecureMultiline(w http.ResponseWriter) {
+	// COOKIE001-safe: HttpOnly on a following line of the literal
+	http.SetCookie(w, &http.Cookie{
+		Name:     "session",
+		Value:    "abc123",
+		HttpOnly: true,
+		Secure:   true,
+	})
+}
+
