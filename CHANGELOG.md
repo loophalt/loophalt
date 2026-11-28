@@ -19,6 +19,11 @@ All notable changes to Loophole are documented here.
 
 ### Taint & coverage
 
+- **COOKIE001 (Go)** — `http.SetCookie()` calls and `http.Cookie{...}`
+  literals without `HttpOnly: true` are now flagged (fixes #77):
+  multi-line literals are collected before judging, `HttpOnly: false`
+  is reported as explicitly off, and `HttpOnly: true` stays clean.
+
 - **DESER001 (PHP)** — `unserialize()` is now taint-aware (fixes #10):
   input from a request superglobal (`$_GET`/`$_POST`/`$_REQUEST`/
   `$_COOKIE`/`$_FILES`, `php://input`) or a variable assigned from one

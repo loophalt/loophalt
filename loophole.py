@@ -482,6 +482,41 @@ def _iter_call_args(lines, start_line, func_pat):
             yield text[start:]  # unterminated; return what we have
 
 
+def _iter_brace_block(lines, start_line, pat):
+    """Yield the text inside every pat{ ... } block starting on
+    start_line (1-based), collecting across physical lines until the
+    braces balance. String-aware (double-quoted, raw backtick and
+    rune literals). Used for Go struct literals such as http.Cookie{...}.
+    """
+    text = "\n".join(lines[start_line - 1:])
+    first_line = lines[start_line - 1]
+    for m in re.finditer(pat + r"\s*\{", first_line):
+        start = m.end()  # just after '{'; same offset in joined text
+        depth = 1
+        in_str = None
+        i = start
+        while i < len(text):
+            ch = text[i]
+            if in_str:
+                if ch == "\\":
+                    i += 2
+                    continue
+                if ch == in_str:
+                    in_str = None
+            elif ch in "\"'`":
+                in_str = ch
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    yield text[start:i]
+                    break
+            i += 1
+        else:
+            yield text[start:]  # unterminated; return what we have
+
+
 def find_formatted_vars(lines, lang):
     """Variables assigned a dynamically-built string.
 
@@ -2475,12 +2510,33 @@ _COOKIE_FIX = ("Set HttpOnly, Secure and SameSite on session cookies: "
                "sameSite: 'lax' }) / set_cookie(..., httponly=True, "
                "secure=True, samesite='Lax') / setcookie(..., "
                "['httponly' => true, 'secure' => true, "
-               "'samesite' => 'Lax']).")
+               "'samesite' => 'Lax']) / http.SetCookie(w, &http.Cookie{"
+               "HttpOnly: true, Secure: true, SameSite: "
+               "http.SameSiteLaxMode}).")
 
 
 def rule_COOKIE001(ctx):
     """Cookies set without HttpOnly (explicit off, or not mentioned)."""
     out = []
+    if ctx.lang == "go":
+        # Go: http.Cookie struct literals (including multi-line ones,
+        # and ones nested inside http.SetCookie calls). A literal that
+        # sets HttpOnly to true stays silent; an explicit false is left
+        # to the generic check below so it is flagged exactly once. A
+        # SetCookie call passed a pre-built variable cannot be judged
+        # from the call site, so it is not flagged here.
+        for i, line in enumerate(ctx.lines, 1):
+            if not re.search(r"\bhttp\.Cookie\s*\{", line):
+                continue
+            for body in _iter_brace_block(ctx.lines, i, r"\bhttp\.Cookie"):
+                if re.search(r"(?i)httponly\s*:\s*true\b", body):
+                    continue
+                if re.search(r"(?i)httponly\s*:\s*false\b", body):
+                    continue
+                out.append(ctx.hit(
+                    "COOKIE001", "medium",
+                    "Go cookie set without HttpOnly flag", i,
+                    _COOKIE_WHY, _COOKIE_FIX))
     for i, line in enumerate(ctx.lines, 1):
         low = line.lower()
         if ctx.lang == "py" and re.search(
@@ -2975,7 +3031,7 @@ RULES = [
     ("LDAP001", ("js", "py", "php"), rule_LDAP001),
     ("HDR001", ("js", "py"), rule_HDR001),
     ("SSTI001", ("js", "py", "go", "php"), rule_SSTI001),
-    ("COOKIE001", ("js", "py", "php"), rule_COOKIE001),
+    ("COOKIE001", ("js", "py", "go", "php"), rule_COOKIE001),
     ("RAND004", ("php",), rule_RAND004),
     ("TLS003", ("js", "py", "php"), rule_TLS003),
     ("TLS004", ("go",), rule_TLS004),
