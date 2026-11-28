@@ -4,6 +4,7 @@ const { exec } = require('child_process');
 const jwt = require('jsonwebtoken');
 
 const API_KEY = "sk-live-9f2k4m7q8w3e5r6t7y2u9i4o6p1"; // SEC001
+const password = "s3cr3t-p@ssw0rd-2024"; // SEC002
 const app = express();
 
 app.get('/search', (req, res) => {
@@ -76,6 +77,9 @@ function renderBio(bio) {
 }
 
 // --- 2026 expansion: new-rule coverage ---
+const serialize = require('node-serialize');
+const restored = serialize.unserialize(req.body.payload); // DESER001
+
 const _ = require('lodash');
 _.merge({}, req.body); // PROTO001
 
@@ -109,9 +113,19 @@ const tlsOpts = { minVersion: 'TLSv1.1' }; // TLS002
 const crypto2 = require('crypto');
 const ecbCipher = crypto2.createCipheriv('aes-256-ecb', key, null); // CRY005
 
+function hashPassword(password) {
+  return crypto2.createHash('md5').update(password).digest('hex'); // CRY001 password hash
+}
+
 const ldapClient = require('ldapjs').createClient({ url: 'ldap://dc' });
 app.post('/directory', (req, res) => {
   ldapClient.search('dc=example,dc=com', { filter: `(uid=${req.body.user})` }, () => {}); // LDAP001
+});
+app.get('/timer', (req, res) => {
+  const x = req.query.code;
+  setTimeout(req.query.code, 100); // EVAL002 (tainted)
+  setTimeout("run(" + x + ")", 10); // EVAL002 (dynamic)
+  res.send('ok');
 });
 
 // --- #102: Koa (ctx.*) and Fastify / full-name `request` taint sources ---
