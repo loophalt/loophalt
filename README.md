@@ -16,13 +16,42 @@ python3 loophole.py scan ./src
 loophole scan ./src
 ```
 
+## Install
+
+```bash
+pipx install git+https://github.com/rootsiemen/loophole.git
+```
+
+Or from a checkout, inside a virtual environment:
+
+```bash
+pipx install .
+# or
+pip install .
+```
+
+That puts a `loophole` command on your PATH:
+
+```bash
+loophole scan ./src
+```
+
+No dependencies, no setup — and the single-file script keeps working
+exactly as before:
+
+```bash
+python3 loophole.py scan ./src
+```
+
+Requires Python 3.10+.
+
 ## Why another scanner?
 
 Most scanners are either heavyweight SaaS products or regex grep-scripts with
 noisy output. Loophole sits in the middle:
 
 - **Single file, stdlib only** — no install, no dependencies, runs anywhere
-  Python 3.8+ exists. Drop it into CI in seconds.
+  Python 3.10+ exists. Drop it into CI in seconds.
 - **Taint-aware (v1)** — it doesn't just pattern-match sinks; it tracks
   variables assigned from request/user input (`req.query`, `request.args`,
   `$_GET`, `r.URL.Query()`, …) and flags when they *flow* into dangerous
@@ -343,6 +372,7 @@ file/line, the code snippet, why it matters and the fix.
 ```
 loophole/
 ├── loophole.py            # the scanner (single file, stdlib only)
+├── pyproject.toml         # pip/pipx packaging: pip install . / pipx install .
 ├── Dockerfile               # container image: python:3.12-slim, non-root, stdlib only
 ├── loophole                # shell wrapper: loophole scan <path>
 ├── README.md
@@ -366,3 +396,4 @@ clean (exit 0).
 ## License
 
 MIT — see `LICENSE`. Loophole is free and non-commercial: no paid tiers, no telemetry, no usage restrictions beyond the MIT terms.
+
