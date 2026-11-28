@@ -3310,10 +3310,43 @@ def _count_scannable(path):
     return n
 
 
-def scan_file(path, config=None):
+DEFAULT_MAX_SIZE_KB = 1024
+BINARY_SNIFF_BYTES = 8192
+
+
+def _skip_reason(path, max_size_kb=None):
+    """Why a file must be skipped without being read, or None.
+
+    "binary" when the first chunk contains a NUL byte (the standard
+    binary heuristic); "oversized" when the file is larger than
+    max_size_kb kilobytes. max_size_kb defaults to
+    DEFAULT_MAX_SIZE_KB; 0 (or a negative value) disables the size
+    cap. A file that cannot be statted or read is not skipped here —
+    the normal read path handles it.
+    """
+    if max_size_kb is None:
+        max_size_kb = DEFAULT_MAX_SIZE_KB
+    if max_size_kb > 0:
+        try:
+            if os.path.getsize(path) > max_size_kb * 1024:
+                return "oversized"
+        except OSError:
+            return None
+    try:
+        with open(path, "rb") as fh:
+            if b"\x00" in fh.read(BINARY_SNIFF_BYTES):
+                return "binary"
+    except OSError:
+        return None
+    return None
+
+
+def scan_file(path, config=None, max_size_kb=None):
     """Scan one file. Returns a list of Findings."""
     lang = detect_lang(path)
     if not lang:
+        return []
+    if _skip_reason(path, max_size_kb) is not None:
         return []
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
@@ -3342,19 +3375,25 @@ def scan_file(path, config=None):
     return findings
 
 
-def iter_source_files(root, excludes, ignore_patterns=None, stats=None):
+def iter_source_files(root, excludes, ignore_patterns=None, stats=None,
+                      max_size_kb=None):
     """Yield scannable files under root. Directory names in `excludes`
     (plus the built-ins) are pruned; file paths matching an exclude
     glob are skipped. Patterns from .loopholeignore are applied the
     same way — ignored directories are pruned and their scannable
     files counted in stats["ignored"], ignored files are skipped and
-    counted too.
+    counted too. Binary and oversized files (see _skip_reason) are
+    skipped as well and counted in stats["skipped"].
     """
     excluded = set(DEFAULT_EXCLUDES) | set(excludes or [])
     ignore_patterns = ignore_patterns or []
     if os.path.isfile(root):
         if detect_lang(root):
-            yield root
+            if _skip_reason(root, max_size_kb) is not None:
+                if stats is not None:
+                    stats["skipped"] = stats.get("skipped", 0) + 1
+            else:
+                yield root
         return
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = os.path.relpath(dirpath, root)
@@ -3381,6 +3420,10 @@ def iter_source_files(root, excludes, ignore_patterns=None, stats=None):
             if ignore_patterns and ignore_match(rel, ignore_patterns):
                 if stats is not None:
                     stats["ignored"] += 1
+                continue
+            if _skip_reason(p, max_size_kb) is not None:
+                if stats is not None:
+                    stats["skipped"] = stats.get("skipped", 0) + 1
                 continue
             yield p
 
@@ -3481,9 +3524,11 @@ def _dedupe_findings(findings):
 
 
 def scan_path(root, excludes, config=None, ignore_patterns=None,
-              cache_path=None, stats=None):
+              cache_path=None, stats=None, max_size_kb=None):
     """Scan root; returns (findings, ignored_count). --exclude and
-    config 'exclude' combine with .loopholeignore patterns.
+    config 'exclude' combine with .loopholeignore patterns. Binary
+    and oversized files are skipped (see _skip_reason) and counted in
+    stats["skipped"]; max_size_kb caps file size in KB (0 disables).
 
     With cache_path, repeat scans reuse stored findings for files whose
     fingerprint (size + mtime + content hash) is unchanged; anything
@@ -3500,6 +3545,7 @@ def scan_path(root, excludes, config=None, ignore_patterns=None,
     if stats is None:
         stats = {"ignored": 0}
     stats.setdefault("ignored", 0)
+    stats.setdefault("skipped", 0)
     cache = {}
     config_hash = None
     cache_abs = os.path.abspath(cache_path) if cache_path else None
@@ -3510,7 +3556,7 @@ def scan_path(root, excludes, config=None, ignore_patterns=None,
     cached = 0
     scanned = 0
     for path in sorted(iter_source_files(root, excludes, ignore_patterns,
-                                         stats)):
+                                         stats, max_size_kb)):
         if cache_abs and os.path.abspath(path) == cache_abs:
             continue  # never scan the cache file itself
         scanned += 1
@@ -3641,7 +3687,7 @@ def print_annotations(findings, min_sev="medium"):
 # Output: JSON / SARIF
 # ---------------------------------------------------------------------------
 
-def write_json(findings, out_path, ignored=0, cached=0):
+def write_json(findings, out_path, ignored=0, cached=0, skipped=0):
     data = {
         "tool": "loophole",
         "version": VERSION,
@@ -3653,6 +3699,7 @@ def write_json(findings, out_path, ignored=0, cached=0):
     }
     data["summary"]["ignored"] = ignored
     data["summary"]["cached"] = cached
+    data["summary"]["skipped"] = skipped
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     return out_path
@@ -4049,6 +4096,9 @@ def build_parser():
     s.add_argument("--cache", metavar="FILE",
                    help="opt-in incremental cache file: repeat scans "
                         "reuse findings for unchanged files (see README)")
+    s.add_argument("--max-size", type=int, default=1024, metavar="KB",
+                   help="skip files larger than this many KB "
+                        "(default: 1024); 0 disables the cap")
     s.add_argument("--rules", action="store_true",
                    help="list all rule IDs and exit")
     s.add_argument("--explain", metavar="RULEID",
@@ -4086,8 +4136,10 @@ def main(argv=None):
     stats = {}
     findings, ignored = scan_path(args.path, excludes, config,
                                   ignore_patterns,
-                                  cache_path=args.cache, stats=stats)
+                                  cache_path=args.cache, stats=stats,
+                                  max_size_kb=args.max_size)
     cached = stats.get("cached", 0)
+    skipped = stats.get("skipped", 0)
 
     if stats.get("scanned", 0) == 0:
         print(f"loophole: warning: scanned 0 files under {args.path} "
@@ -4114,12 +4166,16 @@ def main(argv=None):
         print_report(findings, color, args.severity)
     if ignored:
         print(color.dim(f"{ignored} file(s) skipped by .loopholeignore"))
+    if skipped:
+        print(color.dim(f"{skipped} file(s) skipped (binary or over "
+                        f"--max-size {args.max_size} KB)"))
     if args.cache:
         print(color.dim(f"{cached} file(s) served from cache "
                         f"({args.cache})"))
 
     if args.json_out:
-        write_json(findings, args.json_out, ignored, cached=cached)
+        write_json(findings, args.json_out, ignored, cached=cached,
+                   skipped=skipped)
         print(f"JSON report: {args.json_out}")
     if args.sarif_out:
         write_sarif(findings, args.sarif_out)

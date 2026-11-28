@@ -1449,6 +1449,138 @@ class TestPrecommit(unittest.TestCase):
                          + proc.stdout)
 
 
+class TestSkipBinaryAndOversized(unittest.TestCase):
+    """Issue #49: binary and oversized files are skipped before any
+    rule runs over them — no findings from them, and the skips are
+    counted separately from the .loopholeignore tally."""
+
+    SECRET = "sk-live-" + "abcdef1234567890"
+
+    def _tree(self, d):
+        """Fixture dir: one vulnerable file, one binary file with a
+        .py extension hiding a secret, one oversized text file
+        carrying the same secret."""
+        with open(os.path.join(d, "app.py"), "w") as fh:
+            fh.write('API_KEY = "' + self.SECRET + '"\n')
+        with open(os.path.join(d, "binary.py"), "wb") as fh:
+            fh.write(b"\x00\x01\x02\xff" +
+                     ('API_KEY = "' + self.SECRET + '"\n').encode())
+        with open(os.path.join(d, "bundle.py"), "w") as fh:
+            fh.write("# " + "x" * 1024 + "\n")
+            fh.write('API_KEY = "' + self.SECRET + '"\n')
+            fh.write("y = 1\n" * 2048)
+
+    def test_binary_and_oversized_files_skipped(self):
+        """A fixture directory with a binary .py file and an oversized
+        text file scans quickly, reports both skips, and produces zero
+        findings from them; the normal file still fires."""
+        with tempfile.TemporaryDirectory() as d:
+            self._tree(d)
+            code, data = scan_json(d, "--max-size", "1")
+            paths = {f["path"] for f in data["findings"]}
+            self.assertTrue(any(p.endswith("app.py") for p in paths),
+                            "app.py findings missing")
+            self.assertFalse(
+                any("binary.py" in p or "bundle.py" in p for p in paths),
+                f"skipped files still scanned: {sorted(paths)}")
+            self.assertEqual(data["summary"]["skipped"], 2,
+                             "JSON summary should count the 2 skipped "
+                             "files")
+            self.assertEqual(code, 1,
+                             "app.py finding should still exit 1")
+            proc, _ = run_scan_full(d, "--max-size", "1")
+            self.assertIn("skipped", proc.stdout,
+                          "terminal should report the skipped files")
+
+    def test_max_size_zero_disables_cap(self):
+        """--max-size 0 disables the size cap: the oversized file is
+        scanned again, while the binary file stays skipped."""
+        with tempfile.TemporaryDirectory() as d:
+            self._tree(d)
+            code, data = scan_json(d, "--max-size", "0")
+            paths = {f["path"] for f in data["findings"]}
+            self.assertTrue(any(p.endswith("bundle.py") for p in paths),
+                            "--max-size 0 should scan the oversized file")
+            self.assertFalse(any("binary.py" in p for p in paths),
+                             "binary file must stay skipped with "
+                             "--max-size 0")
+            self.assertEqual(data["summary"]["skipped"], 1,
+                             "only the binary file should be skipped")
+
+    def test_binary_file_as_scan_target(self):
+        """A binary file passed directly as the scan target yields no
+        findings, exits 0 and is counted as skipped."""
+        with tempfile.TemporaryDirectory() as d:
+            target = os.path.join(d, "binary.py")
+            with open(target, "wb") as fh:
+                fh.write(b"\x00\x01" +
+                         ('API_KEY = "' + self.SECRET + '"\n').encode())
+            proc, data = run_scan_full(target)
+            self.assertEqual(data["findings"], [],
+                             "binary file scanned directly must yield "
+                             "nothing")
+            self.assertEqual(data["summary"]["skipped"], 1,
+                             "direct binary target should be counted")
+            self.assertEqual(proc.returncode, 0)
+            self.assertIn("skipped", proc.stdout,
+                          "terminal should report the skipped file")
+
+    def test_skip_reason_and_scan_file(self):
+        """_skip_reason classifies binary / oversized / clean files,
+        and scan_file honours it (including the default 1024 KB cap
+        and --max-size 0 disabling it)."""
+        sys.path.insert(0, ROOT)
+        import loophole
+        with tempfile.TemporaryDirectory() as d:
+            clean = os.path.join(d, "clean.py")
+            with open(clean, "w") as fh:
+                fh.write('API_KEY = "' + self.SECRET + '"\n')
+            self.assertIsNone(loophole._skip_reason(clean),
+                              "clean file must not be skipped")
+            self.assertTrue(
+                any(f.rule_id == "SEC001"
+                    for f in loophole.scan_file(clean)),
+                "clean file should still be scanned")
+            binary = os.path.join(d, "binary.py")
+            with open(binary, "wb") as fh:
+                fh.write(b"\x00" + b"junk" * 100)
+            self.assertEqual(loophole._skip_reason(binary), "binary")
+            self.assertEqual(loophole.scan_file(binary), [],
+                             "scan_file must not read binary files")
+            big = os.path.join(d, "big.py")
+            with open(big, "w") as fh:
+                fh.write("x = 1\n" * 600)  # ~3.6 KB
+            self.assertEqual(loophole._skip_reason(big, 1), "oversized")
+            self.assertIsNone(loophole._skip_reason(big, 0),
+                              "--max-size 0 must disable the cap")
+            self.assertIsNone(
+                loophole._skip_reason(big),
+                "default cap (1024 KB) must not skip a 3.6 KB file")
+            self.assertEqual(loophole.scan_file(big, max_size_kb=1), [],
+                             "scan_file must honor max_size_kb")
+
+    def test_scan_path_counts_skipped(self):
+        """scan_path exposes the skip count in stats["skipped"] while
+        the ignored count stays separate."""
+        sys.path.insert(0, ROOT)
+        import loophole
+        with tempfile.TemporaryDirectory() as d:
+            self._tree(d)
+            stats = {}
+            findings, ignored = loophole.scan_path(
+                d, [], stats=stats, max_size_kb=1)
+            self.assertEqual(stats.get("skipped"), 2,
+                             "scan_path stats should count both skips")
+            self.assertEqual(ignored, 0,
+                             "no .loopholeignore skips in this fixture")
+            paths = {f.path for f in findings}
+            self.assertTrue(any(p.endswith("app.py") for p in paths),
+                            "app.py findings missing from scan_path")
+            self.assertFalse(
+                any("binary.py" in p or "bundle.py" in p for p in paths),
+                f"skipped files still scanned: {sorted(paths)}")
+
+
 class TestCache(unittest.TestCase):
     """--cache: cold cache, warm cache, invalidation on file change,
     stale-version fallback, and baseline filtering after retrieval."""

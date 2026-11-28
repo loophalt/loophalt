@@ -433,6 +433,28 @@ directories, and the count appears as `ignored` in the JSON summary
 `exclude` keep working and combine with the ignore file. Removing
 `.loopholeignore` restores the skipped findings.
 
+## Skipping binary and oversized files (`--max-size`)
+
+A mis-named binary or a multi-MB single-line bundle that carries a
+known extension is never worth regexing all 62 rules over. Loophole
+skips such files before reading them:
+
+- **Binary sniff:** a file whose first 8 KB contain a NUL byte is
+  skipped — the standard binary heuristic.
+- **Size guard:** `--max-size KB` skips files larger than that many
+  kilobytes (default: 1024, i.e. 1 MB). `--max-size 0` disables the
+  cap.
+
+```bash
+python3 loophole.py scan ./src --max-size 512
+```
+
+Skipped files are counted under their own counter, separate from the
+`.loopholeignore` tally: the count appears as `skipped` in the JSON
+summary (`summary.skipped`) and on the terminal. Nothing else
+changes — directory pruning and per-file rule execution stay exactly
+the same.
+
 ## Baseline
 
 Adopting a scanner on an existing codebase usually means a wall of

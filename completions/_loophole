@@ -48,6 +48,7 @@ _loophole() {
                 '--junit[also write a JUnit XML report]:JUnit file:_files' \
                 '--gitlab[also write a GitLab SAST report]:GitLab SAST file:_files' \
                 '--cache[opt-in incremental cache file]:cache file:_files' \
+                '--max-size[skip files larger than this many KB]:KB:' \
                 '--rules[list all rule IDs and exit]' \
                 '--explain[show detail for one rule ID and exit]:rule ID:_loophole_rule_ids'
             ;;
