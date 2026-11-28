@@ -154,6 +154,71 @@ class TestFixtures(unittest.TestCase):
                     bad.append((rule_id, lang, repr(exc)))
         self.assertFalse(bad, f"rules crashed: {bad}")
 
+    def test_js_koa_fastify_taint(self):
+        """JS taint sources (issue #102): Koa ctx.* and Fastify / full-name
+        `request` objects must taint like req.* does — through variables,
+        destructuring and direct use — while lookalikes (myrequest.*,
+        ctx.body, the *response* body) stay untainted."""
+        sys.path.insert(0, ROOT)
+        import loophole
+        src = (
+            "// Koa + Fastify taint sources (issue #102)\n"          # 1
+            "const targetUrl = ctx.query.url;\n"                    # 2
+            "fetch(targetUrl);\n"                                   # 3 SSRF001
+            "const { id } = ctx.query;\n"                           # 4
+            "db.query(\"SELECT * FROM users WHERE id = '\" + id + \"'\");\n"  # 5 SQLI001
+            "const payload = ctx.request.body;\n"                   # 6
+            "db.query(`SELECT * FROM items WHERE label = '${payload.title}'`);\n"  # 7 SQLI001
+            "const host = ctx.get('X-Forwarded-Host');\n"          # 8
+            "fetch(host + '/ping');\n"                          # 9 SSRF001
+            "const itemId = request.query.id;\n"                   # 10
+            "db.query(\"SELECT * FROM items WHERE sku = '\" + itemId + \"'\");\n"  # 11 SQLI001
+            "const { term } = request.query;\n"                    # 12
+            "db.query(`SELECT * FROM items WHERE label LIKE '%${term}%'`);\n"  # 13 SQLI001
+            "fetch(request.query.url);\n"                           # 14 SSRF001
+            "const safe = myrequest.query.x;\n"                    # 15
+            "fetch(safe);\n"                                       # 16 silent
+            "const out = ctx.body;\n"                              # 17
+            "fetch(out);\n"                                        # 18 silent
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".js", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophole.scan_file(path)
+            ssrf = {f.line: f for f in findings
+                    if f.rule_id == "SSRF001"}
+            sqli = {f.line: f for f in findings
+                    if f.rule_id == "SQLI001"}
+            for ln in (3, 9, 14):
+                self.assertIn(ln, ssrf,
+                              f"line {ln}: SSRF001 not flagged")
+                self.assertTrue(ssrf[ln].taint,
+                                f"line {ln}: SSRF001 should carry a "
+                                "taint flow note")
+            self.assertIn("ctx.query", ssrf[3].taint)
+            self.assertIn("targetUrl", ssrf[3].taint)
+            self.assertIn("ctx.get", ssrf[9].taint)
+            self.assertIn("request.query", ssrf[14].taint)
+            for ln in (5, 7, 11, 13):
+                self.assertIn(ln, sqli,
+                              f"line {ln}: SQLI001 not flagged")
+                self.assertTrue(sqli[ln].taint,
+                                f"line {ln}: SQLI001 should carry a "
+                                "taint flow note")
+            self.assertIn("ctx.query", sqli[5].taint)
+            self.assertIn("id", sqli[5].taint)
+            self.assertIn("ctx.request.body", sqli[7].taint)
+            self.assertIn("request.query", sqli[11].taint)
+            self.assertIn("itemId", sqli[11].taint)
+            self.assertIn("term", sqli[13].taint)
+            for ln in (16, 18):
+                self.assertNotIn(ln, ssrf,
+                                 f"line {ln}: untainted fetch flagged")
+        finally:
+            os.unlink(path)
+
     def test_inline_suppression(self):
         sys.path.insert(0, ROOT)
         import loophole

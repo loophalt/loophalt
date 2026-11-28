@@ -184,6 +184,15 @@ TAINT_SOURCES = {
     # JS/TS: express-style request objects, CLI args
     "js": [
         r"req\.(query|body|params|headers|cookies)\b",
+        # Koa: input lives on ctx.query / ctx.params / ctx.request.body /
+        # ctx.request.query, and on ctx.get(...) for headers. Fastify and
+        # full-name Express code use `request` instead of `req`. The
+        # lookbehind keeps myrequest.query / myctx.query out, matching the
+        # Python table's careful lookbehinds from #6. (ctx.body is the
+        # *response* body in Koa, so it is deliberately not a source.)
+        r"(?<![A-Za-z0-9_$])ctx\.(query|params|request\.body|request\.query)\b",
+        r"(?<![A-Za-z0-9_$])ctx\.get\s*\(",
+        r"(?<![A-Za-z0-9_$])request\.(query|body|params|headers|cookies|raw)\b",
         r"process\.argv\b",
         r"location\.search\b",
         r"new\s+URLSearchParams\b",

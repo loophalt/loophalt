@@ -225,8 +225,11 @@ path (when tracked), *why it matters*, and a *fix suggestion*.
 Loophole performs lightweight intra-file taint analysis:
 
 1. **Sources** — assignments from `req.query` / `req.body` / `req.params`,
-   `request.args` / `request.form`, `$_GET` / `$_POST` / `$_REQUEST` /
-   `$_COOKIE`, `r.URL.Query()`, `os.Args`, and friends mark a variable tainted.
+   `ctx.query` / `ctx.params` / `ctx.request.body` / `ctx.get(...)` (Koa),
+   `request.query` / `request.body` / `request.params` (Fastify and
+   full-name Express handlers), `request.args` / `request.form`,
+   `$_GET` / `$_POST` / `$_REQUEST` / `$_COOKIE`, `r.URL.Query()`,
+   `os.Args`, and friends mark a variable tainted.
 2. **Direct sources** — `query($_GET['id'])` (no intermediate variable) is
    caught too.
 3. **Formatted strings** — variables holding interpolated SQL/HTML

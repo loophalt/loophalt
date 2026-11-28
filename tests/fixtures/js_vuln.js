@@ -113,3 +113,39 @@ const ldapClient = require('ldapjs').createClient({ url: 'ldap://dc' });
 app.post('/directory', (req, res) => {
   ldapClient.search('dc=example,dc=com', { filter: `(uid=${req.body.user})` }, () => {}); // LDAP001
 });
+
+// --- #102: Koa (ctx.*) and Fastify / full-name `request` taint sources ---
+// (Fixture comments deliberately avoid naming source patterns: the
+// scanner's plain `x = ...` matcher also sees `=` inside SQL strings,
+// so a pattern-named comment would re-taint unrelated variables.)
+const Koa = require('koa');
+const koaApp = new Koa();
+koaApp.use(async (ctx) => {
+  const targetUrl = ctx.query.url;
+  fetch(targetUrl); // SSRF001 (Koa source tainted)
+});
+koaApp.use(async (ctx) => {
+  const { id } = ctx.query;
+  db.query("SELECT * FROM users WHERE id = '" + id + "'"); // SQLI001 (destructured Koa source)
+});
+koaApp.use(async (ctx) => {
+  const payload = ctx.request.body;
+  db.query(`SELECT * FROM items WHERE label = '${payload.title}'`); // SQLI001 (Koa request body)
+});
+koaApp.use(async (ctx) => {
+  const host = ctx.get('X-Forwarded-Host');
+  fetch(host + '/ping'); // SSRF001 (Koa header source)
+});
+
+const fastify = require('fastify')();
+fastify.get('/item', async (request, reply) => {
+  const itemId = request.query.id;
+  db.query("SELECT * FROM items WHERE sku = '" + itemId + "'"); // SQLI001 (Fastify source)
+});
+fastify.get('/search', async (request, reply) => {
+  const { term } = request.query;
+  db.query(`SELECT * FROM items WHERE label LIKE '%${term}%'`); // SQLI001 (destructured source)
+});
+fastify.get('/go', async (request, reply) => {
+  fetch(request.query.url); // SSRF001 (direct source)
+});
