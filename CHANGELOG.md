@@ -71,6 +71,14 @@ All notable changes to Loophole are documented here.
 - **JUnit XML report (`--junit`)** — test-style XML output for CI
   dashboards (Jenkins, GitLab CI, Azure DevOps, CircleCI): one
   `<testsuite>` per scan, one `<testcase>` per finding.
+- **Parallel scanning (`--jobs N`, fixes #28)** — scan files in a
+  process pool (`--jobs 0` = one worker per CPU, default 1 =
+  sequential). Cache lookup, skip checks and report assembly stay in
+  the main process and findings are reassembled in scan order, so the
+  result is byte-identical to a sequential run at any job count; a
+  pool failure warns and falls back to a sequential scan. On a
+  synthetic 2,000-file tree the cold scan dropped from ~27 s to
+  ~21 s with `--jobs 4` on a 1.5-CPU cell.
 
 - **Exit-code threshold (`--fail-on`)** — choose the lowest finding
   severity that fails a scan: `critical`, `high` (default), or `medium`.

@@ -3485,6 +3485,76 @@ class TestMultipleScanPaths(unittest.TestCase):
                             "must not hide the finding")
 
 
+class TestParallelScan(unittest.TestCase):
+    """--jobs: parallel scans must be byte-identical to sequential
+    ones (issue #28) — same findings, same order, same summary counts,
+    same exit code — with or without --cache."""
+
+    def _scan_raw(self, path, *extra):
+        """Run the scanner, return (exit_code, raw JSON bytes)."""
+        with tempfile.NamedTemporaryFile(suffix=".json",
+                                         delete=False) as tmp:
+            out = tmp.name
+        try:
+            proc = subprocess.run(
+                [sys.executable, SCANNER, "scan", path,
+                 "--json", out, "--no-color"] + list(extra),
+                capture_output=True, text=True, cwd=ROOT)
+            with open(out, "rb") as fh:
+                return proc.returncode, fh.read()
+        finally:
+            os.unlink(out)
+
+    def test_jobs_output_byte_identical(self):
+        code1, raw1 = self._scan_raw(FIX)
+        code4, raw4 = self._scan_raw(FIX, "--jobs", "4")
+        code0, raw0 = self._scan_raw(FIX, "--jobs", "0")
+        self.assertEqual(code1, code4)
+        self.assertEqual(code1, code0)
+        self.assertEqual(raw1, raw4,
+                         "--jobs 4 JSON must be byte-identical to "
+                         "the sequential run")
+        self.assertEqual(raw1, raw0,
+                         "--jobs 0 JSON must be byte-identical to "
+                         "the sequential run")
+
+    def test_jobs_with_cache_byte_identical(self):
+        with tempfile.TemporaryDirectory() as d:
+            cache1 = os.path.join(d, "cache1.json")
+            cache4 = os.path.join(d, "cache4.json")
+            # Cold cache each way, then warm cache each way: the JSON
+            # must match the sequential run in both states.
+            _, cold1 = self._scan_raw(FIX, "--cache", cache1)
+            _, cold4 = self._scan_raw(FIX, "--jobs", "4",
+                                      "--cache", cache4)
+            self.assertEqual(cold1, cold4,
+                             "cold --cache run must match with --jobs 4")
+            _, warm1 = self._scan_raw(FIX, "--cache", cache1)
+            _, warm4 = self._scan_raw(FIX, "--jobs", "4",
+                                      "--cache", cache4)
+            self.assertEqual(warm1, warm4,
+                             "warm --cache run must match with --jobs 4")
+            data = json.loads(warm4)
+            self.assertGreater(data["summary"]["cached"], 0,
+                               "warm run should serve files from cache")
+
+    def test_jobs_single_file(self):
+        code, raw = self._scan_raw(os.path.join(FIX, "py_vuln.py"),
+                                   "--jobs", "4")
+        self.assertEqual(code, 1, "vulnerable file must exit 1")
+        data = json.loads(raw)
+        self.assertIn("SEC001", rule_ids(data["findings"]))
+
+    def test_jobs_invalid_value(self):
+        proc = subprocess.run(
+            [sys.executable, SCANNER, "scan", FIX,
+             "--jobs", "-1", "--no-color"],
+            capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(proc.returncode, 2,
+                         "a negative --jobs must be rejected")
+        self.assertIn("--jobs", proc.stderr)
+
+
 class TestShellCompletions(unittest.TestCase):
     """Shell completions stay in sync with the CLI (issue #52).
 

@@ -584,6 +584,37 @@ python3 loophole.py scan ./src --cache .loophole-cache.json
   mode; a corrupt or unreadable cache file is ignored and the scan
   falls back to a full scan of the affected files.
 
+## Parallel scanning (`--jobs`)
+
+Cold scans of a large tree run one file at a time by default. Spread
+the work across cores:
+
+```bash
+python3 loophole.py scan ./src --jobs 4
+python3 loophole.py scan ./src --jobs 0   # one worker per CPU
+```
+
+- `--jobs 1` (the default) is the current sequential behaviour;
+  `--jobs 0` means one worker per CPU.
+- The result is identical to a sequential run at any job count: same
+  findings, same order, same summary counts, same exit code — the
+  workers only scan files (per-file taint state is file-local by
+  design) while cache lookup, skip checks and report assembly stay in
+  the main process. The selftest scans the fixture tree with
+  `--jobs 1`, `--jobs 4` and `--jobs 0` and diffs the JSON output
+  byte-for-byte.
+- A pool failure never kills a scan: it warns on stderr and falls back
+  to a sequential scan. `--jobs` combines with `--cache` — cached files
+  are still served from the cache, only the files that need a fresh
+  scan go to the pool.
+- On a synthetic 2,000-file tree (9.8 MB of fixture copies) on this
+  machine — 4 vCPUs visible but a 1.5-CPU shared cell, so the gain is
+  capped by available cores — a cold scan dropped from ~27 s sequential
+  to ~21 s with `--jobs 4` (~1.25×), and `--jobs 0` matched
+  `--jobs 4`. On a machine with more free cores the gain scales with
+  the core count; small trees gain nothing and may even be slower from
+  pool start-up, so keep the default for them.
+
 ## HTML report
 
 ```bash

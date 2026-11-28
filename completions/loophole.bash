@@ -14,7 +14,7 @@ _loophole() {
     local -a flags=(
         -h --help
         --json --sarif --format --annotations --fix-dry --severity --fail-on --exclude --max-size --no-color
-        --config --baseline --write-baseline --html --junit --gitlab --cache
+        --config --baseline --write-baseline --html --junit --gitlab --cache --jobs
         --rules --explain
     )
     cur="${COMP_WORDS[COMP_CWORD]}"
