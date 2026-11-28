@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "loophole"
+dynamic = ["version"]
+description = "Zero-dependency static security scanner for JavaScript/TypeScript, Python, Go and PHP"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [
+    {name = "Muhamad Raza Haider"},
+]
+keywords = ["security", "static-analysis", "scanner", "sast"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/rootsiemen/loophole"
+Repository = "https://github.com/rootsiemen/loophole"
+
+[project.scripts]
+loophole = "loophole:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "loophole.VERSION"}
+
+[tool.setuptools]
+py-modules = ["loophole"]
