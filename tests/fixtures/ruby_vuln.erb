@@ -1,0 +1,6 @@
+<%# Fixture: vulnerable ERB (intentionally insecure — scanner must flag) %>
+<h1>Users</h1>
+<%= User.where("name = '#{params[:name]}'") %> <!-- SQLI005 -->
+<%= system(params[:cmd]) %> <!-- CMD005 -->
+<%= eval(params[:code]) %> <!-- EVAL001 -->
+<p><%= params[:name] %></p>

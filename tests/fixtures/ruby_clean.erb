@@ -1,0 +1,5 @@
+<%# Fixture: clean ERB — the scanner must report ZERO findings here. %>
+<h1>Users</h1>
+<%= User.where("id = ?", params[:id]) %>
+<%= User.where(id: params[:id]) %>
+<p><%= params[:name] %></p>

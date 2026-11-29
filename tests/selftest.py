@@ -268,6 +268,8 @@ EXPECTED = {
     "v2_vuln.php": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
                     "CMP001", "RAND004"},
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
+    "ruby_vuln.rb": {"SQLI005", "CMD005", "EVAL001", "DESER001", "RAND005"},
+    "ruby_vuln.erb": {"SQLI005", "CMD005", "EVAL001"},
 }
 
 # Same rules must fire for the alternate extensions as for their .php counterpart.
@@ -276,7 +278,7 @@ EXPECTED["php_vuln.phtml"] = EXPECTED["php_vuln.php"]
 CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_clean.py", "go_clean.go",
          "php_clean.php", "all_clean.js", "v2_clean.js", "v2_clean.py",
          "v2_clean.php", "v2_clean.go", "mktemp_clean.py",
-         "go_text_template_clean.go"]
+         "go_text_template_clean.go", "ruby_clean.rb", "ruby_clean.erb"]
 
 
 class TestFixtures(unittest.TestCase):
@@ -314,8 +316,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 65, "SARIF should list all 65 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 65,
+        self.assertEqual(len(rules), 68, "SARIF should list all 68 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 68,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -488,13 +490,13 @@ class TestFixtures(unittest.TestCase):
                     validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 65 rules with full
+        """A clean scan (0 results) still lists all 68 rules with full
         descriptions and help links (issue #7)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
         self.assertEqual(code, 0)
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
-        self.assertEqual(len(rules), 65)
+        self.assertEqual(len(rules), 68)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -569,7 +571,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("65 rules total", proc.stdout)
+        self.assertIn("68 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -590,8 +592,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 65,
-                         "--rules should list 65 rule IDs")
+        self.assertEqual(len(ids), 68,
+                         "--rules should list 68 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -1243,7 +1245,7 @@ class TestFixtures(unittest.TestCase):
              "languages": ["py"], "pattern": "x",
              "title": "x", "why": "x", "fix": "x"},
             {"id": "BADLANG", "severity": "high",
-             "languages": ["ruby"], "pattern": "x",
+             "languages": ["cobol"], "pattern": "x",
              "title": "x", "why": "x", "fix": "x"},
             "not an object",
         ]}

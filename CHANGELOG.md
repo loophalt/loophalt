@@ -4,7 +4,20 @@ All notable changes to Loophole are documented here.
 
 ## Unreleased
 
-### New rules (62 → 65)
+### New rules (62 → 68)
+
+- **Ruby support (fixes #23)** — `.rb` files and `.erb` templates are
+  now scanned as Ruby, with taint sources `params`, `cookies`,
+  `request.body`, `STDIN` and `gets`. New rules: **SQLI005** flags
+  string-interpolated `where` / `find_by_sql` (parameterized `?` /
+  `:name` placeholders and hash forms stay clean); **CMD005** flags
+  `system`, backticks, `exec` and `Open3` with dynamic commands
+  (all-literal calls stay clean); **RAND005** flags `rand()` for
+  tokens/secrets (`SecureRandom` stays clean). **EVAL001** now also
+  covers Ruby `eval()` / `instance_eval()`, and **DESER001** now flags
+  Ruby `Marshal.load` / `YAML.load` without `safe_load`. `#` comments
+  and sinks named inside string literals are ignored, so commented-out
+  sinks and messages stay silent.
 
 - **PATH003 (Python)** — flags `tempfile.mktemp()` and bare `mktemp()`
   when `tempfile` is imported (fixes #91): the returned name is not
