@@ -324,7 +324,8 @@ ASSIGN_PATTERNS = {
         r"(\$[A-Za-z_]\w*)\s*=\s*(.+)",
     ],
     "ruby": [
-        r"([A-Za-z_]\w*)\s*=\s*(.+)",
+        # @var / $var / @@var as well as bare names: @query = params[:q]
+        r"([@$]*[A-Za-z_]\w*)\s*=\s*(.+)",
     ],
 }
 
@@ -349,27 +350,144 @@ def _copy_assign(code, lang):
             continue  # `name = '...'` inside a string is not an assignment
         lhs, rhs = m.group(1), m.group(2)
         # avoid `==`, `!=`, `<=`, `>=` false matches
-        if re.match(r"[A-Za-z_$\w]*\s*[=!<>]=\s*", code[m.start():]):
+        if re.match(r"[@$]*[A-Za-z_]\w*\s*[=!<>]=\s*", code[m.start():]):
             return None
-        var = re.fullmatch(r"\s*(\$?[A-Za-z_$][\w$]*)\s*;?\s*", rhs)
+        var = re.fullmatch(r"\s*([@$]*[A-Za-z_$][\w$]*)\s*;?\s*", rhs)
         return (lhs, var.group(1)) if var else None
     return None
 
 
-def _strip_ruby_comment(line):
+def _ruby_has_interp(text):
+    """True if Ruby interpolation (#{...}, #@var, #$var) occurs in text.
+
+    Only interpolation inside a double-quoted string, a backtick
+    command, or a %x literal counts — or outside any string at all
+    (heredoc bodies). `#...` inside a single-quoted string is literal
+    text, not code, so it does not count.
+    """
+    in_str = None
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if in_str:
+            if ch == "\\":
+                i += 2
+                continue
+            if (in_str in ("\"", "`") and ch == "#"
+                    and i + 1 < len(text) and text[i + 1] in "{@$"):
+                return True
+            if ch == in_str:
+                in_str = None
+        elif ch in "\"'`":
+            in_str = ch
+        elif ch == "#" and i + 1 < len(text) and text[i + 1] in "{@$":
+            # Outside any string: a heredoc body (or %x literal).
+            return True
+        i += 1
+    return False
+
+
+def _ruby_pct_format(text):
+    """True if text builds a string with Ruby `%` formatting.
+
+    The quoted format string must carry a format directive (%s, %d,
+    %<name>s, ...) and be followed by the % operator, so a bare
+    `"50% off"` or a modulo use never counts.
+    """
+    return (re.search(r"%[sdifegxXobc<{]", text) is not None
+            and re.search(r"""['"]\s*%\s""", text) is not None)
+
+
+def _derived_assign(code, lang, tainted):
+    """(lhs, tainted_var) if `code` builds a value from a tainted var.
+
+    Ruby only: string concatenation (`"a" + name`), interpolation
+    (`"a #{name}"`, `"#@name"`) and `%` formatting (`"a %s" % name`)
+    carry taint into the assigned variable. A right-hand side that
+    calls a method (parens or not) is not counted — the call may
+    sanitize — and a plain copy is _copy_assign's job.
+    """
+    if lang != "ruby":
+        return None
+    for pat in ASSIGN_PATTERNS[lang]:
+        if "{" in pat:
+            continue
+        m = re.search(pat, code)
+        if not m:
+            continue
+        if not _ruby_pos_outside_string(code, m.start()):
+            continue  # `name = '...'` inside a string is not an assignment
+        lhs, rhs = m.group(1), m.group(2)
+        # avoid `==`, `!=`, `<=`, `>=` false matches
+        if re.match(r"[@$]*[A-Za-z_]\w*\s*[=!<>]=\s*", code[m.start():]):
+            return None
+        var = tainted_in_call(rhs, tainted)
+        if not var:
+            return None
+        if (_ruby_has_interp(rhs)
+                or re.search(r"""['"]\s*\+\s*|\+[\s]*['"]""", rhs)
+                or _ruby_pct_format(rhs)):
+            return lhs, var
+    return None
+
+
+def _ruby_pct_literal_start(line, i):
+    """(open, close, paired) if a %-literal starts at line[i], else None.
+
+    `%x{...}`, `%w[...]`, `%(...)` and friends: `%` plus an optional
+    letter, then a delimiter. `%` after a value (`"a" % b`, `x % 2`,
+    `a %= b`) is the modulo/format operator, not a literal, so the
+    character before `%` must not be a word char, quote, or closer.
+    """
+    if line[i] != "%":
+        return None
+    if i > 0 and (line[i - 1].isalnum() or line[i - 1] in "_)]}'\""):
+        return None
+    j = i + 1
+    if j < len(line) and line[j].isalpha():
+        j += 1
+    if j >= len(line) or line[j] not in "{[<>(!|/":
+        return None
+    pairs = {"{": "}", "[": "]", "(": ")", "<": ">"}
+    open_c = line[j]
+    if open_c in pairs:
+        return (open_c, pairs[open_c], True)
+    return (open_c, open_c, False)
+
+
+def _strip_ruby_comment_plain(line):
     """Remove a trailing Ruby `#` comment from one line.
 
     `#` inside a single/double-quoted string is literal (and `#{...}`
     inside a double-quoted string is interpolation, not a comment), and
-    `#` inside a backtick command is shell text — so the scan tracks
-    string state, with backticks counting as strings too; `\\` escapes
-    are honoured. Without this, a source or sink named only in a
-    comment could taint a variable or fire a rule.
+    `#` inside a backtick command or a %-literal such as `%x{...}` is
+    shell/text — so the scan tracks string state, with backticks
+    counting as strings too; `\\` escapes are honoured. Without this,
+    a source or sink named only in a comment could taint a variable or
+    fire a rule.
     """
     in_str = None
+    pct = None  # (open, close, depth) while inside a %-literal
     i = 0
     while i < len(line):
         ch = line[i]
+        if pct is not None:
+            open_c, close_c, depth = pct
+            if ch == "\\":
+                i += 2
+                continue
+            if depth is not None:
+                if ch == open_c:
+                    pct = (open_c, close_c, depth + 1)
+                elif ch == close_c:
+                    if depth == 1:
+                        pct = None
+                    else:
+                        pct = (open_c, close_c, depth - 1)
+            elif ch == close_c:
+                pct = None
+            i += 1
+            continue
         if in_str:
             if ch == "\\":
                 i += 2
@@ -378,10 +496,48 @@ def _strip_ruby_comment(line):
                 in_str = None
         elif ch in "\"'`":
             in_str = ch
+        elif ch == "%":
+            start = _ruby_pct_literal_start(line, i)
+            if start is not None:
+                open_c, close_c, paired = start
+                pct = (open_c, close_c, 1 if paired else None)
+                i += 1  # '%'
+                if i < len(line) and line[i].isalpha():
+                    i += 1  # %-letter (the `x` in %x)
+                i += 1  # opening delimiter (already counted in depth)
+                continue
         elif ch == "#":
             return line[:i]
         i += 1
     return line
+
+
+def _strip_ruby_comment(line):
+    """Remove a trailing Ruby `#` comment from one line.
+
+    In an ERB template the `#` in HTML text is not a comment, so on a
+    line with a `<% ... %>` block comments are stripped only inside
+    the Ruby blocks and the surrounding template text is preserved —
+    otherwise `Issue #<%= system(...) %>` would lose its sink.
+    """
+    if "<%" not in line or not _ruby_outside_string(
+            line, re.compile(r"<%")):
+        return _strip_ruby_comment_plain(line)
+    out = []
+    i = 0
+    while i < len(line):
+        j = line.find("<%", i)
+        if j == -1:
+            out.append(line[i:])
+            break
+        out.append(line[i:j])
+        k = line.find("%>", j + 2)
+        if k == -1:
+            out.append(_strip_ruby_comment_plain(line[j:]))
+            break
+        out.append(_strip_ruby_comment_plain(line[j:k + 2]))
+        i = k + 2
+    return "".join(out)
 
 
 def _code_line(line, lang):
@@ -397,37 +553,218 @@ def _code_line(line, lang):
     return line
 
 
+def _ruby_code_only(code):
+    """A copy of Ruby code with string-literal text blanked out.
+
+    Positions are preserved, so a regex match in the result lines up
+    with the same offset in the original. `#{...}`, `#@var` and
+    `#$var` interpolation contents are kept as code — they execute —
+    while the surrounding literal text is blanked, so a sink named
+    only in a string never matches. Backtick commands and `%x{...}`
+    are shell text and are blanked the same way, except for their
+    interpolation, which is Ruby code.
+    """
+    out = list(code)
+    n = len(code)
+    i = 0
+    in_str = None  # quote char while inside a quoted string
+    pct = None  # (open, close, depth) while inside a %-literal
+
+    def _blank_interp(j):
+        """Blank `#{...}` at code[j] ('#' at j); return index past `}`."""
+        depth = 1
+        k = j + 2
+        while k < n and depth:
+            if code[k] == "\\":
+                k += 2
+                continue
+            if code[k] == "{":
+                depth += 1
+            elif code[k] == "}":
+                depth -= 1
+            k += 1
+        out[j] = " "
+        out[j + 1] = " "
+        if k - 1 < n:
+            out[k - 1] = " "
+        return k
+
+    while i < n:
+        ch = code[i]
+        if pct is not None:
+            open_c, close_c, depth = pct
+            if ch == "\\":
+                out[i] = " "
+                if i + 1 < n:
+                    out[i + 1] = " "
+                i += 2
+                continue
+            if code[i] == "#" and i + 1 < n and code[i + 1] == "{":
+                # %x interpolation is Ruby code: keep its contents.
+                i = _blank_interp(i)
+                continue
+            if depth is not None:
+                if ch == open_c:
+                    out[i] = " "
+                    pct = (open_c, close_c, depth + 1)
+                elif ch == close_c:
+                    out[i] = " "
+                    pct = None if depth == 1 else (open_c, close_c, depth - 1)
+                else:
+                    out[i] = " "
+            elif ch == close_c:
+                out[i] = " "
+                pct = None
+            else:
+                out[i] = " "
+            i += 1
+            continue
+        if in_str:
+            if ch == "\\":
+                out[i] = " "
+                if i + 1 < n:
+                    out[i + 1] = " "
+                i += 2
+                continue
+            if (in_str in ("\"", "`") and ch == "#"
+                    and i + 1 < n and code[i + 1] == "{"):
+                i = _blank_interp(i)
+                continue
+            if (in_str in ("\"", "`") and ch == "#"
+                    and i + 1 < n and code[i + 1] in "@$"):
+                # #@var / #$var interpolation: keep the variable name.
+                out[i] = " "
+                j = i + 1
+                while j < n and (code[j].isalnum() or code[j] in "_@$"):
+                    j += 1
+                i = j
+                continue
+            if ch == in_str:
+                out[i] = " "
+                in_str = None
+            else:
+                out[i] = " "
+            i += 1
+            continue
+        if ch in "\"'`":
+            in_str = ch
+            out[i] = " "
+            i += 1
+            continue
+        if ch == "%":
+            start = _ruby_pct_literal_start(code, i)
+            if start is not None:
+                open_c, close_c, paired = start
+                pct = (open_c, close_c, 1 if paired else None)
+                out[i] = " "  # '%'
+                i += 1
+                # Blank the optional %-letter too (e.g. the `x` in %x),
+                # then the opening delimiter (already counted in depth).
+                if i < n and code[i].isalpha() and i + 1 < n \
+                        and code[i + 1] in "{[<>(!|/":
+                    out[i] = " "
+                    i += 1
+                if i < n:
+                    out[i] = " "
+                    i += 1
+                continue
+        i += 1
+    return "".join(out)
+
+
 def _ruby_outside_string(code, rx):
     """First `rx` match in Ruby code outside string literals, or None.
 
     Single/double-quoted strings (with `\\` escapes) and backtick
     commands are skipped, so a sink named inside a string literal —
     e.g. `msg = "call system(cmd) to debug"` — never matches. `#{...}`
-    interpolation stays inside its string, so only the code around it
-    is considered.
+    interpolation is executable code, so the expressions inside it are
+    searched too (a sink there is a real sink).
     """
-    in_str = None
+    blanked = _ruby_code_only(code)
     i = 0
-    n = len(code)
+    n = len(blanked)
     while i < n:
-        ch = code[i]
+        m = rx.match(blanked, i)
+        if m:
+            return m
+        i += 1
+    return None
+
+
+def _balanced_paren_args(text, open_idx):
+    """Argument text of the call whose `(` is at text[open_idx].
+
+    Parens are balanced across lines; parens inside string literals
+    do not count. Returns the text after `(` up to the matching `)`,
+    or the rest of the text when the call never closes.
+    """
+    depth = 1
+    in_str = None
+    i = open_idx + 1
+    start = i
+    while i < len(text):
+        ch = text[i]
         if in_str:
             if ch == "\\":
                 i += 2
                 continue
             if ch == in_str:
                 in_str = None
-            i += 1
-            continue
-        if ch in "\"'`":
+        elif ch in "\"'`":
             in_str = ch
-            i += 1
-            continue
-        m = rx.match(code, i)
-        if m:
-            return m
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start:i]
         i += 1
-    return None
+    return text[start:]
+
+
+def _ruby_iter_call_args(lines, start_line, func_pat):
+    """Yield the argument text of every func_pat call starting on
+    start_line (1-based), in order.
+
+    Paren calls may span lines — arguments are collected until the
+    parens balance. No-parentheses calls (`system cmd`, `eval code`,
+    `User.where query`) take the rest of the line. Calls inside string
+    literals are skipped; calls inside `#{...}` interpolation are
+    found, since that code executes. A match that is only a longer
+    name (`evaluator(` for `eval`) or an assignment (`system = ...`)
+    or a method definition (`def eval code`) is not a call.
+    """
+    first = _strip_ruby_comment(lines[start_line - 1])
+    blanked = _ruby_code_only(first)
+    text = "\n".join(_strip_ruby_comment(l) for l in lines[start_line - 1:])
+    rx = re.compile(func_pat)
+    for m in rx.finditer(blanked):
+        j = m.end()
+        if j < len(blanked) and (blanked[j].isalnum() or blanked[j] == "_"):
+            continue  # `evaluator(` is not `eval(`
+        while j < len(blanked) and blanked[j] in " \t":
+            j += 1
+        if j < len(blanked) and blanked[j] == "(":
+            yield _balanced_paren_args(text, j)
+            continue
+        # No-parentheses call: the rest of the line is the argument.
+        if re.search(r"\bdef\s*$", blanked[:m.start()]):
+            continue  # `def eval code` defines a method, it is not a call
+        rest = first[m.end():].strip()
+        rest_blanked = _ruby_code_only(rest)
+        cut = rest_blanked.find(";")
+        if cut != -1:
+            rest = rest[:cut].strip()
+        if not rest:
+            continue
+        if re.match(r"[=!<>+\-*/%&|^?,\.;]", rest):
+            continue  # `system = "ls"`, `where == 1`: not a call
+        if re.match(r"(if|unless|while|until|and|or|not)\b", rest):
+            continue  # bare `eval if x` has no argument at all
+        if rest.startswith("{") or re.match(r"do\b", rest):
+            continue  # a block, not an argument
+        yield rest
 
 
 def _ruby_call_args(code, func_pat):
@@ -435,13 +772,12 @@ def _ruby_call_args(code, func_pat):
 
     Like call_args(), but the call itself must sit in Ruby code, not
     inside a string literal (see _ruby_outside_string). Returns None
-    when no such call is found.
+    when no such call is found. No-parentheses calls are recognised
+    too, and a call inside `#{...}` interpolation counts.
     """
-    rx = re.compile(func_pat + r"\s*\(")
-    m = _ruby_outside_string(code, rx)
-    if not m:
-        return None
-    return call_args(code[m.start():], func_pat)
+    for args in _ruby_iter_call_args([code], 1, func_pat):
+        return args
+    return None
 
 
 def _ruby_pos_outside_string(code, pos):
@@ -499,6 +835,61 @@ def _ruby_backtick_spans(code):
     return spans
 
 
+def _ruby_percent_x_spans(code):
+    """`%x{...}` / `%x[...] / ...` command spans outside strings.
+
+    `%x` runs through the shell like backticks, so interpolation or a
+    tainted variable inside is command injection.
+    """
+    spans = []
+    in_str = None
+    i = 0
+    n = len(code)
+    while i < n:
+        ch = code[i]
+        if in_str:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch in "\"'`":
+            in_str = ch
+            i += 1
+            continue
+        if ch == "%" and i + 1 < n and code[i + 1] in "xX":
+            start = _ruby_pct_literal_start(code, i)
+            if start is not None:
+                open_c, close_c, paired = start
+                j = i + 2  # past `%x`
+                if paired:
+                    depth = 1
+                    j += 1  # past the opening delimiter
+                    while j < n and depth:
+                        if code[j] == "\\":
+                            j += 2
+                            continue
+                        if code[j] == open_c:
+                            depth += 1
+                        elif code[j] == close_c:
+                            depth -= 1
+                        j += 1
+                    spans.append(code[i:j])
+                    i = j
+                    continue
+                j += 1  # past the opening delimiter
+                k = code.find(close_c, j)
+                if k == -1:
+                    break
+                spans.append(code[i:k + 1])
+                i = k + 1
+                continue
+        i += 1
+    return spans
+
+
 def find_tainted_vars(lines, lang):
     """Return {var_name: source_description} for tainted variables.
 
@@ -526,7 +917,7 @@ def find_tainted_vars(lines, lang):
             else:
                 # avoid `==`, `!=`, `<=`, `>=` false matches
                 before = code[m.start():]
-                if re.match(r"[A-Za-z_$\w]*\s*[=!<>]=\s*", before):
+                if re.match(r"[@$]*[A-Za-z_]\w*\s*[=!<>]=\s*", before):
                     continue
                 tainted[lhs] = rhs.strip()[:60]
             break
@@ -539,10 +930,16 @@ def find_tainted_vars(lines, lang):
             if copy and copy[1] in tainted and copy[0] not in tainted:
                 tainted[copy[0]] = tainted[copy[1]]
                 changed = True
+            derived = _derived_assign(code, lang, tainted)
+            if derived and derived[0] not in tainted:
+                tainted[derived[0]] = tainted[derived[1]]
+                changed = True
     return tainted
 
 
 LOOP_HEAD_RE = re.compile(r"^\s*(for|while|foreach)\b")
+# Ruby iterator blocks: `items.each do |x|`, `3.times do`, `loop do`.
+RUBY_BLOCK_RE = re.compile(r"(\.\s*[A-Za-z_]\w*[?!]?\s+do\b|^\s*loop\s+do\b)")
 
 
 def _indent(line):
@@ -574,6 +971,11 @@ def _taint_step(tainted, origin, line, lang, clear=True):
         return
     if not clear:
         return
+    derived = _derived_assign(code, lang, tainted)
+    if derived:
+        tainted[derived[0]] = tainted[derived[1]]
+        origin[derived[0]] = _indent(line)
+        return
     for pat in ASSIGN_PATTERNS[lang]:
         m = re.search(pat, code)
         if not m or "{" in pat:
@@ -581,7 +983,7 @@ def _taint_step(tainted, origin, line, lang, clear=True):
         if lang == "ruby" and not _ruby_pos_outside_string(code, m.start()):
             continue  # `name = '...'` inside a string is not an assignment
         lhs, rhs = m.group(1), m.group(2)
-        if re.match(r"[A-Za-z_$\w]*\s*[=!<>]=\s*", code[m.start():]):
+        if re.match(r"[@$]*[A-Za-z_]\w*\s*[=!<>]=\s*", code[m.start():]):
             continue
         if (lhs in tainted and tainted_in_call(rhs, tainted) is None
                 and _indent(line) <= origin.get(lhs, 0)):
@@ -602,7 +1004,7 @@ def _enclosing_loops(lines, idx):
             continue
         ind = _indent(lines[j])
         if ind < floor:
-            if LOOP_HEAD_RE.match(lines[j]):
+            if LOOP_HEAD_RE.match(lines[j]) or RUBY_BLOCK_RE.search(lines[j]):
                 loops.append(j)
             floor = ind
     return loops
@@ -794,7 +1196,7 @@ def find_formatted_vars(lines, lang):
         "py": r"([A-Za-z_]\w*)\s*=\s*f['\"]",
         "go": r"([A-Za-z_]\w*)\s*:?=\s*fmt\.Sprintf\s*\(",
         "php": r"(\$[A-Za-z_]\w*)\s*=\s*\"[^\"]*\$",
-        "ruby": r"([A-Za-z_]\w*)\s*=\s*\"[^\"]*#\{",
+        "ruby": r"([@$]*[A-Za-z_]\w*)\s*=\s*\"[^\"]*#(?:\{|@|\$)",
     }
     found = set()
     pat = pats.get(lang)
@@ -804,6 +1206,38 @@ def find_formatted_vars(lines, lang):
         m = re.search(pat, _code_line(line, lang))
         if m:
             found.add(m.group(1))
+    if lang == "ruby":
+        # `%`-formatted SQL: q = "name = '%s'" % name
+        # Interpolated heredocs: q = <<~SQL ... #{name} ... SQL
+        for line in lines:
+            code = _code_line(line, lang)
+            m = re.search(
+                r"([@$]*[A-Za-z_]\w*)\s*=\s*([\"']).*?\2\s*%",
+                code)
+            if m and _ruby_pct_format(code[m.start():]):
+                found.add(m.group(1))
+        i = 0
+        while i < len(lines):
+            m = re.search(
+                r"([@$]*[A-Za-z_]\w*)\s*=\s*<<[-~]?([\"']?)([A-Za-z_]\w*)\2",
+                lines[i])
+            if m:
+                # A heredoc body interpolates #{...}/#@var/#$var unless
+                # the delimiter is single-quoted (<<'SQL'); the quotes
+                # inside the body are SQL text, not Ruby strings.
+                var, quote, term = m.group(1), m.group(2), m.group(3)
+                j = i + 1
+                while j < len(lines):
+                    if re.match(r"\s*" + re.escape(term) + r"\s*$",
+                                lines[j]):
+                        break
+                    if quote != "'" and ("#{" in lines[j]
+                                        or "#@" in lines[j]
+                                        or "#$" in lines[j]):
+                        found.add(var)
+                    j += 1
+                i = j
+            i += 1
     return found
 
 
@@ -1147,38 +1581,56 @@ def _sqli_php(ctx):
 
 def _sqli_ruby(ctx):
     out = []
+    # Receiver-qualified (.where / .find_by_sql) and bare Rails calls
+    # (where / find_by_sql inside a model or scope).
+    pat = (r"(?:\.(where|find_by_sql)\b"
+           r"|(?<![\w.])(where|find_by_sql)\b)")
     for i, line in enumerate(ctx.lines, 1):
-        code = _strip_ruby_comment(line)
-        args = _ruby_call_args(code, r"\.(where|find_by_sql)\b")
-        if args is None:
-            continue
-        first = _first_arg(args).strip()
-        taint_var, taint_src = ctx.flow(args, i)
-        dynamic = ("#{" in first
-                   or re.search(r"""['"]\s*\+\s*|\+\s*['"]""", first)
-                   is not None
-                   or first in ctx.formatted)
-        # `?` and `:name` bind parameters; a hash form (where(id: id))
-        # passes values as data, not SQL text.
-        has_placeholder = ("?" in first
-                           or re.search(r":\w+", first) is not None)
-        if dynamic:
-            out.append(ctx.hit("SQLI005", "high",
-                               "SQL injection via string interpolation (Ruby)",
-                               i, SQLI_WHY, SQLI_FIX,
-                               taint=_taint_note(taint_var, taint_src,
-                                                 "where")))
-        elif taint_var and not has_placeholder \
-                and re.fullmatch(r"[A-Za-z_]\w*", first):
-            # A bare tainted variable used as the whole query. A quoted
-            # string is NOT enough on its own: flow() matches a tainted
-            # variable name as a word inside the literal, so without this
-            # a source line flags itself — id = params[:id] contains
-            # .where("id"), and "id" is the tainted var's name (#101).
-            out.append(ctx.hit(
-                "SQLI005", "high", "Tainted input into SQL query (Ruby)",
-                i, SQLI_WHY, SQLI_FIX,
-                taint=_taint_note(taint_var, taint_src, "where")))
+        for args in _ruby_iter_call_args(ctx.lines, i, pat):
+            first = _first_arg(args).strip()
+            taint_var, taint_src = ctx.flow(args, i)
+            dynamic = (_ruby_has_interp(first)
+                       or re.search(r"""['"]\s*\+\s*|\+[\s]*['"]""", first)
+                       is not None
+                       or _ruby_pct_format(first)
+                       or first in ctx.formatted)
+            # `?` and `:name` bind parameters; a hash form (where(id: id))
+            # passes values as data, not SQL text. Only placeholders
+            # inside a string literal count: `:sym` in params[:sym]
+            # indexing is a symbol, not a bind parameter, and a `?`
+            # inside an array literal (find_by_sql(["... ?", ...]))
+            # still counts because the string holds it.
+            _strs = re.findall(r'"(?:\\.|[^"\\])*"'
+                               r"|'(?:\\.|[^'\\])*'", first)
+            has_placeholder = any(
+                "?" in s or re.search(r":\w+", s) for s in _strs)
+            is_hash = (re.match(r"\s*[A-Za-z_]\w*\s*:", first) is not None
+                       or "=>" in first)
+            if dynamic:
+                out.append(ctx.hit("SQLI005", "high",
+                                   "SQL injection via string interpolation (Ruby)",
+                                   i, SQLI_WHY, SQLI_FIX,
+                                   taint=_taint_note(taint_var, taint_src,
+                                                     "where")))
+                break
+            elif (taint_var or taint_src) and not has_placeholder \
+                    and not is_hash and (
+                        re.fullmatch(r"[@$]*[A-Za-z_]\w*", first)
+                        or (taint_src and re.search(
+                            r"(?:params|cookies)\s*\[|request\.body\b|"
+                            r"STDIN\b|(?<![\w.])gets\b", first))):
+                # A bare tainted variable used as the whole query, or a
+                # direct source (params[:query]) passed straight in. A
+                # quoted string is NOT enough on its own: flow() matches
+                # a tainted variable name as a word inside the literal,
+                # so without this a source line flags itself - id =
+                # params[:id] contains .where("id"), and "id" is the
+                # tainted var's name (#101).
+                out.append(ctx.hit(
+                    "SQLI005", "high", "Tainted input into SQL query (Ruby)",
+                    i, SQLI_WHY, SQLI_FIX,
+                    taint=_taint_note(taint_var, taint_src, "where")))
+                break
     return out
 
 
@@ -1408,19 +1860,20 @@ def rule_CMD005(ctx):
     """Ruby system/backticks/exec/Open3 with a dynamic command."""
     out = []
     sinks = [
-        ("system", r"(?<![\w.])system"),
-        ("exec", r"(?<![\w.])exec"),
+        ("system", r"(?<![\w.])(?:Kernel\.|Process\.)?system"),
+        ("exec", r"(?<![\w.])(?:Kernel\.|Process\.)?exec"),
         ("Open3", r"Open3\.(capture3|capture2|capture2e|popen3|popen2|"
                   r"popen2e)"),
     ]
     for i, line in enumerate(ctx.lines, 1):
         code = _strip_ruby_comment(line)
-        # backticks: `...` runs through the shell, so interpolation or
-        # a tainted variable inside is command injection; a literal
+        hit = False
+        # backticks and %x{...} run through the shell, so interpolation
+        # or a tainted variable inside is command injection; a literal
         # command with no input is safe, like the other CMD rules.
         for span in _ruby_backtick_spans(code):
             taint_var, taint_src = ctx.flow(span, i)
-            if "#{" in span or taint_var:
+            if _ruby_has_interp(span) or taint_var:
                 out.append(ctx.hit(
                     "CMD005", "critical",
                     "Command injection via backticks (Ruby)", i,
@@ -1429,22 +1882,36 @@ def rule_CMD005(ctx):
                     "Open3.capture3 with an argument array, or "
                     "Shellwords.escape() on every argument.",
                     taint=_taint_note(taint_var, taint_src, "backticks")))
+                hit = True
                 break
-        else:
-            for label, func in sinks:
-                args = _ruby_call_args(code, func)
-                if args is None:
-                    continue
+        if not hit:
+            for span in _ruby_percent_x_spans(code):
+                taint_var, taint_src = ctx.flow(span, i)
+                if _ruby_has_interp(span) or taint_var:
+                    out.append(ctx.hit(
+                        "CMD005", "critical",
+                        "Command injection via %x (Ruby)", i,
+                        CMD_WHY,
+                        "Avoid %x for dynamic commands; use "
+                        "Open3.capture3 with an argument array, or "
+                        "Shellwords.escape() on every argument.",
+                        taint=_taint_note(taint_var, taint_src, "%x")))
+                    hit = True
+                    break
+        if hit:
+            continue
+        for label, func in sinks:
+            for args in _ruby_iter_call_args(ctx.lines, i, func):
                 parts = [p.strip() for p in
                          _split_top_level_args(args) if p.strip()]
                 # Every argument a plain literal: safe. A double-quoted
                 # string still counts as dynamic when it interpolates
                 # (is_string_literal alone would call "ls #{dir}" safe).
-                if parts and all(is_string_literal(p) and "#{" not in p
-                               for p in parts):
+                if parts and all(is_string_literal(p)
+                               and not _ruby_has_interp(p) for p in parts):
                     continue  # every argument a literal: safe
                 taint_var, taint_src = ctx.flow(args, i)
-                if ("#{" in args or taint_var or taint_src
+                if (_ruby_has_interp(args) or taint_var or taint_src
                         or re.search(r"""['"]\s*\+|\+[\s]*['"]""", args)
                         or re.search(r"[A-Za-z_]\w*", args)):
                     out.append(ctx.hit(
@@ -1455,7 +1922,10 @@ def rule_CMD005(ctx):
                         "an argument array, or Shellwords.escape() on "
                         "every argument.",
                         taint=_taint_note(taint_var, taint_src, label)))
+                    hit = True
                     break
+            if hit:
+                break
     return out
 
 
@@ -1652,7 +2122,7 @@ def rule_RAND005(ctx):
         # Kernel.rand / bare rand; SecureRandom.random_number and
         # SecureRandom.hex never match (no bare `rand(` call), and a
         # line that already uses SecureRandom stays silent.
-        if not re.search(r"(?<![\w.])rand\s*\(", code):
+        if not re.search(r"(?<![\w.])(?:Kernel\.)?rand\s*\(", code):
             continue
         if "SecureRandom" in code:
             continue
@@ -1927,30 +2397,37 @@ def rule_EVAL001(ctx):
         # literals, so `eval(...)` in a comment or a message stays silent.
         code = _strip_ruby_comment(line) if ctx.lang == "ruby" else line
         for name, pat in sinks:
-            if not re.search(pat + r"\s*\(", code):
-                continue
-            args = (_ruby_call_args(code, pat) if ctx.lang == "ruby"
-                    else call_args(line, pat))
-            if args is None:
-                continue
-            # compile() executes its FIRST argument; the filename/mode
-            # arguments are inert, and a constant pattern string stays clean.
-            check = _first_arg(args) if name == "compile" else args
-            # A Ruby double-quoted string still counts as dynamic when it
-            # interpolates (is_string_literal alone calls "x#{y}" safe).
-            if is_string_literal(check) and not (
-                    ctx.lang == "ruby" and "#{" in check):
-                continue  # eval("1+1") / exec("x = 1") — smelly but not exploitable
-            taint_var, taint_src = ctx.flow(check, i)
-            if re.search(r"\$\w+|\+\s*['\"]|['\"]\s*\+|\$\{|%s|f['\"]", check) \
-                    or taint_var or taint_src or re.search(r"[A-Za-z_$][\w$]*", check):
-                out.append(ctx.hit(
-                    "EVAL001", "critical", f"{name}() with dynamic input", i,
-                    f"{name}() runs attacker-controlled strings as code in "
-                    "the app's context — arbitrary code execution.",
-                    f"Never {name}() dynamic input. Use JSON.parse, "
-                    "ast.literal_eval, or a proper parser instead.",
-                    taint=_taint_note(taint_var, taint_src, f"{name}()")))
+            if ctx.lang == "ruby":
+                # Every call on the line, paren or no-paren
+                # (`eval code`), including calls inside #{...} and
+                # calls whose arguments span lines.
+                arg_list = list(_ruby_iter_call_args(ctx.lines, i, pat))
+            else:
+                if not re.search(pat + r"\s*\(", code):
+                    continue
+                arg_list = [call_args(line, pat)]
+            for args in arg_list:
+                if args is None:
+                    continue
+                # compile() executes its FIRST argument; the filename/mode
+                # arguments are inert, and a constant pattern string stays clean.
+                check = _first_arg(args) if name == "compile" else args
+                # A Ruby double-quoted string still counts as dynamic when it
+                # interpolates (is_string_literal alone calls "x#{y}" safe).
+                if is_string_literal(check) and not (
+                        ctx.lang == "ruby" and _ruby_has_interp(check)):
+                    continue  # eval("1+1") / exec("x = 1") — smelly but not exploitable
+                taint_var, taint_src = ctx.flow(check, i)
+                if re.search(r"\$\w+|\+\s*['\"]|['\"]\s*\+|\$\{|%s|f['\"]", check) \
+                        or taint_var or taint_src or re.search(r"[A-Za-z_$][\w$]*", check):
+                    out.append(ctx.hit(
+                        "EVAL001", "critical", f"{name}() with dynamic input", i,
+                        f"{name}() runs attacker-controlled strings as code in "
+                        "the app's context — arbitrary code execution.",
+                        f"Never {name}() dynamic input. Use JSON.parse, "
+                        "ast.literal_eval, or a proper parser instead.",
+                        taint=_taint_note(taint_var, taint_src, f"{name}()")))
+                    break
     return out
 
 
@@ -2582,8 +3059,12 @@ def rule_DESER001(ctx):
     elif ctx.lang == "ruby":
         for i, line in enumerate(ctx.lines, 1):
             code = _strip_ruby_comment(line)
-            args = _ruby_call_args(code, r"\bMarshal\.(load|restore)")
-            if args is not None and not is_string_literal(args):
+            for args in _ruby_iter_call_args(
+                    ctx.lines, i, r"\bMarshal\.(load|restore)"):
+                # An interpolated string ("#{data}") is a dynamic payload,
+                # not a constant (is_string_literal alone calls it safe).
+                if is_string_literal(args) and not _ruby_has_interp(args):
+                    continue
                 taint_var, taint_src = ctx.flow(args, i)
                 out.append(ctx.hit(
                     "DESER001", "high",
@@ -2596,16 +3077,18 @@ def rule_DESER001(ctx):
                     "loading).",
                     taint=_taint_note(taint_var, taint_src,
                                       "Marshal.load")))
-                continue
-            if _ruby_outside_string(
-                    code, re.compile(r"\bYAML\.load(_file)?\s*\(")):
-                out.append(ctx.hit(
-                    "DESER001", "high",
-                    "YAML.load without safe_load", i,
-                    "YAML.load constructs arbitrary Ruby objects from "
-                    "YAML tags — code execution from a crafted document.",
-                    "Use YAML.safe_load(), or pass "
-                    "permitted_classes: explicitly."))
+                break
+            else:
+                if list(_ruby_iter_call_args(
+                        ctx.lines, i,
+                        r"\bYAML\.(unsafe_load(_file)?|load(_file)?)")):
+                    out.append(ctx.hit(
+                        "DESER001", "high",
+                        "YAML.load without safe_load", i,
+                        "YAML.load constructs arbitrary Ruby objects from "
+                        "YAML tags — code execution from a crafted document.",
+                        "Use YAML.safe_load(), or pass "
+                        "permitted_classes: explicitly."))
     return out
 
 

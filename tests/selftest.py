@@ -1982,6 +1982,150 @@ class TestFixtures(unittest.TestCase):
         self.assertEqual(clean_report["scan"]["status"], "success")
 
 
+class TestRubyReviewFalseNegatives(unittest.TestCase):
+    """PR #186 review: Ruby sinks that used to go unreported."""
+
+    def _ruby_lines(self, source, rule_id, suffix=".rb"):
+        sys.path.insert(0, ROOT)
+        import loophole
+        with tempfile.NamedTemporaryFile(
+                suffix=suffix, mode="w", delete=False) as tmp:
+            tmp.write(source)
+            path = tmp.name
+        try:
+            return sorted(f.line for f in loophole.scan_file(path)
+                          if f.rule_id == rule_id)
+        finally:
+            os.unlink(path)
+
+    def test_interp_sink_inside_interpolation(self):
+        # 1. A sink executing inside #{...} is real code, not string text.
+        self.assertEqual(self._ruby_lines(
+            'x = "result: #{system(params[:cmd])}"\n', "CMD005"), [1])
+
+    def test_no_parentheses_calls(self):
+        # 2. `system cmd`, `eval code`, `User.where query` are valid Ruby.
+        src = ("cmd = params[:cmd]\n"
+               "system cmd\n"
+               "code = params[:code]\n"
+               "eval code\n"
+               "query = params[:query]\n"
+               "User.where query\n")
+        self.assertEqual(self._ruby_lines(src, "CMD005"), [2])
+        self.assertEqual(self._ruby_lines(src, "EVAL001"), [4])
+        self.assertEqual(self._ruby_lines(src, "SQLI005"), [6])
+
+    def test_yaml_unsafe_load(self):
+        # 3. YAML.unsafe_load(_file) is an unsafe deserializer too.
+        src = ("doc = YAML.unsafe_load(params[:yaml])\n"
+               "doc2 = YAML.unsafe_load_file(params[:path])\n")
+        self.assertEqual(self._ruby_lines(src, "DESER001"), [1, 2])
+
+    def test_qualified_sinks(self):
+        # 4. Kernel.system, Process.exec, Kernel.rand are covered sinks.
+        src = ("cmd = params[:cmd]\n"
+               "Kernel.system(cmd)\n"
+               "Process.exec(cmd)\n"
+               "token = Kernel.rand(1000000)\n")
+        self.assertEqual(self._ruby_lines(src, "CMD005"), [2, 3])
+        self.assertEqual(self._ruby_lines(src, "RAND005"), [4])
+
+    def test_marshal_interpolated_payload(self):
+        # 5. Marshal.load("#{data}") is a dynamic payload, not a constant.
+        src = ("data = params[:data]\n"
+               "obj = Marshal.load(\"#{data}\")\n")
+        self.assertEqual(self._ruby_lines(src, "DESER001"), [2])
+
+    def test_multiline_sink_call(self):
+        # 6. Arguments on later lines still belong to the sink call.
+        src = ("name = params[:name]\n"
+               "User.where(\n"
+               "  \"name = '#{name}'\")\n")
+        self.assertEqual(self._ruby_lines(src, "SQLI005"), [2])
+
+    def test_direct_query_source(self):
+        # 7. params[:query] passed straight to a query sink is SQLi.
+        self.assertEqual(self._ruby_lines(
+            "User.where(params[:query])\n", "SQLI005"), [1])
+
+    def test_tainted_instance_var_query(self):
+        # 8. A tainted @var used as the whole query argument is SQLi.
+        src = ("@query = params[:query]\n"
+               "User.where(@query)\n")
+        self.assertEqual(self._ruby_lines(src, "SQLI005"), [2])
+
+    def test_concatenated_query_var(self):
+        # 9. Taint flows through string concatenation into the query var.
+        src = ("name = params[:name]\n"
+               "q = \"SELECT * FROM users WHERE name = '\" + name + \"'\"\n"
+               "User.where(q)\n")
+        self.assertEqual(self._ruby_lines(src, "SQLI005"), [3])
+
+    def test_instance_and_global_var_assignments(self):
+        # 10. @var / $var assignments are tracked, and copies from an
+        # instance variable keep taint (query = @raw).
+        src = ("@query = params[:query]\n"
+               "User.where(@query)\n"
+               "@raw = params[:q]\n"
+               "query = @raw\n"
+               "User.where(query)\n")
+        self.assertEqual(self._ruby_lines(src, "SQLI005"), [2, 5])
+
+    def test_hash_at_instance_interpolation(self):
+        # 11. #@name / #$name interpolate in double-quoted strings.
+        src = ("@name = params[:name]\n"
+               "User.where(\"name = '#@name'\")\n")
+        self.assertEqual(self._ruby_lines(src, "SQLI005"), [2])
+
+    def test_bare_rails_where(self):
+        # 12. where / find_by_sql without a receiver are Rails sinks too.
+        src = ("name = params[:name]\n"
+               "where(\"name = '#{name}'\")\n")
+        self.assertEqual(self._ruby_lines(src, "SQLI005"), [2])
+
+    def test_loop_carried_taint(self):
+        # 13. A query using a var assigned from params later in an
+        # `each do` block sees it on the next iteration.
+        src = ("items.each do |item|\n"
+               "  User.where(qid)\n"
+               "  qid = params[:qid]\n"
+               "end\n")
+        self.assertEqual(self._ruby_lines(src, "SQLI005"), [2])
+
+    def test_percent_format_and_heredoc_sql(self):
+        # 14. `%` string formatting and interpolated heredocs are dynamic SQL.
+        src = ("name = params[:name]\n"
+               "q = \"name = '%s'\" % name\n"
+               "User.where(q)\n"
+               "User.where(\"name = '%s'\" % name)\n")
+        self.assertEqual(self._ruby_lines(src, "SQLI005"), [3, 4])
+        src = ("name = params[:name]\n"
+               "q = <<~SQL\n"
+               "  SELECT * FROM users WHERE name = '#{name}'\n"
+               "SQL\n"
+               "User.where(q)\n")
+        self.assertEqual(self._ruby_lines(src, "SQLI005"), [5])
+
+    def test_percent_x_command(self):
+        # 15. %x{...} executes a shell command like backticks.
+        src = ("cmd = params[:cmd]\n"
+               "%x{echo #{cmd}}\n")
+        self.assertEqual(self._ruby_lines(src, "CMD005"), [2])
+
+    def test_erb_hash_in_html(self):
+        # 16. An unquoted # in ERB HTML text must not swallow the sink.
+        src = "Issue #<%= system(params[:cmd]) %>\n"
+        self.assertEqual(self._ruby_lines(src, "CMD005", ".erb"), [1])
+
+    def test_later_call_on_same_line(self):
+        # 17. A vulnerable call is found even after a safe call on the
+        # same line.
+        src = ("cmd = params[:cmd]\n"
+               "name = params[:name]\n"
+               "User.where(\"id = 1\"); User.where(\"name = '#{name}'\")\n")
+        self.assertEqual(self._ruby_lines(src, "SQLI005"), [3])
+
+
 class TestNosqlPhp(unittest.TestCase):
     """NOSQL001 on PHP: MongoDB library calls only, scalar casts silent."""
 
