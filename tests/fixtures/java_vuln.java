@@ -36,6 +36,11 @@ public class VulnApp {
         stmt.executeQuery("SELECT * FROM t WHERE h = '" + header + "'"); // SQLI005
     }
 
+    public void getUserReq(HttpServletRequest req, Statement stmt) throws Exception {
+        String id = req.getParameter("id"); // tainted via req receiver
+        stmt.executeQuery("SELECT * FROM t WHERE id = '" + id + "'"); // SQLI005
+    }
+
     public void greet(@RequestParam String name, Statement stmt) throws Exception {
         String q = "SELECT * FROM users WHERE name = '" + name + "'";
         stmt.executeQuery(q); // SQLI005: Spring @RequestParam flows into query
@@ -54,6 +59,7 @@ public class VulnApp {
     public void runIt(@PathVariable String cmd) throws Exception {
         Runtime.getRuntime().exec(cmd); // CMD005 tainted arg
         new ProcessBuilder("sh", "-c", cmd); // CMD005 shell + tainted arg
+        new ProcessBuilder("/bin/sh", "-c", cmd); // CMD005 /bin/sh shell
     }
 
     public void readConsole(Statement stmt) throws Exception {
@@ -79,5 +85,6 @@ public class VulnApp {
         byte[] md5 = MessageDigest.getInstance("MD5").digest(password.getBytes()); // CRY001
         byte[] sha1 = MessageDigest.getInstance("SHA-1").digest(password.getBytes()); // CRY002
         Cipher cipher = Cipher.getInstance("DES"); // CRY003
+        Cipher c2 = Cipher.getInstance("des"); // CRY003 lowercase algorithm
     }
 }
