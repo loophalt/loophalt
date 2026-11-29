@@ -4,7 +4,7 @@ All notable changes to Loophole are documented here.
 
 ## Unreleased
 
-### New rules (62 → 64)
+### New rules (64 → 66)
 
 - **PATH003 (Python)** — flags `tempfile.mktemp()` and bare `mktemp()`
   when `tempfile` is imported (fixes #91): the returned name is not
@@ -15,6 +15,22 @@ All notable changes to Loophole are documented here.
   (fixes #92): a tainted, concatenated, or interpolated pattern hands the
   attacker control of the regex — ReDoS and pattern injection. Literal
   patterns and `escapeRegExp()`-wrapped constructions stay clean.
+
+- **Java support (fixes #22)** — `.java` files are now scanned. New
+  rules **SQLI005** (high) and **CMD005** (critical for `sh -c`, high
+  otherwise) cover `Statement.execute*` / `prepareStatement` with
+  string-built queries and `Runtime.exec` / `ProcessBuilder` with
+  dynamic commands; **DESER001**, **XXE001**, **CRY001**, **CRY002** and
+  **CRY003** now cover Java too (`ObjectInputStream.readObject()`,
+  unhardened `DocumentBuilderFactory` / `SAXParserFactory`,
+  `MessageDigest.getInstance("MD5"/"SHA-1")` for passwords,
+  `Cipher.getInstance("DES"/"DESede"/"RC4")`). Taint sources:
+  `request.getParameter/getHeader/getCookies`, Spring
+  `@RequestParam` / `@PathVariable` parameters, and
+  `Scanner.nextLine()` / `BufferedReader.readLine()`; string-built
+  queries via `+` concat and `String.format(...)` are tracked.
+  Parameterized queries, literal commands, SHA-256 / AES-GCM and
+  hardened XML factories stay clean.
 
 ### New features
 
@@ -187,3 +203,4 @@ All notable changes to Loophole are documented here.
   Go and PHP; taint tracking; terminal, JSON and SARIF output;
   `--fix-dry` patch suggestions; inline `loophole: skip` suppressions;
   GitHub Action with SARIF upload to code scanning.
+
