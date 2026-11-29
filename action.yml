@@ -1,5 +1,5 @@
 name: "Loophole Security Scan"
-description: "Zero-dependency static security scanner for JS, TS, Python, Go and PHP — 64 rules, taint tracking and SARIF upload."
+description: "Zero-dependency static security scanner for JS, TS, Python, Go, PHP and Java — 66 rules, taint tracking and SARIF upload."
 author: "Muhamad Raza Haider"
 branding:
   icon: "shield"
@@ -86,3 +86,4 @@ runs:
       run: |
         echo "::error::Loophole found security issues at or above the fail-on threshold. See the Security tab (code scanning) for details."
         exit 1
+
