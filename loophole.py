@@ -2,7 +2,7 @@
 """
 Loophole — a lightweight static security scanner for catching loopholes in code.
 
-Scans JavaScript/TypeScript, Python, Go and PHP for common security flaws:
+Scans JavaScript/TypeScript, Python, Go, PHP and Java for common security flaws:
 hardcoded secrets, SQL injection, XSS, command injection, path traversal,
 insecure randomness, weak crypto, eval(), SSRF, missing auth, CORS/JWT/TLS
 misconfigurations and debug leaks — with lightweight taint tracking from
@@ -30,7 +30,7 @@ Exit code is 1 when any critical/high finding exists (CI-friendly), else 0.
 
 Taint tracking (v1): single-file, intra-procedural. Variables assigned from
 request/user-controlled sources (req.query, req.body, $_GET, request.args,
-r.URL.Query(), os.Args, input(), ...) are marked tainted; when a tainted
+r.URL.Query(), os.Args, input(), request.getParameter(), ...) are marked tainted; when a tainted
 variable reaches a sink (db query, exec, eval, file open, innerHTML, fetch)
 the finding is reported with the data-flow noted. Two hops max (source ->
 variable -> sink); no inter-procedural or cross-file analysis yet.
@@ -211,6 +211,7 @@ LANG_BY_EXT = {
     ".py": "py",
     ".go": "go",
     ".php": "php", ".phtml": "php",
+    ".java": "java",
 }
 
 DEFAULT_EXCLUDES = {
@@ -271,6 +272,15 @@ TAINT_SOURCES = {
         r"\$_FILES\b",
         r"php://input\b",
     ],
+    # Java: servlet request + console/stdin readers. Spring
+    # @RequestParam/@PathVariable parameters are handled separately in
+    # find_tainted_vars (they are declarations, not assignments).
+    "java": [
+        r"request\.(getParameter|getParameterValues|getHeader|getCookies)\s*\(",
+        r"\.next(?:Line)?\s*\(",       # Scanner.next() / nextLine()
+        r"\.readLine\s*\(",            # BufferedReader.readLine()
+        r"new\s+Scanner\s*\(",
+    ],
 }
 
 # (variable-name pattern, assignment regex) per language. Group 1 = var name.
@@ -291,6 +301,11 @@ ASSIGN_PATTERNS = {
     ],
     "php": [
         r"(\$[A-Za-z_]\w*)\s*=\s*(.+)",
+    ],
+    # Java: `String id = request.getParameter("id");` — the type prefix is
+    # skipped by the search, which lands on `id = ...`. Same shape as Python.
+    "java": [
+        r"([A-Za-z_]\w*)\s*=\s*(.+)",
     ],
 }
 
@@ -328,7 +343,7 @@ def find_tainted_vars(lines, lang):
     """
     tainted = {}
     for line in lines:
-        code = line.split("//")[0] if lang == "go" else line
+        code = line.split("//")[0] if lang in ("go", "java") else line
         for pat in ASSIGN_PATTERNS[lang]:
             m = re.search(pat, code)
             if not m:
@@ -349,11 +364,22 @@ def find_tainted_vars(lines, lang):
                     continue
                 tainted[lhs] = rhs.strip()[:60]
             break
+    if lang == "java":
+        # Spring handler parameters are declarations, not assignments:
+        # `@RequestParam String name` / `@PathVariable Long id` bind
+        # request data straight into the parameter.
+        for line in lines:
+            for m in re.finditer(
+                    r"@(?:RequestParam|PathVariable)"
+                    r"(?:\s*\([^)]*\))?\s+(?:final\s+)?"
+                    r"[A-Za-z_][\w.<>\[\]]*\s+([A-Za-z_]\w*)\s*[,)]",
+                    line):
+                tainted.setdefault(m.group(1), "@RequestParam/@PathVariable")
     changed = True
     while changed:
         changed = False
         for line in lines:
-            code = line.split("//")[0] if lang == "go" else line
+            code = line.split("//")[0] if lang in ("go", "java") else line
             copy = _copy_assign(code, lang)
             if copy and copy[1] in tainted and copy[0] not in tainted:
                 tainted[copy[0]] = tainted[copy[1]]
@@ -379,7 +405,7 @@ def _taint_step(tainted, origin, line, lang, clear=True):
     still receives a tainted argument) leaves the map unchanged. With
     clear=False only source assignments are applied.
     """
-    code = line.split("//")[0] if lang == "go" else line
+    code = line.split("//")[0] if lang in ("go", "java") else line
     single = find_tainted_vars([line], lang)
     if single:
         tainted.update(single)
@@ -604,13 +630,15 @@ def find_formatted_vars(lines, lang):
     """Variables assigned a dynamically-built string.
 
     q = f"SELECT ...{x}" / q = `...${x}` / q := fmt.Sprintf(...) /
-    $q = "...$x..." — string-built before reaching a sink (SQLi-relevant).
+    $q = "...$x..." / String q = "..." + x / String.format(...) — string-built
+    before reaching a sink (SQLi-relevant).
     """
     pats = {
         "js": r"([A-Za-z_$][\w$]*)\s*=\s*`[^`]*\$\{",
         "py": r"([A-Za-z_]\w*)\s*=\s*f['\"]",
         "go": r"([A-Za-z_]\w*)\s*:?=\s*fmt\.Sprintf\s*\(",
         "php": r"(\$[A-Za-z_]\w*)\s*=\s*\"[^\"]*\$",
+        "java": r"([A-Za-z_]\w*)\s*=\s*(?:String\.format\s*\(|\"[^\"]*\"\s*\+)",
     }
     found = set()
     pat = pats.get(lang)
@@ -740,6 +768,9 @@ def rule_SEC001(ctx):
         "php": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophole: skip=SEC005
                 r"access[_-]?token|secret[_-]?key|client[_-]?secret)\s*=>?\s*"
                 r"['\"]([^'\"\s]{12,})['\"]"],
+        "java": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"
+                r"access[_-]?token|secret[_-]?key|client[_-]?secret)\s*[:=]\s*"
+                r"\"([^\"]{12,})\""],
     }
 
     def exclude(line):
@@ -765,6 +796,7 @@ def rule_SEC002(ctx):
         "py": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*=\s*['\"]([^'\"\s]{4,})['\"]"],
         "go": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*[:=]\s*\"([^\"]{4,})\""],
         "php": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*=>?\s*['\"]([^'\"\s]{4,})['\"]"],
+        "java": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*[:=]\s*\"([^\"]{4,})\""],
     }
 
     def exclude(line):
@@ -952,6 +984,33 @@ def _sqli_php(ctx):
                 "SQLI004", "high", "Tainted input into SQL query (PHP)", i,
                 SQLI_WHY, SQLI_FIX,
                 taint=_taint_note(taint_var, taint_src, "query")))
+    return out
+
+
+def _sqli_java(ctx):
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        args = call_args(
+            line,
+            r"\.(executeQuery|executeUpdate|executeLargeUpdate|execute|"
+            r"prepareStatement)\b")
+        if args is None:
+            continue
+        first = _first_arg(args).strip()
+        taint_var, taint_src = ctx.flow(args, i)
+        if ("String.format" in first
+                or re.search(r'"\s*\+\s*|\+\s*"', first) is not None
+                or first in ctx.formatted):
+            out.append(ctx.hit("SQLI005", "high",
+                               "SQL injection via string building (Java)", i,
+                               SQLI_WHY, SQLI_FIX,
+                               taint=_taint_note(taint_var, taint_src,
+                                                 "executeQuery")))
+        elif taint_var and "?" not in first:
+            out.append(ctx.hit(
+                "SQLI005", "high", "Tainted input into SQL query (Java)", i,
+                SQLI_WHY, SQLI_FIX,
+                taint=_taint_note(taint_var, taint_src, "executeQuery")))
     return out
 
 
@@ -1177,6 +1236,42 @@ def rule_CMD004(ctx):
     return out
 
 
+def rule_CMD005(ctx):
+    """Java Runtime.exec / ProcessBuilder with a dynamic command."""
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        args = call_args(line, r"Runtime\.getRuntime\(\)\.exec")
+        func = "Runtime.exec"
+        if args is None:
+            args = call_args(line, r"new\s+ProcessBuilder")
+            func = "ProcessBuilder"
+        if args is None:
+            continue
+        first = _first_arg(args).strip()
+        taint_var, taint_src = ctx.flow(args, i)
+        shell = (re.search(r'"sh"\s*,\s*"-c"', args) is not None
+                 or re.search(r'"sh\s+-c\b', args) is not None)
+        dynamic = taint_var is not None or not is_string_literal(first)
+        if shell and dynamic:
+            out.append(ctx.hit(
+                "CMD005", "critical",
+                "Shell invocation via " + func + " (Java)", i,
+                CMD_WHY,
+                "Call the binary directly with an argument array and never "
+                "route user input through sh -c.",
+                taint=_taint_note(taint_var, taint_src, func)))
+        elif dynamic:
+            out.append(ctx.hit(
+                "CMD005", "high",
+                "Tainted/dynamic command to " + func + " (Java)", i,
+                "User input reaches a process command or argument. Lower "
+                "risk than sh -c, but argument injection is still possible.",
+                "Validate/allowlist the command and its arguments; pass an "
+                "argument array, never a shell string.",
+                taint=_taint_note(taint_var, taint_src, func)))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # PATH — path traversal / local file inclusion
 # ---------------------------------------------------------------------------
@@ -1377,6 +1472,10 @@ def rule_CRY001(ctx):
                r"password.{0,60}(md5\.New|md5\.Sum)"],
         "php": [r"(?i)(md5\s*\().{0,60}password|"
                r"password.{0,60}\bmd5\s*\("],
+        "java": [r"(?i)(MessageDigest\.getInstance\s*\(\s*\"MD5\"|"
+                r"DigestUtils\.md5Hex\b).{0,60}password|"
+                r"password.{0,60}(MessageDigest\.getInstance\s*\(\s*\"MD5\"|"
+                r"DigestUtils\.md5Hex\b)"],
     }
     return regex_rule(
         ctx, "CRY001", "high", "MD5 used for password hashing", pats,
@@ -1396,6 +1495,10 @@ def rule_CRY002(ctx):
                r"password.{0,60}(sha1\.New|sha1\.Sum)"],
         "php": [r"(?i)(sha1\s*\().{0,60}password|"
                r"password.{0,60}\bsha1\s*\("],
+        "java": [r"(?i)(MessageDigest\.getInstance\s*\(\s*\"SHA-1\"|"
+                r"DigestUtils\.sha1Hex\b).{0,60}password|"
+                r"password.{0,60}(MessageDigest\.getInstance\s*\(\s*\"SHA-1\"|"
+                r"DigestUtils\.sha1Hex\b)"],
     }
     return regex_rule(
         ctx, "CRY002", "high", "SHA-1 used for password hashing", pats,
@@ -1413,6 +1516,7 @@ def rule_CRY003(ctx):
         "go": [r"\bdes\.NewCipher\b", r"\bdes\.NewTripleDESCipher\b",
                r"\brc4\.NewCipher\b"],
         "php": [r"(?i)['\"]des(-ede3?)?['\"]", r"MCRYPT_DES\b"],  # loophole: skip=CRY003
+        "java": [r"Cipher\.getInstance\s*\(\s*\"(DES|DESede|RC4)"],
     }
     return regex_rule(
         ctx, "CRY003", "medium", "Weak cipher (DES/3DES/RC4)", pats,
@@ -2152,6 +2256,24 @@ def rule_DESER001(ctx):
                         "attacker-controlled.",
                         "Use json_decode() for untrusted data, or pass "
                         "['allowed_classes' => false] to unserialize()."))
+    elif ctx.lang == "java":
+        if not any("ObjectInputStream" in l for l in ctx.lines):
+            return out
+        for i, line in enumerate(ctx.lines, 1):
+            if re.search(r"\.readObject\s*\(", line):
+                taint_var, taint_src = ctx.flow(line, i)
+                out.append(ctx.hit(
+                    "DESER001", "high",
+                    "Unsafe deserialization (ObjectInputStream.readObject)",
+                    i,
+                    "Java native deserialization of attacker-controlled "
+                    "bytes is arbitrary code execution — readObject() runs "
+                    "readObject/readResolve methods in any class on the "
+                    "classpath before validation can happen.",
+                    "Never deserialize untrusted data with "
+                    "ObjectInputStream. Use JSON or another safe format, or "
+                    "validate with an ObjectInputFilter (JEP 290).",
+                    taint=_taint_note(taint_var, taint_src, "readObject")))
     elif ctx.lang == "js":
         pats = [r"\bserialize\.unserialize\s*\(",
                 r"require\s*\(\s*['\"]node-serialize['\"]\s*\)"]
@@ -2276,6 +2398,27 @@ def rule_XXE001(ctx):
                     "call internal URLs (XXE / SSRF).",
                     "Pass LIBXML_NONET (and LIBXML_NOENT off) to the load "
                     "call, or disable the entity loader on PHP < 8."))
+    elif ctx.lang == "java":
+        hardened = ("disallow-doctype-decl" in text
+                    or "setExpandEntityReferences(false)" in text
+                    or "FEATURE_SECURE_PROCESSING" in text)
+        if hardened:
+            return out
+        for i, line in enumerate(ctx.lines, 1):
+            if re.search(r"DocumentBuilderFactory\s*\.\s*newInstance\s*\(",
+                         line) \
+                    or re.search(r"SAXParserFactory\s*\.\s*newInstance\s*\(",
+                                 line):
+                out.append(ctx.hit(
+                    "XXE001", "high",
+                    "XML parser factory without XXE hardening", i,
+                    "DocumentBuilderFactory/SAXParserFactory resolve "
+                    "external entities by default — a crafted XML document "
+                    "can read local files (file:///etc/passwd) or hit "
+                    "internal services (SSRF).",
+                    "Set disallow-doctype-decl to true on the factory (and "
+                    "FEATURE_SECURE_PROCESSING), or "
+                    "setExpandEntityReferences(false)."))
     return out
 
 
@@ -3606,13 +3749,13 @@ def rule_DESER002(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 64 rules
+# Rule registry — 66 rules
 # ---------------------------------------------------------------------------
 
 RULES = [
     # id,       languages,        check function
-    ("SEC001", ("js", "py", "go", "php"), rule_SEC001),
-    ("SEC002", ("js", "py", "go", "php"), rule_SEC002),
+    ("SEC001", ("js", "py", "go", "php", "java"), rule_SEC001),
+    ("SEC002", ("js", "py", "go", "php", "java"), rule_SEC002),
     ("SEC003", ("js", "py", "go", "php"), rule_SEC003),
     ("SEC004", ("js", "py", "go", "php"), rule_SEC004),
     ("SEC005", ("js", "py", "go", "php"), rule_SEC005),
@@ -3620,6 +3763,7 @@ RULES = [
     ("SQLI002", ("py",), _sqli_py),
     ("SQLI003", ("go",), _sqli_go),
     ("SQLI004", ("php",), _sqli_php),
+    ("SQLI005", ("java",), _sqli_java),
     ("XSS001", ("js",), rule_XSS001),
     ("XSS002", ("js",), rule_XSS002),
     ("XSS003", ("js",), rule_XSS003),
@@ -3628,15 +3772,16 @@ RULES = [
     ("CMD002", ("py",), rule_CMD002),
     ("CMD003", ("go",), rule_CMD003),
     ("CMD004", ("php",), rule_CMD004),
+    ("CMD005", ("java",), rule_CMD005),
     ("PATH001", ("js", "py", "go", "php"), rule_PATH001),
     ("PATH002", ("js", "py", "go", "php"), rule_PATH002),
     ("PATH003", ("py",), rule_PATH003),
     ("RAND001", ("js",), rule_RAND001),
     ("RAND002", ("py",), rule_RAND002),
     ("RAND003", ("go",), rule_RAND003),
-    ("CRY001", ("js", "py", "go", "php"), rule_CRY001),
-    ("CRY002", ("js", "py", "go", "php"), rule_CRY002),
-    ("CRY003", ("js", "py", "go", "php"), rule_CRY003),
+    ("CRY001", ("js", "py", "go", "php", "java"), rule_CRY001),
+    ("CRY002", ("js", "py", "go", "php", "java"), rule_CRY002),
+    ("CRY003", ("js", "py", "go", "php", "java"), rule_CRY003),
     ("CRY004", ("js", "py", "go", "php"), rule_CRY004),
     ("EVAL001", ("js", "py", "go", "php"), rule_EVAL001),
     ("EVAL002", ("js",), rule_EVAL002),
@@ -3648,9 +3793,9 @@ RULES = [
     ("DBG001", ("js", "py", "php"), rule_DBG001),
     ("ERR001", ("js", "py", "go", "php"), rule_ERR001),
     ("PROTO001", ("js",), rule_PROTO001),
-    ("DESER001", ("js", "py", "php"), rule_DESER001),
+    ("DESER001", ("js", "py", "php", "java"), rule_DESER001),
     ("NOSQL001", ("js", "py", "php"), rule_NOSQL001),
-    ("XXE001", ("py", "php"), rule_XXE001),
+    ("XXE001", ("py", "php", "java"), rule_XXE001),
     ("REDIR001", ("js", "py", "go", "php"), rule_REDIR001),
     ("ZIP001", ("js", "py", "php"), rule_ZIP001),
     ("CSRF001", ("js", "py"), rule_CSRF001),
@@ -3806,7 +3951,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 64 rules, fired or not) stays fast. Returns {} when the file
+    all 66 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META
@@ -5337,4 +5482,5 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
 
