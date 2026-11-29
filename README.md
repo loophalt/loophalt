@@ -330,7 +330,7 @@ Loophole performs lightweight intra-file taint analysis:
 
 1. **Sources** — assignments from `req.query` / `req.body` / `req.params`,
    `request.args` / `request.form`, `$_GET` / `$_POST` / `$_REQUEST` /
-   `$_COOKIE`, `r.URL.Query()`, `os.Args`, `request.getParameter()` /
+   `$_COOKIE`, `r.URL.Query()`, `os.Args`, `request`/`req.getParameter()` /
    `request.getHeader()`, Spring `@RequestParam` / `@PathVariable`
    parameters, `Scanner.nextLine()` / `BufferedReader.readLine()`, and
    friends mark a variable tainted.
