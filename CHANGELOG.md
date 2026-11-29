@@ -30,7 +30,12 @@ All notable changes to Loophole are documented here.
   `Scanner.nextLine()` / `BufferedReader.readLine()`; string-built
   queries via `+` concat and `String.format(...)` are tracked.
   Parameterized queries, literal commands, SHA-256 / AES-GCM and
-  hardened XML factories stay clean.
+  hardened XML factories stay clean. Review follow-ups: the servlet
+  receiver may also be named `req`, `/bin/sh -c` counts as a shell
+  invocation, cipher names match case-insensitively, a bare `.next()`
+  is no longer a taint source (only `nextLine()`), the pre-commit hook
+  covers `.java` files, and `CACHE_VERSION` was bumped so pre-upgrade
+  caches are rescanned.
 
 ### New features
 
