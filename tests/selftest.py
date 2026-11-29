@@ -306,6 +306,38 @@ class TestFixtures(unittest.TestCase):
                     f"{[(f['rule_id'], f['line']) for f in findings]}")
                 self.assertEqual(code, 0, f"{name}: exit code should be 0")
 
+    def test_java_rule_lines(self):
+        """Java sinks fire the right rule at the right severity, on the
+        right line (review follow-up on #22): the String.format sink
+        reports SQLI005, and the sh -c sinks report CMD005 critical.
+        Fixture-level rule presence alone would let either regress."""
+        code, findings = scan(os.path.join(FIX, "java_vuln.java"))
+        self.assertEqual(code, 1)
+        with open(os.path.join(FIX, "java_vuln.java")) as fh:
+            lines = fh.read().splitlines()
+        fmt_line = next(i for i, l in enumerate(lines, 1)
+                        if "stmt.executeQuery(q2)" in l)
+        sh_lines = [i for i, l in enumerate(lines, 1)
+                    if "sh" in l and "-c" in l
+                    and ("Runtime.getRuntime().exec" in l
+                         or "ProcessBuilder" in l)]
+        self.assertTrue(sh_lines, "no sh -c sink lines in the fixture")
+        by_line = {}
+        for f in findings:
+            by_line.setdefault(f["line"], []).append(f)
+        fmt_hits = [f for f in by_line.get(fmt_line, [])
+                    if f["rule_id"] == "SQLI005"]
+        self.assertTrue(fmt_hits,
+                        f"String.format sink line {fmt_line} reports no SQLI005")
+        for ln in sh_lines:
+            crit = [f for f in by_line.get(ln, [])
+                    if f["rule_id"] == "CMD005"
+                    and f["severity"] == "critical"]
+            self.assertTrue(
+                crit,
+                f"sh -c sink line {ln} reports no critical CMD005: "
+                f"{by_line.get(ln, [])}")
+
     def test_sarif_output(self):
         code, sarif = scan_sarif(os.path.join(FIX, "py_vuln.py"))
         self.assertEqual(code, 1)
@@ -1918,7 +1950,7 @@ class TestPrecommit(unittest.TestCase):
         self.assertEqual(hook["language"], "script")
         self.assertEqual(hook["entry"], "scripts/loophole-pre-commit.sh")
         for tag in ("javascript", "jsx", "ts", "tsx", "python", "go",
-                    "php"):
+                    "php", "java"):
             self.assertIn(tag, hook["types_or"],
                           f"types_or is missing {tag}")
 
@@ -1947,10 +1979,20 @@ class TestPrecommit(unittest.TestCase):
         self.assertEqual(proc.returncode, 1,
                          "hook should fail on py_vuln.py:\n" + proc.stdout)
 
+    def test_hook_fails_on_java_fixture(self):
+        proc = self._run_hook(os.path.join(FIX, "java_vuln.java"))
+        self.assertEqual(proc.returncode, 1,
+                         "hook should fail on java_vuln.java:\n" + proc.stdout)
+
     def test_hook_passes_on_clean_fixture(self):
         proc = self._run_hook(os.path.join(FIX, "py_clean.py"))
         self.assertEqual(proc.returncode, 0,
                          "hook should pass on py_clean.py:\n" + proc.stdout)
+
+    def test_hook_passes_on_java_fixture(self):
+        proc = self._run_hook(os.path.join(FIX, "java_clean.java"))
+        self.assertEqual(proc.returncode, 0,
+                         "hook should pass on java_clean.java:\n" + proc.stdout)
 
     def test_hook_scans_each_staged_file(self):
         """Several staged files in one invocation: the hook scans them
