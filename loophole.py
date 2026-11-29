@@ -421,7 +421,8 @@ def _derived_assign(code, lang, tainted):
         # avoid `==`, `!=`, `<=`, `>=` false matches
         if re.match(r"[@$]*[A-Za-z_]\w*\s*[=!<>]=\s*", code[m.start():]):
             return None
-        var = tainted_in_call(rhs, tainted)
+        var = tainted_in_call(
+            _ruby_code_only(rhs) if lang == "ruby" else rhs, tainted)
         if not var:
             return None
         if (_ruby_has_interp(rhs)
@@ -746,6 +747,8 @@ def _ruby_iter_call_args(lines, start_line, func_pat):
         while j < len(blanked) and blanked[j] in " \t":
             j += 1
         if j < len(blanked) and blanked[j] == "(":
+            if re.search(r"\bdef\s+(?:self\.)?\s*$", blanked[:m.start()]):
+                continue  # `def system(cmd)` defines a method, not a call
             yield _balanced_paren_args(text, j)
             continue
         # No-parentheses call: the rest of the line is the argument.
@@ -906,7 +909,13 @@ def find_tainted_vars(lines, lang):
             if lang == "ruby" and not _ruby_pos_outside_string(code, m.start()):
                 continue  # `name = '...'` inside a string is not an assignment
             lhs, rhs = m.group(1), m.group(2)
-            if not _source_hit(rhs, lang):
+            # A source name inside a string literal is text, not a read:
+            # x = "params are accepted" must not taint x. Blank the
+            # literal contents first; #{...} interpolation is kept as
+            # code by _ruby_code_only, so x = "#{params[:id]}" still
+            # taints.
+            rhs_src = _ruby_code_only(rhs) if lang == "ruby" else rhs
+            if not _source_hit(rhs_src, lang):
                 continue
             # destructuring: mark each name
             if lang == "js" and "{" in pat:
@@ -1241,6 +1250,66 @@ def find_formatted_vars(lines, lang):
     return found
 
 
+def _ruby_formatted_asof(lines, upto_line):
+    """Vars holding a dynamically-built Ruby string as of upto_line.
+
+    Assignments are replayed in order, so a variable reassigned to a
+    plain literal before the sink — or only interpolated after it —
+    is not treated as formatted at the sink. Mirrors the taint_asof
+    replay; heredoc bodies are scanned only up to the sink line and
+    skipped as code afterwards (body text is not Ruby code).
+    """
+    found = set()
+    i = 0
+    while i < upto_line:
+        line = lines[i]
+        code = _code_line(line, "ruby")
+        m = re.search(
+            r"([@$]*[A-Za-z_]\w*)\s*=\s*<<[-~]?([\"']?)([A-Za-z_]\w*)\2",
+            line)
+        if m and _ruby_pos_outside_string(code, m.start()):
+            var, quote, term = m.group(1), m.group(2), m.group(3)
+            j = i + 1
+            dynamic = False
+            while j < upto_line:
+                if re.match(r"\s*" + re.escape(term) + r"\s*$", lines[j]):
+                    break
+                if quote != "'" and ("#{" in lines[j]
+                                    or "#@" in lines[j]
+                                    or "#$" in lines[j]):
+                    dynamic = True
+                j += 1
+            if dynamic:
+                found.add(var)
+            else:
+                found.discard(var)
+            i = j + 1
+            continue
+        for pat in ASSIGN_PATTERNS["ruby"]:
+            m = re.search(pat, code)
+            if not m:
+                continue
+            if not _ruby_pos_outside_string(code, m.start()):
+                continue
+            lhs, rhs = m.group(1), m.group(2)
+            # avoid `==`, `!=`, `<=`, `>=` false matches
+            if re.match(r"[@$]*[A-Za-z_]\w*\s*[=!<>]=\s*",
+                        code[m.start():]):
+                break
+            rhs_s = rhs.strip()
+            dynamic = ((rhs_s.startswith('"') and _ruby_has_interp(rhs))
+                       or _ruby_pct_format(code[m.start():]))
+            if dynamic:
+                found.add(lhs)
+            else:
+                # Reassigned to a plain value: the interpolated
+                # string no longer reaches the sink.
+                found.discard(lhs)
+            break
+        i += 1
+    return found
+
+
 def _taint_note(var, src, sink):
     """Human-readable taint flow note, or None."""
     if var:
@@ -1296,6 +1365,17 @@ class Ctx:
                 _taint_step(tail, tail_origin, line, self.lang)
             result.update(tail)
         return result
+
+    def formatted_asof(self, lineno):
+        """Vars holding a dynamically-built string as of a sink line.
+
+        Ruby replays assignments up to the line, so a stale or
+        not-yet-made interpolation does not count; other languages
+        keep the file-wide set.
+        """
+        if self.lang != "ruby":
+            return self.formatted
+        return _ruby_formatted_asof(self.lines, lineno)
 
     def flow(self, args, lineno=None):
         """Taint flow into call arguments.
@@ -1593,7 +1673,7 @@ def _sqli_ruby(ctx):
                        or re.search(r"""['"]\s*\+\s*|\+[\s]*['"]""", first)
                        is not None
                        or _ruby_pct_format(first)
-                       or first in ctx.formatted)
+                       or first in ctx.formatted_asof(i))
             # `?` and `:name` bind parameters; a hash form (where(id: id))
             # passes values as data, not SQL text. Only placeholders
             # inside a string literal count: `:sym` in params[:sym]
@@ -1856,6 +1936,30 @@ def rule_CMD004(ctx):
     return out
 
 
+def _ruby_safe_arg(arg):
+    """True if a Ruby command argument is a constant.
+
+    A string literal without interpolation, a number, a symbol, or an
+    array of constants never carries attacker-controlled shell text,
+    so system(["ls", "-la"]) is as safe as system("ls", "-la").
+    """
+    a = arg.strip()
+    if not a:
+        return False
+    if is_string_literal(a) and not _ruby_has_interp(a):
+        return True
+    if re.fullmatch(r"\d+(?:_\d+)*(?:\.\d+)?", a):
+        return True
+    if re.fullmatch(r":[A-Za-z_]\w*[?!]?", a):
+        return True
+    if a.startswith("[") and a.endswith("]"):
+        inner = a[1:-1].strip()
+        if not inner:
+            return True
+        return all(_ruby_safe_arg(p) for p in _split_top_level_args(inner))
+    return False
+
+
 def rule_CMD005(ctx):
     """Ruby system/backticks/exec/Open3 with a dynamic command."""
     out = []
@@ -1904,12 +2008,18 @@ def rule_CMD005(ctx):
             for args in _ruby_iter_call_args(ctx.lines, i, func):
                 parts = [p.strip() for p in
                          _split_top_level_args(args) if p.strip()]
-                # Every argument a plain literal: safe. A double-quoted
+                # Every argument a constant: safe. A double-quoted
                 # string still counts as dynamic when it interpolates
                 # (is_string_literal alone would call "ls #{dir}" safe).
-                if parts and all(is_string_literal(p)
-                               and not _ruby_has_interp(p) for p in parts):
+                if parts and all(_ruby_safe_arg(p) for p in parts):
                     continue  # every argument a literal: safe
+                # Argv form: a literal command with separate argv
+                # arguments never goes through a shell, so even a
+                # tainted argv value (system("ls", dir)) cannot inject.
+                # Only a dynamic first argument (the program itself)
+                # stays suspicious.
+                if len(parts) >= 2 and _ruby_safe_arg(parts[0]):
+                    continue
                 taint_var, taint_src = ctx.flow(args, i)
                 if (_ruby_has_interp(args) or taint_var or taint_src
                         or re.search(r"""['"]\s*\+|\+[\s]*['"]""", args)
@@ -2117,26 +2227,36 @@ def rule_RAND003(ctx):
 def rule_RAND005(ctx):
     """rand() used for security-sensitive values (Ruby)."""
     out = []
+    rand_rx = re.compile(r"(?<![\w.])(?:Kernel\.)?rand\s*\(")
     for i, line in enumerate(ctx.lines, 1):
         code = _strip_ruby_comment(line)
-        # Kernel.rand / bare rand; SecureRandom.random_number and
-        # SecureRandom.hex never match (no bare `rand(` call), and a
-        # line that already uses SecureRandom stays silent.
-        if not re.search(r"(?<![\w.])(?:Kernel\.)?rand\s*\(", code):
-            continue
-        if "SecureRandom" in code:
-            continue
-        context = code if i == 1 else ctx.lines[i - 2] + "\n" + code
-        if not re.search(r"(?i)(token|secret|password|passwd|key|nonce|otp|"
-                         r"session|uuid|captcha|salt)", context):
-            continue
-        out.append(ctx.hit(
-            "RAND005", "medium",
-            "rand() for security-sensitive value (Ruby)", i,
-            "Kernel.rand is a seeded PRNG (Mersenne Twister) — "
-            "unsuitable for tokens, passwords or salts.",
-            "Use SecureRandom: SecureRandom.hex(16), "
-            "SecureRandom.random_number(n), SecureRandom.uuid."))
+        # Match in code outside string literals: message text such as
+        # "call rand(5) for the token" is not a rand() call.
+        blanked = _ruby_code_only(code)
+        for m in rand_rx.finditer(blanked):
+            # A rand() that is an argument inside a SecureRandom call
+            # (SecureRandom.random_number(rand(6))) still draws from
+            # SecureRandom, so only that call is exempt — an unrelated
+            # rand() sharing the line is judged on its own.
+            before = blanked[:m.start()]
+            if re.search(r"SecureRandom\.\w+\s*\([^)]*$", before):
+                continue
+            # Sensitive context comes from code, not string text, on
+            # this line and the previous one.
+            prev = ("" if i == 1 else _ruby_code_only(
+                _strip_ruby_comment(ctx.lines[i - 2])))
+            context = blanked if i == 1 else prev + "\n" + blanked
+            if not re.search(r"(?i)(token|secret|password|passwd|key|nonce|otp|"
+                             r"session|uuid|captcha|salt)", context):
+                continue
+            out.append(ctx.hit(
+                "RAND005", "medium",
+                "rand() for security-sensitive value (Ruby)", i,
+                "Kernel.rand is a seeded PRNG (Mersenne Twister) — "
+                "unsuitable for tokens, passwords or salts.",
+                "Use SecureRandom: SecureRandom.hex(16), "
+                "SecureRandom.random_number(n), SecureRandom.uuid."))
+            break  # one finding per line
     return out
 
 

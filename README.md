@@ -198,7 +198,7 @@ repos:
 ```
 
 The hook scans every staged JavaScript, TypeScript, Python, Go, PHP and Ruby
-file and fails the commit when a file has critical or high findings
+(.rb and .erb) file and fails the commit when a file has critical or high findings
 (the scanner's default exit behaviour). Until the package is
 pip-installable (issue #21), the hook runs from a checkout of this
 repository via a small wrapper script, because `loophole scan` is not

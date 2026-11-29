@@ -296,6 +296,41 @@ class TestFixtures(unittest.TestCase):
                     code, 1,
                     f"{name}: exit code should be 1 (critical/high present)")
 
+    def test_ruby_per_line_findings(self):
+        """Each Ruby command form must fire on its own line (PR #186).
+
+        test_vulnerable_fixtures only checks rule IDs, so one form
+        (e.g. system(cmd)) can mask a missed one (backticks, exec,
+        Open3). The prefix must match code at the start of the line,
+        so a sink named inside a string or a comment cannot satisfy
+        it. Also pins the instance-var taint copy and the weak rand()
+        next to an unrelated SecureRandom use.
+        """
+        _, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
+        by_line = {}
+        for f in findings:
+            by_line.setdefault(f["line"], set()).add(f["rule_id"])
+        with open(os.path.join(FIX, "ruby_vuln.rb")) as fh:
+            lines = fh.read().splitlines()
+        cases = [
+            ("system(cmd)", "CMD005"),
+            ('system("ls #{cmd}")', "CMD005"),
+            ("output = `echo #{name}`", "CMD005"),
+            ('exec("ls #{cmd}")', "CMD005"),
+            ('Open3.capture3("ls #{cmd}")', "CMD005"),
+            ("system(input)", "CMD005"),
+            ("User.where(query)", "SQLI005"),
+            ("otp = rand(100000); token = SecureRandom.hex(16)", "RAND005"),
+        ]
+        for prefix, rule in cases:
+            hits = [n + 1 for n, l in enumerate(lines)
+                    if l.strip().startswith(prefix)]
+            self.assertTrue(hits, f"fixture lacks form: {prefix}")
+            for n in hits:
+                self.assertIn(rule, by_line.get(n, set()),
+                              f"ruby_vuln.rb:{n} ({prefix}): no {rule} "
+                              f"(got {sorted(by_line.get(n, set()))})")
+
     def test_clean_fixtures(self):
         for name in CLEAN:
             with self.subTest(fixture=name):

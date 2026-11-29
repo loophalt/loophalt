@@ -45,3 +45,11 @@ eval(theme) # EVAL001
 # system(params[:cmd])
 # eval(params[:code])
 msg = "never call system(cmd) in this app" # CMD005-safe: sink inside a string
+
+# Instance-variable copy keeps taint (PR #186).
+@raw = params[:q]
+query = @raw
+User.where(query) # SQLI005 (tainted instance-var copy)
+
+# A weak rand() next to an unrelated SecureRandom use still fires (PR #186).
+otp = rand(100000); token = SecureRandom.hex(16) # RAND005
