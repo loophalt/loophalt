@@ -6,7 +6,7 @@ This project is tested with BrowserStack.
 
 **Loophole** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
-crypto and more — across **JavaScript/TypeScript, Python, Go and PHP**.
+crypto and more — across **JavaScript/TypeScript, Python, Go, PHP and Java**.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
 
@@ -197,7 +197,7 @@ repos:
       - id: loophole
 ```
 
-The hook scans every staged JavaScript, TypeScript, Python, Go and PHP
+The hook scans every staged JavaScript, TypeScript, Python, Go, PHP and Java
 file and fails the commit when a file has critical or high findings
 (the scanner's default exit behaviour). Until the package is
 pip-installable (issue #21), the hook runs from a checkout of this
@@ -250,7 +250,7 @@ Loophole found 3 issue(s): 1 critical, 2 high, 0 medium
   (no shell). Never concatenate input into a command string.
 ```
 
-## Rules (64)
+## Rules (66)
 
 | ID | Severity | What it catches |
 |----|----------|-----------------|
@@ -263,6 +263,7 @@ Loophole found 3 issue(s): 1 critical, 2 high, 0 medium
 | <a name="rule-sqli002"></a>SQLI002 | high | SQL string building — Python (f-strings, `%`, `.format`) |
 | <a name="rule-sqli003"></a>SQLI003 | high | SQL string building — Go (`fmt.Sprintf`, concat) |
 | <a name="rule-sqli004"></a>SQLI004 | high | SQL string building — PHP (`.` concat) |
+| <a name="rule-sqli005"></a>SQLI005 | high | SQL string building — Java (`Statement.execute*` / `prepareStatement`, `+` concat, `String.format`) |
 | <a name="rule-xss001"></a>XSS001 | high | Dynamic `innerHTML` / `outerHTML` assignment |
 | <a name="rule-xss002"></a>XSS002 | medium | Dynamic `document.write()` |
 | <a name="rule-xss003"></a>XSS003 | high | React `dangerouslySetInnerHTML` with dynamic value |
@@ -271,6 +272,7 @@ Loophole found 3 issue(s): 1 critical, 2 high, 0 medium
 | <a name="rule-cmd002"></a>CMD002 | critical | Python `os.system` / `shell=True` with dynamic command |
 | <a name="rule-cmd003"></a>CMD003 | critical | Go `exec.Command("sh","-c", …)` / tainted args |
 | <a name="rule-cmd004"></a>CMD004 | critical | PHP `system/exec/shell_exec/passthru` with `$` input |
+| <a name="rule-cmd005"></a>CMD005 | critical | Java `Runtime.exec` / `ProcessBuilder` with dynamic command (`"sh","-c"` / tainted args) |
 | <a name="rule-path001"></a>PATH001 | high | File operation on user-influenced path |
 | <a name="rule-path002"></a>PATH002 | medium | `..` traversal combined with user input |
 | <a name="rule-path003"></a>PATH003 | high | Predictable temp file name via `tempfile.mktemp()` (Python) |
@@ -291,9 +293,9 @@ Loophole found 3 issue(s): 1 critical, 2 high, 0 medium
 | <a name="rule-dbg001"></a>DBG001 | medium | Debug mode enabled (`debug=True`, `DEBUG = True`) |
 | <a name="rule-err001"></a>ERR001 | medium | Stack traces / exception details sent to client |
 | <a name="rule-proto001"></a>PROTO001 | high | Prototype pollution via deep-merge of user input (JS/TS) |
-| <a name="rule-deser001"></a>DESER001 | high | Unsafe deserialization (`pickle`, `shelve`, `unserialize`, `yaml.load`) — PHP `unserialize()` on dynamic data of unknown origin is medium |
+| <a name="rule-deser001"></a>DESER001 | high | Unsafe deserialization (`pickle`, `shelve`, `unserialize`, `yaml.load`, Java `ObjectInputStream.readObject()`) — PHP `unserialize()` on dynamic data of unknown origin is medium |
 | <a name="rule-nosql001"></a>NOSQL001 | high | NoSQL injection — input flowing into MongoDB-style queries |
-| <a name="rule-xxe001"></a>XXE001 | high | XML external entity — XML parsers without hardening |
+| <a name="rule-xxe001"></a>XXE001 | high | XML external entity — XML parsers without hardening (incl. Java `DocumentBuilderFactory` / `SAXParserFactory`) |
 | <a name="rule-redir001"></a>REDIR001 | medium | Open redirect — target taken from user input |
 | <a name="rule-zip001"></a>ZIP001 | high | Zip Slip — archive extraction without path validation |
 | <a name="rule-csrf001"></a>CSRF001 | medium | State-changing routes, no CSRF protection (app-level heuristic) |
@@ -328,11 +330,15 @@ Loophole performs lightweight intra-file taint analysis:
 
 1. **Sources** — assignments from `req.query` / `req.body` / `req.params`,
    `request.args` / `request.form`, `$_GET` / `$_POST` / `$_REQUEST` /
-   `$_COOKIE`, `r.URL.Query()`, `os.Args`, and friends mark a variable tainted.
+   `$_COOKIE`, `r.URL.Query()`, `os.Args`, `request.getParameter()` /
+   `request.getHeader()`, Spring `@RequestParam` / `@PathVariable`
+   parameters, `Scanner.nextLine()` / `BufferedReader.readLine()`, and
+   friends mark a variable tainted.
 2. **Direct sources** — `query($_GET['id'])` (no intermediate variable) is
    caught too.
 3. **Formatted strings** — variables holding interpolated SQL/HTML
-   (f-strings, template literals, `fmt.Sprintf`, `"…$x"`) are tracked so
+   (f-strings, template literals, `fmt.Sprintf`, `"…$x"`, Java `"…" + x` /
+   `String.format(...)`) are tracked so
    `q = f"…{x}"; cursor.execute(q)` still flags.
 4. **Sinks** — SQL calls, `exec`/`system`, `eval`, file functions, HTTP
    clients. When tainted data reaches a sink, the finding shows the path:
@@ -615,4 +621,5 @@ clean (exit 0).
 ## License
 
 MIT — see `LICENSE`. Loophole is free and non-commercial: no paid tiers, no telemetry, no usage restrictions beyond the MIT terms.
+
 
