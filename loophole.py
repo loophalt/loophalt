@@ -53,7 +53,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 VERSION = "1.2.2"
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -275,9 +275,12 @@ TAINT_SOURCES = {
     # Java: servlet request + console/stdin readers. Spring
     # @RequestParam/@PathVariable parameters are handled separately in
     # find_tainted_vars (they are declarations, not assignments).
+    # The request receiver is usually `request`, sometimes `req`.
+    # Only Scanner.nextLine() is a source: a bare .next() would also
+    # match Iterator/ResultSet reads, which are not user input.
     "java": [
-        r"request\.(getParameter|getParameterValues|getHeader|getCookies)\s*\(",
-        r"\.next(?:Line)?\s*\(",       # Scanner.next() / nextLine()
+        r"(?:request|req)\.(getParameter|getParameterValues|getHeader|getCookies)\s*\(",
+        r"\.nextLine\s*\(",               # Scanner.nextLine()
         r"\.readLine\s*\(",            # BufferedReader.readLine()
         r"new\s+Scanner\s*\(",
     ],
@@ -1249,8 +1252,8 @@ def rule_CMD005(ctx):
             continue
         first = _first_arg(args).strip()
         taint_var, taint_src = ctx.flow(args, i)
-        shell = (re.search(r'"sh"\s*,\s*"-c"', args) is not None
-                 or re.search(r'"sh\s+-c\b', args) is not None)
+        shell = (re.search(r'"(?:[^"]*/)?sh"\s*,\s*"-c"', args) is not None
+                 or re.search(r'"(?:[^"]*/)?sh\s+-c\b', args) is not None)
         dynamic = taint_var is not None or not is_string_literal(first)
         if shell and dynamic:
             out.append(ctx.hit(
@@ -1516,7 +1519,7 @@ def rule_CRY003(ctx):
         "go": [r"\bdes\.NewCipher\b", r"\bdes\.NewTripleDESCipher\b",
                r"\brc4\.NewCipher\b"],
         "php": [r"(?i)['\"]des(-ede3?)?['\"]", r"MCRYPT_DES\b"],  # loophole: skip=CRY003
-        "java": [r"Cipher\.getInstance\s*\(\s*\"(DES|DESede|RC4)"],
+        "java": [r"(?i)Cipher\.getInstance\s*\(\s*\"(des|desede|rc4)"],
     }
     return regex_rule(
         ctx, "CRY003", "medium", "Weak cipher (DES/3DES/RC4)", pats,
@@ -2399,9 +2402,12 @@ def rule_XXE001(ctx):
                     "Pass LIBXML_NONET (and LIBXML_NOENT off) to the load "
                     "call, or disable the entity loader on PHP < 8."))
     elif ctx.lang == "java":
+        # setExpandEntityReferences(false) alone does not reliably stop
+        # external-entity resolution, so it is not sufficient hardening.
         hardened = ("disallow-doctype-decl" in text
-                    or "setExpandEntityReferences(false)" in text
-                    or "FEATURE_SECURE_PROCESSING" in text)
+                    or "FEATURE_SECURE_PROCESSING" in text
+                    or "ACCESS_EXTERNAL_DTD" in text
+                    or "ACCESS_EXTERNAL_SCHEMA" in text)
         if hardened:
             return out
         for i, line in enumerate(ctx.lines, 1):
@@ -2417,8 +2423,8 @@ def rule_XXE001(ctx):
                     "can read local files (file:///etc/passwd) or hit "
                     "internal services (SSRF).",
                     "Set disallow-doctype-decl to true on the factory (and "
-                    "FEATURE_SECURE_PROCESSING), or "
-                    "setExpandEntityReferences(false)."))
+                    "FEATURE_SECURE_PROCESSING), or restrict external "
+                    "access with ACCESS_EXTERNAL_DTD / ACCESS_EXTERNAL_SCHEMA."))
     return out
 
 
