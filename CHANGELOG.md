@@ -2,6 +2,32 @@
 
 All notable changes to Loophole are documented here.
 
+## Unreleased
+
+### Bug fixes
+
+- **Sink rules no longer fire on commented-out code or Python
+  docstrings (fixes #224)** — most rules scanned the raw file lines,
+  so a `# open(q)`, `// fs.readFile(q)`, `/* ... */` block or a
+  triple-quoted docstring containing a sink was reported as a live
+  finding, and a `#` comment naming a source (`# q = input()`) tainted
+  a variable that was never assigned from input. Only the Ruby rules
+  stripped comments. A new `_code_lines()` builds a parallel,
+  comment-stripped view of each file (same length, so line numbers
+  never shift): `#` for Python, `//` and `/* ... */` for JS/Go/PHP
+  (`#` too for PHP), string-aware so `//` inside `"http://..."` or a
+  JS regex literal and `#` inside a string literal are kept, and
+  standalone triple-quoted docstrings are blanked. `Ctx` precomputes
+  it as `code_lines`; rules, taint tracking and file-wide guard checks
+  match against it, while findings still snippet from the raw lines.
+  Secrets (SEC001–SEC005) keep scanning raw lines — a hardcoded
+  credential in a comment is still a leak. The fix also surfaces a
+  finding the comments used to hide: `py_vuln.py` line 102
+  (`yaml.load(text)  # DESER001 (no SafeLoader)`) now correctly fires
+  DESER001, so the annotation counts move 53 → 54 lines (40 → 41
+  errors). `CACHE_VERSION` is bumped 4 → 5 so caches written before
+  this fix are rescanned.
+
 ## 1.3.0 — 2026-11-30
 
 ### New rules (62 → 72)

@@ -54,7 +54,11 @@ import sys
 import xml.etree.ElementTree as ET
 
 VERSION = "1.3.0"
-CACHE_VERSION = 4
+# Bumped to 5 for the comment/docstring stripping fix (issue #224):
+# caches written before it replay findings for commented-out sinks
+# and miss findings a comment used to hide (e.g. DESER001 behind a
+# "(no SafeLoader)" note), so they must be rescanned.
+CACHE_VERSION = 5
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -784,12 +788,237 @@ def _code_line(line, lang):
     taint an assignment, and a sink named only in a comment must not
     flag. Ruby `#{...}` interpolation is kept: `#` followed by `{`
     inside a string is code, not a comment.
+
+    Single-line view of _code_lines: a multi-line block comment or
+    docstring opened on an earlier line cannot be recognised here, so
+    rules and taint tracking use _code_lines (via ctx.code_lines)
+    instead — this stays for one-line callers.
     """
-    if lang == "go":
-        return _strip_line_comment(line, ("//",))
+    return _code_lines([line], lang)[0]
+
+
+def _code_lines(lines, lang):
+    """Parallel list of `lines` with comments blanked out (issue #224).
+
+    One entry per line, so line numbers never shift; findings still
+    point at the original lines (ctx.hit snippets come from ctx.lines).
+    Python docstrings — standalone triple-quoted string statements —
+    are blanked too, since they are inert text, not code. String
+    contents are otherwise kept, so rules that match inside literals
+    (e.g. CRY003 `'des'`) still see them. Ruby reuses _rb_code_line;
+    other languages return the lines unchanged.
+    """
     if lang == "rb":
-        return _rb_code_line(line)
-    return line
+        return [_rb_code_line(l) for l in lines]
+    if lang == "py":
+        return _py_code_lines(lines)
+    if lang in ("js", "go", "php"):
+        return _c_code_lines(lines, lang)
+    return list(lines)
+
+
+_PY_STR_PREFIX = "rRuUfFbB"
+
+
+def _py_code_lines(lines):
+    """Python lines with `#` comments and docstrings blanked.
+
+    String-aware: a `#` inside a (possibly multi-line) string is
+    literal text, and a `#` in a comment can never open a string.
+    A triple-quoted string is a docstring — and blanked — when it
+    starts a statement: nothing but whitespace before it on the line,
+    or the line so far ends with `:` (def/class/if header) or `;`.
+    A triple-quoted string assigned to a variable is a value, so its
+    contents are kept.
+    """
+    out = []
+    in_str = None    # "'", '"', "'''" or '"""' — spans lines when triple
+    in_doc = False   # the open triple-quoted string is a docstring
+    for raw in lines:
+        chars = list(raw)
+        n = len(raw)
+        i = 0
+        code_before = []  # code chars seen on this line, outside strings
+        while i < n:
+            if in_str:
+                if len(in_str) == 3:
+                    if raw.startswith(in_str, i):
+                        if in_doc:
+                            for k in range(i, i + 3):
+                                chars[k] = " "
+                        in_str = None
+                        in_doc = False
+                        i += 3
+                        continue
+                    if raw[i] == "\\":
+                        i += 2
+                        continue
+                    if in_doc:
+                        chars[i] = " "
+                    i += 1
+                    continue
+                if raw[i] == "\\":
+                    i += 2
+                    continue
+                if raw[i] == in_str:
+                    in_str = None
+                i += 1
+                continue
+            ch = raw[i]
+            if ch == "#":
+                for k in range(i, n):
+                    chars[k] = " "
+                break
+            # triple-quoted string, possibly with an r/u/f/b prefix
+            j = i
+            if ch in _PY_STR_PREFIX and raw[i + 1:i + 4] in ("'''", '"""'):
+                j = i + 1
+            elif raw[i:i + 2].lower() in ("br", "rb", "fr", "rf") \
+                    and raw[i + 2:i + 5] in ("'''", '"""'):
+                j = i + 2
+            if raw[j:j + 3] in ("'''", '"""'):
+                q = raw[j:j + 3]
+                before = "".join(code_before).strip()
+                in_doc = (not before or before.endswith(":")
+                          or before.endswith(";"))
+                in_str = q
+                if in_doc:
+                    for k in range(i, j + 3):
+                        chars[k] = " "
+                i = j + 3
+                continue
+            if ch in "'\"":
+                in_str = ch
+                i += 1
+                continue
+            code_before.append(ch)
+            i += 1
+        out.append("".join(chars))
+    return out
+
+
+_JS_REGEX_KEYWORDS = frozenset({
+    "return", "typeof", "case", "delete", "void", "in", "of", "new",
+    "throw", "yield", "await", "else", "do",
+})
+
+
+def _js_regex_allowed(line, pos):
+    """True if a `/` at pos may open a JS regex literal.
+
+    A `/` after an identifier or `)` is division; after an operator,
+    opener or a keyword such as `return` it starts a regex. Mirrors
+    the previous-token heuristic _rb_code_line uses for `%` literals.
+    """
+    j = pos - 1
+    while j >= 0 and line[j] in " \t":
+        j -= 1
+    if j < 0:
+        return True
+    c = line[j]
+    if c in "=([,{;!&|<>+-*/%?:~^":
+        return True
+    if c.isalnum() or c in "_$":
+        k = j
+        while k >= 0 and (line[k].isalnum() or line[k] in "_$"):
+            k -= 1
+        return line[k + 1:j + 1] in _JS_REGEX_KEYWORDS
+    return False
+
+
+def _consume_js_regex(line, pos):
+    """Index just past a regex literal starting at pos (`/`), or len."""
+    i, n = pos + 1, len(line)
+    in_class = False
+    while i < n:
+        ch = line[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "[":
+            in_class = True
+        elif ch == "]":
+            in_class = False
+        elif ch == "/" and not in_class:
+            i += 1
+            while i < n and line[i].isalpha():
+                i += 1  # flags
+            return i
+        elif ch == "\n":
+            break
+        i += 1
+    return n
+
+
+def _c_code_lines(lines, lang):
+    """JS/Go/PHP lines with `//` (`#` for PHP) and `/* ... */` blanked.
+
+    String-aware (single/double quotes, plus backticks, which span
+    lines in JS/Go/PHP) so a `//` inside a URL or a `#` inside a
+    string is kept. A `//` inside a JS regex literal
+    (`/^https?:\\/\\//`) is kept too. Block comments are space-filled
+    rather than deleted, so tokens either side cannot join.
+    """
+    out = []
+    in_block = False
+    in_tick = False  # backtick string spanning lines
+    for raw in lines:
+        chars = list(raw)
+        n = len(raw)
+        i = 0
+        in_str = None  # ' or " — never spans lines in these languages
+        while i < n:
+            if in_block:
+                if raw.startswith("*/", i):
+                    chars[i] = chars[i + 1] = " "
+                    in_block = False
+                    i += 2
+                    continue
+                chars[i] = " "
+                i += 1
+                continue
+            if in_tick:
+                if raw[i] == "\\" and lang == "js":
+                    i += 2
+                    continue
+                if raw[i] == "`":
+                    in_tick = False
+                i += 1
+                continue
+            if in_str:
+                if raw[i] == "\\":
+                    i += 2
+                    continue
+                if raw[i] == in_str:
+                    in_str = None
+                i += 1
+                continue
+            ch = raw[i]
+            if ch in "\"'":
+                in_str = ch
+                i += 1
+                continue
+            if ch == "`":
+                in_tick = True
+                i += 1
+                continue
+            if raw.startswith("/*", i):
+                chars[i] = chars[i + 1] = " "
+                in_block = True
+                i += 2
+                continue
+            if raw.startswith("//", i) or (lang == "php" and ch == "#"):
+                for k in range(i, n):
+                    chars[k] = " "
+                break
+            if ch == "/" and lang == "js" \
+                    and not raw.startswith(("/*", "//"), i) \
+                    and _js_regex_allowed(raw, i):
+                i = _consume_js_regex(raw, i)
+                continue
+            i += 1
+        out.append("".join(chars))
+    return out
 
 
 def _in_string(line, pos, lang=None):
@@ -1400,11 +1629,17 @@ class Ctx:
         self.path = path
         self.lang = lang
         self.lines = lines
-        scoped, returners = _interproc_facts(lines, lang)
+        # Parallel list with comments (and Python docstrings) blanked
+        # out, same length so line numbers never shift (issue #224).
+        # Rules and taint tracking match against code_lines; findings
+        # still snippet from the raw lines, and the SEC secret rules
+        # keep scanning raw lines (a credential in a comment is a leak).
+        self.code_lines = _code_lines(lines, lang)
+        scoped, returners = _interproc_facts(self.code_lines, lang)
         self.returners = returners
         self.scoped = scoped
-        self.tainted = find_tainted_vars(lines, lang, returners)
-        self.formatted = find_formatted_vars(lines, lang)
+        self.tainted = find_tainted_vars(self.code_lines, lang, returners)
+        self.formatted = find_formatted_vars(self.code_lines, lang)
         self._asof_line = 0      # lines replayed into _asof_state so far
         self._asof_state = {}
         self._asof_origin = {}
@@ -1424,7 +1659,7 @@ class Ctx:
         if self.lang != "rb":
             return set(self.formatted)
         state = set()
-        for line in self.lines[:lineno]:
+        for line in self.code_lines[:lineno]:
             code = _code_line(line, "rb")
             for stmt in _rb_statements(code):
                 m = re.search(
@@ -1483,14 +1718,14 @@ class Ctx:
             j = self._asof_line
             self._scope_seeds(j)
             _taint_step(self._asof_state, self._asof_origin,
-                        self.lines[j], self.lang, returners=self.returners)
+                        self.code_lines[j], self.lang, returners=self.returners)
             self._asof_line += 1
         idx = lineno - 1
         self._scope_seeds(idx)
         result = dict(self._asof_state)
-        for j in _enclosing_loops(self.lines, idx):
+        for j in _enclosing_loops(self.code_lines, idx):
             tail, tail_origin = {}, {}
-            for line in self.lines[idx + 1:_loop_end(self.lines, j) + 1]:
+            for line in self.code_lines[idx + 1:_loop_end(self.code_lines, j) + 1]:
                 _taint_step(tail, tail_origin, line, self.lang,
                             returners=self.returners)
             result.update(tail)
@@ -1509,16 +1744,21 @@ class Ctx:
 
 
 def regex_rule(ctx, rule_id, severity, title, patterns, why, fix,
-               exclude=None, cwe_cb=None):
+               exclude=None, cwe_cb=None, raw_lines=False):
     """Generic regex-per-line rule. patterns: {lang: [regex, ...]}.
 
     cwe_cb, when given, is called as cwe_cb(ctx, lineno, line) for a
     matched line and may return a per-finding CWE id that overrides
     the rule's CWE (e.g. CRY004: GCM nonce CWE-323 vs CBC IV
     CWE-329); returning None keeps the rule default.
+
+    Matching runs over ctx.code_lines (comments blanked, issue #224)
+    unless raw_lines is set — the SEC secret rules pass it, because a
+    hardcoded credential sitting in a comment is still a leak.
     """
+    lines = ctx.lines if raw_lines else ctx.code_lines
     findings = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(lines, 1):
         for pat in patterns.get(ctx.lang, []):
             if re.search(pat, line):
                 if exclude and exclude(line):
@@ -1580,7 +1820,8 @@ def rule_SEC001(ctx):
         "Load secrets from environment variables or a secrets manager "
         "(e.g. process.env.API_KEY, os.environ[\"API_KEY\"]). Rotate any "
         "exposed key immediately.",
-        exclude=exclude)
+        exclude=exclude,
+        raw_lines=True)
 
 
 def rule_SEC002(ctx):
@@ -1604,7 +1845,8 @@ def rule_SEC002(ctx):
         "persist in git history forever.",
         "Read credentials from env vars or a vault at runtime. Rotate any "
         "exposed password.",
-        exclude=exclude)
+        exclude=exclude,
+        raw_lines=True)
 
 
 def rule_SEC003(ctx):
@@ -1617,7 +1859,8 @@ def rule_SEC003(ctx):
         "the repo (or any leak of it) hands attackers the key.",
         "Delete the key from the repo AND from git history (e.g. git filter-"
         "repo), revoke/replace the keypair, load keys from a secrets manager.",
-        exclude=lambda line: "BEGIN PUBLIC KEY" in line)
+        exclude=lambda line: "BEGIN PUBLIC KEY" in line,
+        raw_lines=True)
 
 
 def rule_SEC004(ctx):
@@ -1629,7 +1872,8 @@ def rule_SEC004(ctx):
         "AWS keys in code get harvested by scanners within minutes of a "
         "public push and abused for cryptomining / data theft.",
         "Use IAM roles / instance profiles or env vars. Deactivate the "
-        "exposed key in the AWS console immediately.")
+        "exposed key in the AWS console immediately.",
+        raw_lines=True)
 
 
 def rule_SEC005(ctx):
@@ -1680,7 +1924,7 @@ SQLI_FIX = ("Use parameterized queries / prepared statements with bound "
 
 def _sqli_js(ctx):
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         args = call_args(line, r"\.(query|execute)")
         if args is None:
             continue
@@ -1709,11 +1953,11 @@ def _sqli_py(ctx):
     sa_text_imported = any(
         re.search(r"^\s*from\s+sqlalchemy[\w.]*\s+import\b[^\n#]*\btext\b",
                   line)
-        for line in ctx.lines)
+        for line in ctx.code_lines)
     sa_module = sa_text_imported or any(
-        re.search(r"^\s*import\s+sqlalchemy\b", line) for line in ctx.lines)
+        re.search(r"^\s*import\s+sqlalchemy\b", line) for line in ctx.code_lines)
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         sink = None
         args = call_args(line, r"\.(execute|executemany|executescript)")
         if args is not None:
@@ -1766,7 +2010,7 @@ def _sqli_py(ctx):
 
 def _sqli_go(ctx):
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         args = call_args(line, r"\.(Query|QueryRow|Exec)\b")
         if args is None:
             continue
@@ -1796,7 +2040,7 @@ def _sqli_go(ctx):
 
 def _sqli_php(ctx):
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         args = call_args(line, r"(mysql_query|mysqli_query|->query)")
         if args is None:
             continue
@@ -1830,7 +2074,7 @@ def _rb_call_args(ctx, start_line, func_pat, code_lines=None):
     no sink do not pay for joining the rest of the file.
     """
     if code_lines is None:
-        code_lines = [_code_line(l, "rb") for l in ctx.lines]
+        code_lines = [_code_line(l, "rb") for l in ctx.code_lines]
     first_line = code_lines[start_line - 1]
     if not re.search(func_pat, first_line):
         return
@@ -1945,7 +2189,7 @@ def _rb_interp_flow(ctx, text, lineno):
 
 def _sqli_rb(ctx):
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         code = _code_line(line, "rb")
         seen = set()
         for _m, args in _rb_call_args(
@@ -1994,7 +2238,7 @@ def rule_XSS001(ctx):
     """innerHTML / outerHTML assigned (+=) dynamic content."""
     pats = {"js": [r"\.(innerHTML|outerHTML)\s*\+?=(?!=)\s*(?![\"'`]\s*;)"]}
     findings = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         m = re.search(pats["js"][0], line)
         if not m:
             continue
@@ -2017,7 +2261,7 @@ def rule_XSS001(ctx):
 def rule_XSS002(ctx):
     """document.write with dynamic content."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         args = call_args(line, r"document\.write(?:ln)?")
         if args is None or is_string_literal(args):
             continue
@@ -2058,7 +2302,7 @@ def rule_XSS004(ctx):
                     r"<\?=\s*" + server,
                     r"\b(echo|print)\s*\(?\s*[^;]*" + server]}
     findings = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         for pat in pats["php"]:
             m = re.search(pat, line)
             if not m:
@@ -2105,7 +2349,7 @@ def _cmd_dynamic(args, tainted):
 def rule_CMD001(ctx):
     """JS child_process exec/spawn with dynamic command."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         for func in (r"(?:child_process\.|cp\.)?(exec|execSync)\b",
                      r"(?:child_process\.|cp\.)?(spawn|spawnSync)\b"):
             if not re.search(func + r"\s*\(", line):
@@ -2134,7 +2378,7 @@ def rule_CMD001(ctx):
 def rule_CMD002(ctx):
     """Python os.system / shell=True with dynamic command."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         for func in (r"os\.system", r"os\.popen",
                      r"subprocess\.(call|run|Popen|check_output)"):
             args = call_args(line, func)
@@ -2161,7 +2405,7 @@ def rule_CMD002(ctx):
 def rule_CMD003(ctx):
     """Go exec.Command with dynamic args / sh -c."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         args = call_args(line, r"exec\.Command")
         if args is None:
             continue
@@ -2189,7 +2433,7 @@ def rule_CMD004(ctx):
     pats = {"php": [r"(?i)\b(exec|system|shell_exec|passthru|popen|"
                     r"proc_open)\s*\("]}
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         m = re.search(pats["php"][0], line)
         if not m:
             continue
@@ -2212,7 +2456,7 @@ def rule_CMD004(ctx):
 def rule_CMD005(ctx):
     """Ruby system/backticks/exec/Open3 with interpolated or tainted command."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         code = _code_line(line, "rb")
         # backtick / %x() shell execution: `cmd #{x}`, %x[cmd #{x}]
         for m in re.finditer(r"`([^`]*)`", code):
@@ -2318,7 +2562,7 @@ FILE_SINKS = {
 def rule_PATH001(ctx):
     """File operation on user-influenced path."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         for pat in FILE_SINKS[ctx.lang]:
             m = re.search(pat, line)
             if not m:
@@ -2354,7 +2598,7 @@ def rule_PATH001(ctx):
 def rule_PATH002(ctx):
     """'..' traversal sequence combined with user input."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         for pat in FILE_SINKS[ctx.lang]:
             m = re.search(pat, line)
             if not m:
@@ -2390,12 +2634,12 @@ def rule_PATH003(ctx):
     imported = any(
         re.search(r"^\s*import\s+tempfile\b", line)
         or re.search(r"^\s*from\s+tempfile\s+import\b", line)
-        for line in ctx.lines
+        for line in ctx.code_lines
     )
     if not imported:
         return []
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         if (re.search(r"\btempfile\.mktemp\s*\(", line)
                 or re.search(r"(?<![\w.])mktemp\s*\(", line)):
             out.append(ctx.hit(
@@ -2419,10 +2663,10 @@ def rule_PATH003(ctx):
 def rule_RAND001(ctx):
     """Math.random() used for security-sensitive values (JS/TS)."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         if not re.search(r"Math\.random\s*\(\)", line):
             continue
-        context = line if i == 1 else ctx.lines[i - 2] + chr(10) + line
+        context = line if i == 1 else ctx.code_lines[i - 2] + chr(10) + line
         if not re.search(r"(?i)(token|secret|password|passwd|key|nonce|otp|"
                          r"session|uuid|captcha|salt)", context):
             continue
@@ -2439,13 +2683,13 @@ def rule_RAND001(ctx):
 def rule_RAND002(ctx):
     """random module used for secrets (Python)."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         if not re.search(r"\brandom\.(random|randint|choice|randrange|"
                          r"uniform)\s*\(", line):
             continue
         if "secrets" in line:
             continue
-        context = line if i == 1 else ctx.lines[i - 2] + chr(10) + line
+        context = line if i == 1 else ctx.code_lines[i - 2] + chr(10) + line
         if not re.search(r"(?i)(token|secret|password|passwd|key|nonce|otp|"
                          r"session|uuid|captcha|salt)", context):
             continue
@@ -2463,17 +2707,17 @@ def rule_RAND003(ctx):
     """math/rand used for secrets (Go)."""
     out = []
     # rand.X resolves to crypto/rand when that is the only rand import
-    imports_crypto = any('"crypto/rand"' in l for l in ctx.lines)
-    imports_math = any('"math/rand"' in l for l in ctx.lines)
+    imports_crypto = any('"crypto/rand"' in l for l in ctx.code_lines)
+    imports_math = any('"math/rand"' in l for l in ctx.code_lines)
     if imports_crypto and not imports_math:
         return out
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         if not re.search(r"\brand\.(Intn|Int|Float64|Read|Shuffle)\s*\(",
                          line):
             continue
         if "crypto/rand" in line:
             continue
-        context = line if i == 1 else ctx.lines[i - 2] + "\n" + line
+        context = line if i == 1 else ctx.code_lines[i - 2] + "\n" + line
         if not re.search(r"(?i)(token|secret|password|passwd|key|nonce|otp|"
                          r"session|uuid|captcha|salt)", context):
             continue
@@ -2773,7 +3017,7 @@ def _cry004_cwe(ctx, lineno, line, algorithm=_CRY004_NO_ALGORITHM):
             if "cbc" in mode:
                 return "CWE-329"
         return None
-    window = ctx.lines[max(0, lineno - 3):lineno + 2]
+    window = ctx.code_lines[max(0, lineno - 3):lineno + 2]
     if any(re.search(r"(?i)\bgcm\b", ln) for ln in window):
         return "CWE-323"
     return None
@@ -2795,14 +3039,14 @@ def rule_CRY004(ctx):
         "os.urandom / crypto/rand) and store it with the ciphertext.",
         cwe_cb=_cry004_cwe)
     if ctx.lang == "js":
-        source = "\n".join(ctx.lines)
+        source = "\n".join(ctx.code_lines)
         for offset, algorithm in _js_hardcoded_cipher_ivs(source):
             line = source.count("\n", 0, offset) + 1
             findings.append(ctx.hit(
                 "CRY004", "medium", "Hardcoded IV", line,
                 "Reusing a fixed IV with CBC/GCM leaks plaintext patterns and, for GCM, can destroy confidentiality entirely.",
                 "Generate a fresh random IV per encryption (crypto.randomBytes / os.urandom / crypto/rand) and store it with the ciphertext.",
-                cwe=_cry004_cwe(ctx, line, ctx.lines[line - 1],
+                cwe=_cry004_cwe(ctx, line, ctx.code_lines[line - 1],
                                 algorithm=algorithm)))
     return findings
 
@@ -2820,7 +3064,7 @@ def rule_EVAL001(ctx):
     if ctx.lang == "py":
         sinks += [("exec", r"(?<![\w.])exec"),
                   ("compile", r"(?<![\w.])compile")]
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         for name, pat in sinks:
             if not re.search(pat + r"\s*\(", line):
                 continue
@@ -2848,7 +3092,7 @@ def rule_EVAL001(ctx):
 def rule_EVAL002(ctx):
     """new Function() with dynamic input (JS/TS)."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         m = re.search(r"\bnew\s+Function\s*\(", line)
         if not m:
             continue
@@ -2867,7 +3111,7 @@ def rule_EVAL002(ctx):
         # compile it as code, exactly like eval. A function reference or
         # arrow function is the normal modern usage and must stay silent.
         for name in ("setTimeout", "setInterval"):
-            for i, line in enumerate(ctx.lines, 1):
+            for i, line in enumerate(ctx.code_lines, 1):
                 m = re.search(r"\b" + name + r"\s*\(", line)  # loophole: skip=REDOS002
                 if not m:
                     continue
@@ -2912,7 +3156,7 @@ def rule_EVAL002(ctx):
 def rule_EVAL004(ctx):
     """Ruby eval() / instance_eval() with dynamic input."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         code = _code_line(line, "rb")
         pat = (r"(?:\b[\w]+\.|(?<![\w.]))"
                r"(eval|instance_eval|class_eval|module_eval)\b")
@@ -2947,14 +3191,14 @@ def rule_EVAL003(ctx):
         return []
     out = []
     for name in ("extract", "parse_str"):
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             # Skip method/static calls ($obj->extract(), Foo::extract()):
             # only the global function imports into the local scope.
             if re.search(r"(->|::)\s*" + name + r"\s*\(", line):  # loophole: skip=REDOS002
                 continue
             # Every extract()/parse_str() call starting on this line,
             # with its full argument list even when the call spans lines.
-            for args in _iter_call_args(ctx.lines, i,
+            for args in _iter_call_args(ctx.code_lines, i,
                                        r"(?<![\w>:])" + name):
                 parts = _split_top_level_args(args)
                 first = parts[0].strip() if parts else ""
@@ -2965,7 +3209,7 @@ def rule_EVAL003(ctx):
                     continue
                 # Taint as of this call only: assignments after it, and
                 # reassignments to trusted data before it, do not count.
-                tainted_here = _php_tainted_asof(ctx.lines, i)
+                tainted_here = _php_tainted_asof(ctx.code_lines, i)
                 taint_var, taint_src = _flow_in(first, tainted_here,
                                                 ctx.lang)
                 if taint_var is None and taint_src is None:
@@ -2977,7 +3221,7 @@ def rule_EVAL003(ctx):
                         taint_src = "$_SERVER['QUERY_STRING']"
                     elif re.fullmatch(r"\$[A-Za-z_]\w*", first):
                         # Variable holding the query string, assigned above.
-                        for prev in ctx.lines[:i - 1]:
+                        for prev in ctx.code_lines[:i - 1]:
                             code = _strip_line_comment(prev, ("//", "#"))
                             m = re.search(
                                 r"(\$[A-Za-z_]\w*)\s*=\s*(.+)", code)
@@ -3043,19 +3287,19 @@ def rule_SSRF001(ctx):
     # `session.get(` is then ambiguous.
     if ctx.lang == "py":
         imports_aio = any(re.search(r"^\s*(import\s+aiohttp\b|from\s+aiohttp\b)", l)
-                          for l in ctx.lines)
+                          for l in ctx.code_lines)
         uses_requests_session = any(re.search(r"\brequests\.[Ss]ession\s*\(", l)
-                                    for l in ctx.lines)
+                                    for l in ctx.code_lines)
         if imports_aio and not uses_requests_session:
             pats.append(r"\bsession\.(get|post|put|delete|request|ws_connect)\s*\(")
-    if ctx.lang == "go" and any('"net/http"' in l for l in ctx.lines):
+    if ctx.lang == "go" and any('"net/http"' in l for l in ctx.code_lines):
         # \b (not a lookbehind on '.') so selector receivers such as
         # `s.client.Get(...)` or `c.http.Do(...)` are matched too. A receiver
         # named `http` is an http.Client field; the package-level `http.Get`
         # is already a sink, and the loop reports one finding per line.
         pats.append(r"\b(client|http)\.(Get|Post|Do)\s*\(")
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         for pat in pats:
             m = re.search(pat, line)
             if not m:
@@ -3121,10 +3365,9 @@ def _auth001_go(ctx):
     out = []
     groups = {}      # var -> {"prefix": str, "auth": bool}
     authed_vars = set()
-    for raw in ctx.lines:
-        # trailing // comments must not count: a fixture note like
-        # "// AUTH001" contains "auth" but is not middleware
-        line = raw.split("//")[0]
+    for line in ctx.code_lines:
+        # code_lines already strips trailing // comments: a fixture
+        # note like "// AUTH001" contains "auth" but is not middleware
         m = re.search(
             r"(\w+)\s*:?=\s*(\w+)\.Group\(\s*\"([^\"]*)\"\s*(?:,\s*(.*?))?\)",
             line)
@@ -3154,8 +3397,7 @@ def _auth001_go(ctx):
     methods = "|".join(_GO_ROUTE_METHODS)
     depth = 0
     blocks = []  # [prefix, auth, depth-after-opening-line]
-    for i, raw in enumerate(ctx.lines, 1):
-        line = raw.split("//")[0]
+    for i, line in enumerate(ctx.code_lines, 1):
         while blocks and blocks[-1][2] > depth:
             blocks.pop()
         # chi Route / Group closure: r.Route("/admin", func(r chi.Router) {
@@ -3219,7 +3461,7 @@ def rule_AUTH001(ctx):
     out = []
     if ctx.lang == "go":
         return _auth001_go(ctx)
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         # Express-style: app.get('/admin/...', handler) or with middleware
         m = re.search(
             r"(?:app|router)\.(get|post|put|patch|delete|all|use)\s*\(\s*"
@@ -3248,7 +3490,7 @@ def rule_AUTH001(ctx):
                 # auth decorator may sit above the route OR between the
                 # route and its def (Flask applies decorators top-down):
                 #   @app.route('/admin') / @login_required / def view()
-                nearby = "\n".join(ctx.lines[max(0, i - 4): i + 3])
+                nearby = "\n".join(ctx.code_lines[max(0, i - 4): i + 3])
                 if not re.search(r"(?i)(login_required|requires_auth|"
                                  r"@auth\.|permission_required)", nearby):
                     out.append(ctx.hit(
@@ -3294,7 +3536,7 @@ def rule_JWT001(ctx):
         "php": [r"(?i)JWT::decode\s*\("],
     }
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         for pat in pats[ctx.lang]:
             if re.search(pat, line):
                 # jwt.decode(..., {complete:true}) style is fine for header  # loophole: skip=JWT001
@@ -3371,7 +3613,7 @@ def rule_ERR001(ctx):
 def rule_PROTO001(ctx):
     """Prototype pollution via deep-merge / assign of user-controlled keys."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         hit = False
         # lodash-style deep merges are the classic pollution vector
         if re.search(r"(?:_|\blodash)\.(?:merge|mergeWith|defaultsDeep|set)"
@@ -3406,7 +3648,7 @@ def rule_DESER001(ctx):
     """Untrusted data fed to native object deserializers."""
     out = []
     if ctx.lang == "py":
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             if re.search(r"\b(pickle|marshal|dill)\.loads?\s*\(", line) \
                     or re.search(r"\bcpickle\.loads?\s*\(", line):
                 out.append(ctx.hit(
@@ -3440,10 +3682,10 @@ def rule_DESER001(ctx):
                     "use a fixed path under your data directory, and "
                     "prefer JSON or SQLite for untrusted data."))
     elif ctx.lang == "php":
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             # Every unserialize() call starting on this line, with its
             # full argument list even when the call spans lines.
-            for args in _iter_call_args(ctx.lines, i, r"\bunserialize"):
+            for args in _iter_call_args(ctx.code_lines, i, r"\bunserialize"):
                 first = _first_arg(args)
                 rest = _split_top_level_args(args)
                 # Only a locked-down options argument silences the call:
@@ -3460,7 +3702,7 @@ def rule_DESER001(ctx):
                 # reassignments to trusted data before it, do not count.
                 # Flow is checked on the payload argument alone, so
                 # tainted options cannot implicate a clean payload.
-                tainted_here = _php_tainted_asof(ctx.lines, i)
+                tainted_here = _php_tainted_asof(ctx.code_lines, i)
                 taint_var, taint_src = _flow_in(first, tainted_here,
                                                 ctx.lang)
                 if taint_var or taint_src:
@@ -3538,9 +3780,9 @@ def rule_NOSQL001(ctx):
         return out
     # The PHP sink pattern is a bare method-name match, so it only applies
     # to files that use the MongoDB library (not e.g. Doctrine ORM repos).
-    if ctx.lang == "php" and not any("MongoDB" in l for l in ctx.lines):
+    if ctx.lang == "php" and not any("MongoDB" in l for l in ctx.code_lines):
         return out
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         m = re.search(sink, line)
         if not m:
             continue
@@ -3574,11 +3816,11 @@ def rule_NOSQL001(ctx):
 def rule_XXE001(ctx):
     """XML parsing with external entities enabled / not hardened."""
     out = []
-    text = "\n".join(ctx.lines)
+    text = "\n".join(ctx.code_lines)
     if ctx.lang == "py":
         if "defusedxml" in text:
             return out
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             if re.search(r"lxml\.etree\.(parse|fromstring|XML|XMLParser)"
                          r"\s*\(", line) \
                     and "resolve_entities=False" not in line:
@@ -3606,7 +3848,7 @@ def rule_XXE001(ctx):
             or "LIBXML_NONET" in text
         if hardened:
             return out
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             if re.search(r"simplexml_load_(string|file)\s*\(", line) \
                     or re.search(r"->\s*loadXML?\s*\(", line):
                 out.append(ctx.hit(
@@ -3635,7 +3877,7 @@ _REDIR_SINKS = {
 def rule_REDIR001(ctx):
     """Redirect target taken from user input."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         for pat in _REDIR_SINKS[ctx.lang]:
             m = re.search(pat, line)
             if not m:
@@ -3676,14 +3918,14 @@ _ZIP_GUARD = re.compile(
 
 def rule_ZIP001(ctx):
     """Archive extraction without validating member paths."""
-    text = "\n".join(ctx.lines)
+    text = "\n".join(ctx.code_lines)
     guarded = _ZIP_GUARD.search(text) is not None
     out = []
     if ctx.lang == "py":
         if guarded:
             return out
         archive_ctx = "zipfile" in text or "tarfile" in text
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             if re.search(r"\.extractall\s*\(", line) \
                     or (archive_ctx and re.search(r"\.extract\s*\(", line)):
                 out.append(ctx.hit(
@@ -3699,7 +3941,7 @@ def rule_ZIP001(ctx):
     elif ctx.lang == "php":
         if guarded:
             return out
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             if re.search(r"->\s*extractTo\s*\(", line):
                 out.append(ctx.hit(
                     "ZIP001", "high",
@@ -3737,14 +3979,14 @@ _CSRF_MARKERS = re.compile(
 
 def rule_CSRF001(ctx):
     """State-changing routes with no CSRF defence anywhere in the file."""
-    text = "\n".join(ctx.lines)
+    text = "\n".join(ctx.code_lines)
     if _CSRF_MARKERS.search(text):
         return []
     out = []
     if ctx.lang == "js":
         if not re.search(r"express\s*\(|require\s*\(\s*['\"]express", text):
             return out
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             if re.search(r"\.(post|put|patch|delete)\s*\(", line):
                 out.append(ctx.hit(
                     "CSRF001", "medium",
@@ -3760,7 +4002,7 @@ def rule_CSRF001(ctx):
                 break
     elif ctx.lang == "py":
         if "django" in text and "MIDDLEWARE" in text:
-            for i, line in enumerate(ctx.lines, 1):
+            for i, line in enumerate(ctx.code_lines, 1):
                 if "MIDDLEWARE" in line \
                         and "CsrfViewMiddleware" not in text:
                     out.append(ctx.hit(
@@ -3775,7 +4017,7 @@ def rule_CSRF001(ctx):
             return out
         if not re.search(r"Flask\s*\(", text):
             return out
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             if re.search(r"methods\s*=\s*\[[^\]]*(POST|PUT|PATCH|DELETE)",
                          line) or re.search(r"\.(post|put|delete)\s*\(",
                                              line):
@@ -3805,12 +4047,12 @@ _UPL_MARKERS = re.compile(
 
 def rule_UPL001(ctx):
     """Uploads accepted/saved with no file-type validation in the file."""
-    text = "\n".join(ctx.lines)
+    text = "\n".join(ctx.code_lines)
     if _UPL_MARKERS.search(text):
         return []
     out = []
     if ctx.lang == "js":
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             if re.search(r"\bmulter\s*\(", line) \
                     or re.search(r"\.single\s*\(|\.array\s*\(", line):
                 out.append(ctx.hit(
@@ -3824,7 +4066,7 @@ def rule_UPL001(ctx):
                     "outside the web root with generated names."))
                 break
     elif ctx.lang == "py":
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             if re.search(r"request\.files\s*(\[|\.get\s*\()", line):
                 out.append(ctx.hit(
                     "UPL001", "high",
@@ -3840,7 +4082,7 @@ def rule_UPL001(ctx):
     elif ctx.lang == "php":
         if "$_FILES" not in text:
             return out
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             if re.search(r"\bmove_uploaded_file\s*\(", line):
                 out.append(ctx.hit(
                     "UPL001", "high",
@@ -3927,7 +4169,7 @@ def rule_REDOS001(ctx):
     """Regex with nested quantifiers (ReDoS)."""
     out = []
     pat = _REDOS_CONTEXT[ctx.lang]
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         if not pat.search(line):
             continue
         candidates = _string_literals(line)
@@ -3968,7 +4210,7 @@ def rule_REDOS002(ctx):
     """new RegExp() constructed from user input (JS/TS); re.compile() etc. (Python)."""
     out = []
     if ctx.lang == "py":
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             m = re.search(_REDOS_PY_FUNCS + r"\s*\(", line)
             if not m:
                 continue
@@ -4017,7 +4259,7 @@ def rule_REDOS002(ctx):
                 "and friends.",
                 taint=_taint_note(taint_var, taint_src, f"re.{m.group(1)}()")))
         return out
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         m = re.search(r"\bnew\s+RegExp\s*\(", line)
         if not m:
             continue
@@ -4071,7 +4313,7 @@ def rule_JWT002(ctx):
         r"['\"](secret|changeme|password|123456|key)['\"]")
     verify_off = re.compile(
         r"['\"]verify_signature['\"]\s*:\s*False")
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         if none_pat.search(line) or weak_pat.search(line) \
                 or verify_off.search(line):
             out.append(ctx.hit(
@@ -4146,7 +4388,7 @@ def _rule_CRY005_go(ctx):
            "with DES.")
     zero_iv_vars = set()
     filled_vars = set()
-    for line in ctx.lines:
+    for line in ctx.code_lines:
         m = _CRY005_GO_ZERO_IV_ASSIGN.search(line)
         if m:
             zero_iv_vars.add(m.group(1))
@@ -4155,7 +4397,7 @@ def _rule_CRY005_go(ctx):
             filled_vars.add(m.group(1))
     unsafe_iv = zero_iv_vars - filled_vars
     findings = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         if _CRY005_GO_DES_CALL.search(line):
             findings.append(ctx.hit(
                 "CRY005", "medium", "ECB mode or zero/static IV", i, why, fix))
@@ -4164,8 +4406,8 @@ def _rule_CRY005_go(ctx):
             continue
         # The call may span lines; check this line and the next.
         window = line
-        if i < len(ctx.lines):
-            window += "\n" + ctx.lines[i]
+        if i < len(ctx.code_lines):
+            window += "\n" + ctx.code_lines[i]
         if _CRY005_GO_INLINE_ZERO_IV.search(window):
             findings.append(ctx.hit(
                 "CRY005", "medium", "ECB mode or zero/static IV", i, why, fix))
@@ -4255,7 +4497,7 @@ def rule_LOG001(ctx):
     """Passwords / tokens / secrets passed to logging calls."""
     out = []
     sink = _LOG_SINKS[ctx.lang]
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         if not sink.search(line):
             continue
         code = _strip_strings(line)
@@ -4296,8 +4538,8 @@ def rule_LDAP001(ctx):
     sink = _LDAP_SINKS.get(ctx.lang)
     if not sink:
         return out
-    gated = _LDAP_GATE.search("\n".join(ctx.lines)) is not None
-    for i, line in enumerate(ctx.lines, 1):
+    gated = _LDAP_GATE.search("\n".join(ctx.code_lines)) is not None
+    for i, line in enumerate(ctx.code_lines, 1):
         m = re.search(sink, line)
         if not m:
             continue
@@ -4342,14 +4584,14 @@ _HDR_MARKERS = re.compile(
 
 def rule_HDR001(ctx):
     """Web app with no security-header protection anywhere in the file."""
-    text = "\n".join(ctx.lines)
+    text = "\n".join(ctx.code_lines)
     if _HDR_MARKERS.search(text):
         return []
     out = []
     if ctx.lang == "js":
         if not re.search(r"express\s*\(|require\s*\(\s*['\"]express", text):
             return out
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             if re.search(r"\bexpress\s*\(\s*\)", line):
                 out.append(ctx.hit(
                     "HDR001", "medium",
@@ -4365,7 +4607,7 @@ def rule_HDR001(ctx):
     elif ctx.lang == "py":
         if not re.search(r"Flask\s*\(", text):
             return out
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             if re.search(r"Flask\s*\(", line):
                 out.append(ctx.hit(
                     "HDR001", "medium",
@@ -4389,12 +4631,12 @@ def rule_HDR001(ctx):
         reg_re = re.compile(r"http\.HandleFunc\s*\(|(?:http|mux)\.Handle\s*\(|"
                             r"mux\.NewRouter\s*\(|http\.NewServeMux\s*\(")
         target = None
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             if setup_re.search(line):
                 target = i
                 break
         if target is None:
-            for i, line in enumerate(ctx.lines, 1):
+            for i, line in enumerate(ctx.code_lines, 1):
                 if reg_re.search(line):
                     target = i
                     break
@@ -4456,15 +4698,15 @@ def rule_SSTI001(ctx):
     """User input rendered AS a template (SSTI)."""
     out = []
     if ctx.lang == "py":
-        text = "\n".join(ctx.lines)
+        text = "\n".join(ctx.code_lines)
         if "jinja2" not in text and "render_template_string" not in text:
             return out
         sinks = [r"render_template_string", r"\bTemplate"]
     elif ctx.lang == "go":
-        text = "\n".join(ctx.lines)
+        text = "\n".join(ctx.code_lines)
         if "text/template" not in text and "html/template" not in text:
             return out
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             if not re.search(r"(?:\b\w*[Tt]emplate\w*|\btmpl\b|\btpl\b|\bt)"
                              r"\s*\.\s*Parse\s*\("
                              r"|\.New\s*\([^)]*\)\s*\.Parse\s*\(", line):
@@ -4477,7 +4719,7 @@ def rule_SSTI001(ctx):
         return out
     else:
         sinks = _SSTI_SINKS[ctx.lang]
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         for pat in sinks:
             args = call_args(line, pat)
             if args is not None and _dynamic_arg(ctx, args, i):
@@ -4508,7 +4750,7 @@ _COOKIE_FIX = ("Set HttpOnly, Secure and SameSite on session cookies: "
 def rule_COOKIE001(ctx):
     """Cookies set without HttpOnly / Secure (explicit off, or not mentioned)."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         low = line.lower()
         if ctx.lang == "py":
             m = re.search(
@@ -4561,11 +4803,11 @@ def rule_COOKIE001(ctx):
 def rule_RAND004(ctx):
     """rand()/mt_rand()/uniqid() used for security-sensitive values (PHP)."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         if not re.search(r"\b(rand|mt_rand|uniqid|lcg_value|array_rand|"
                          r"str_shuffle)\s*\(", line):
             continue
-        context = line if i == 1 else ctx.lines[i - 2] + "\n" + line
+        context = line if i == 1 else ctx.code_lines[i - 2] + "\n" + line
         if not re.search(r"(?i)(token|secret|password|passwd|key|nonce|"
                          r"otp|session|uuid|captcha|salt)", context):
             continue
@@ -4583,7 +4825,7 @@ def rule_RAND004(ctx):
 def rule_RAND005(ctx):
     """rand() used for security-sensitive values (Ruby)."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         code = _code_line(line, "rb")
         m = re.search(r"\brand\s*\(", code)
         if not m:
@@ -4593,7 +4835,7 @@ def rule_RAND005(ctx):
         # hide a weak rand() used for a token.
         if code[:m.start()].rstrip().endswith("SecureRandom."):
             continue
-        context = code if i == 1 else ctx.lines[i - 2] + "\n" + code
+        context = code if i == 1 else ctx.code_lines[i - 2] + "\n" + code
         if not re.search(r"(?i)(token|secret|password|passwd|key|nonce|"
                          r"otp|session|uuid|captcha|salt)", context):
             continue
@@ -4700,18 +4942,18 @@ def rule_CORS002(ctx):
     out = []
     reflect = re.compile(_CORS_REFLECT[ctx.lang])
     hit_lines = set()
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         if reflect.search(line):
             hit_lines.add(i)
             out.append(ctx.hit(
                 "CORS002", "high",
                 "CORS: request Origin reflected to any site", i,
                 _CORS002_WHY, _CORS002_FIX))
-    text = "\n".join(ctx.lines)
+    text = "\n".join(ctx.code_lines)
     cred = re.search(_CORS_CRED[ctx.lang], text)
     wild = re.search(_CORS_WILD[ctx.lang], text)
     if cred and wild:
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             if i not in hit_lines and re.search(_CORS_CRED[ctx.lang],
                                                 line):
                 out.append(ctx.hit(
@@ -4736,7 +4978,7 @@ def rule_CRLF001(ctx):
     fix = ("Strip or reject CR and LF in any value placed in a header, "
            "and validate values against an allowlist where they have a "
            "known shape (ids, tokens, filenames).")
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         args = None
         if ctx.lang == "js":
             if re.search(r"\.(setHeader|writeHead)\s*\(", line):
@@ -4809,7 +5051,7 @@ def _is_literal_operand(op):
 def rule_CMP001(ctx):
     """Secret/token compared with == or === instead of constant-time."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         if _CMP_SAFE.search(line):
             continue
         m = re.search(r"(?<![=!<>])={2,3}(?![=])", line)
@@ -4841,7 +5083,7 @@ def rule_CMP001(ctx):
 def rule_REDIR002(ctx):
     """location assigned / navigated to a user-influenced URL (JS/TS)."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         hit = False
         m = re.search(r"(?<![\w$.])(?:window\.|document\.)?location"
                       r"(?:\.href)?\s*=\s*(.+)$", line)
@@ -4913,7 +5155,7 @@ def rule_XSS005(ctx):
                   "html/template escape it; only wrap strings you fully "
                   "control in template.HTML, or sanitize with bluemonday "
                   "first.")
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             args = call_args(line, r"template\.HTML")
             if args is None:
                 continue
@@ -4934,18 +5176,18 @@ def rule_XSS005(ctx):
         # stays clean. Template variables are tracked back to the
         # text/template package so an html/template variable in a
         # file that also imports text/template is not flagged.
-        text = "\n".join(ctx.lines)
+        text = "\n".join(ctx.code_lines)
         if '"text/template"' in text and "http.ResponseWriter" in text:
             writers = set(re.findall(
                 r"(\w+)\s+http\.ResponseWriter", text))
             pkg = "template"
-            for line in ctx.lines:
+            for line in ctx.code_lines:
                 m = re.search(r"(\w+)\s+\"text/template\"", line)
                 if m:
                     pkg = m.group(1)
                     break
             tmpls = set()
-            for line in ctx.lines:
+            for line in ctx.code_lines:
                 m = re.search(
                     r"(?:^|\s)(?:var\s+)?(\w+)\s*(?:,\s*\w+\s*)?[:=]\s*"
                     r".*\b" + re.escape(pkg) +
@@ -4963,7 +5205,7 @@ def rule_XSS005(ctx):
                       "for anything rendered as HTML. Keep text/template "
                       "only for plain-text output (emails, config "
                       "files) that never reaches a browser.")
-            for i, line in enumerate(ctx.lines, 1):
+            for i, line in enumerate(ctx.code_lines, 1):
                 args = call_args(line, r"\.(?:Execute|ExecuteTemplate)")
                 if args is None:
                     continue
@@ -4988,7 +5230,7 @@ def rule_XSS005(ctx):
     fix = ("Render text through the framework's normal interpolation; "
            "if HTML is unavoidable, sanitize with DOMPurify first and "
            "treat bypassSecurityTrust* / v-html as code-review flags.")
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         args = call_args(line, r"\.insertAdjacentHTML")
         if args is not None:
             rest = args.split(",", 1)[1] if "," in args else args
@@ -5024,13 +5266,13 @@ def rule_DESER002(ctx):
     fix = ("Use plain json.loads() / JSON.parse() for untrusted data; "
            "never an object-reviving deserializer.")
     if ctx.lang == "py":
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             if re.search(r"\bjsonpickle\.(decode|loads)\s*\(", line):
                 out.append(ctx.hit(
                     "DESER002", "high",
                     "Unsafe deserialization (jsonpickle)", i, why, fix))
     elif ctx.lang == "js":
-        for i, line in enumerate(ctx.lines, 1):
+        for i, line in enumerate(ctx.code_lines, 1):
             args = call_args(line, r"\bv8\.deserialize")
             if args is not None \
                     and not is_string_literal(_first_arg(args)):
@@ -5044,7 +5286,7 @@ def rule_DESER002(ctx):
 def rule_DESER003(ctx):
     """Ruby Marshal.load / YAML.load on dynamic data."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         # Marshal.load / Marshal.restore: taint-aware, like the DESER001
         # PHP branch. Calls are collected on comment-stripped lines, so
         # a commented-out call never flags.
@@ -5213,7 +5455,7 @@ def rule_XSS006(ctx):
     """mark_safe() / Markup() on dynamic values, Jinja |safe on dynamic
     expressions, and Jinja autoescape disabled (py)."""
     out = []
-    for i, line in enumerate(ctx.lines, 1):
+    for i, line in enumerate(ctx.code_lines, 1):
         # mark_safe(...) / Markup(...): flag anything that is not a  # loophole: skip=XSS006
         # static string literal. A tainted argument is the clearest
         # case, but the bypass itself is the hole — a non-literal
@@ -6247,7 +6489,8 @@ def scan_file(path, config=None, max_size_kb=None):
         if lang in rule["languages"] and rule["id"] not in disabled:
             findings.extend(regex_rule(
                 ctx, rule["id"], rule["severity"], rule["title"],
-                {lang: [rule["pattern"]]}, rule["why"], rule["fix"]))
+                {lang: [rule["pattern"]]}, rule["why"], rule["fix"],
+                raw_lines=True))
     # config severity overrides (before sorting / suppression)
     for f in findings:
         if f.rule_id in overrides:

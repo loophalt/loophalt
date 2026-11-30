@@ -399,7 +399,10 @@ Loophole performs lightweight intra-file taint analysis:
 
 Scope is deliberately small (single file, ~2 hops, no inter-procedural
 analysis). It catches the common cases with very few false positives;
-deeper analysis is on the roadmap.
+deeper analysis is on the roadmap. Comments and Python docstrings are
+not code: a sink or a source named only in a comment never fires or
+taints (hardcoded secrets are the exception — a credential sitting in
+a comment is still reported).
 
 ## CI example (GitHub Actions)
 

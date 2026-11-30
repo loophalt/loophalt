@@ -360,10 +360,14 @@ class TestFixtures(unittest.TestCase):
         with workflow-command escaping, and exit code unchanged."""
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"))
         self.assertEqual(code, 1)
-        self.assertEqual(len(lines), 53)
+        # 54 findings: 53 on upstream main, plus the DESER001 on line
+        # 102 (yaml.load with no SafeLoader), previously hidden by its
+        # own trailing "(no SafeLoader)" comment — comment-stripped
+        # matching (issue #224) now reports it.
+        self.assertEqual(len(lines), 54)
         errors = [l for l in lines if l.startswith("::error ")]
         warnings = [l for l in lines if l.startswith("::warning ")]
-        self.assertEqual(len(errors), 40)
+        self.assertEqual(len(errors), 41)
         self.assertEqual(len(warnings), 13)
         for line in lines:
             self.assertRegex(
@@ -397,7 +401,7 @@ class TestFixtures(unittest.TestCase):
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"),
                                        "--severity", "high")
         self.assertEqual(code, 1)
-        self.assertEqual(len(lines), 40)
+        self.assertEqual(len(lines), 41)
         self.assertFalse(any(l.startswith("::warning ") for l in lines))
 
     def test_severity_filters_whole_run(self):
@@ -881,6 +885,84 @@ class TestFixtures(unittest.TestCase):
                              "suppression comment did not silence line 1")
             self.assertIn("SEC001", line2,
                           "unsuppressed twin line should still fire")
+        finally:
+            os.unlink(path)
+
+    def test_commented_out_code_is_not_scanned(self):
+        """Issue #224: sinks named only in comments — or in a Python
+        docstring — must not fire, and a `#` comment naming a source
+        must not taint a variable. Live sinks on uncommented lines
+        still fire, and secrets in comments still fire (SEC001-005
+        keep scanning raw lines)."""
+        sys.path.insert(0, ROOT)
+        import loophole
+        # (suffix, source) pairs that must scan clean
+        clean = [
+            (".py", "q = input()\n# open(q)\n"),
+            (".py", "q = input()\n# cursor.execute(q)\n"),
+            (".py", "q = input()\n\"\"\"\nopen(q)\n\"\"\"\n"),
+            (".py", "def f():\n    \"\"\"open(q)\"\"\"\n    return 1\n"),
+            (".py", "# q = input()\nopen(q)\n"),
+            (".js", "const q = req.query.x;\n// fs.readFile(q);\n"),
+            (".js", "const q = req.query.x;\n/* fs.readFile(q); */\n"),
+            (".js", "const q = req.query.x;\n/* multi\n"
+                    "fs.readFile(q);\n*/\n"),
+            (".go", "package main\nfunc f(r *http.Request) {\n"
+                    "\tq := r.URL.Query().Get(\"f\")\n"
+                    "\t// os.ReadFile(q)\n}\n"),
+            (".php", "<?php\n$u = $_GET['f'];\n"
+                     "// file_get_contents($u);\n"),
+            (".php", "<?php\n$u = $_GET['f'];\n"
+                     "# file_get_contents($u);\n"),
+        ]
+        # (suffix, source, rule) triples whose live sink must still fire
+        live = [
+            (".py", "q = input()\nopen(q)\n", "PATH001"),
+            (".py", "q = input()\ncursor.execute(q)\n", "SQLI002"),
+            (".js", "const q = req.query.x;\nfs.readFile(q);\n",
+             "PATH001"),
+            (".go", "package main\nfunc f(r *http.Request) {\n"
+                    "\tq := r.URL.Query().Get(\"f\")\n"
+                    "\tos.ReadFile(q)\n}\n", "PATH001"),
+            (".php", "<?php\n$u = $_GET['f'];\n"
+                     "file_get_contents($u);\n", "PATH001"),
+            # a `#` / `//` inside a string literal is not a comment:
+            # the taint source survives (issue #151)
+            (".py", "u = \"http://\" + input()\nopen(u)\n", "PATH001"),
+            (".go", "package main\nfunc f(r *http.Request) {\n"
+                    "\tu := \"http://\" + r.URL.Query().Get(\"h\")\n"
+                    "\tos.ReadFile(u)\n}\n", "PATH001"),
+        ]
+        for suffix, source, *want in clean + live:
+            with tempfile.NamedTemporaryFile(
+                    suffix=suffix, mode="w", delete=False) as tmp:
+                tmp.write(source)
+                path = tmp.name
+            try:
+                findings = loophole.scan_file(path)
+                got = {f.rule_id for f in findings}
+                if want:
+                    self.assertIn(want[0], got,
+                                  f"{suffix} live sink should fire "
+                                  f"{want[0]}:\n{source}")
+                else:
+                    self.assertEqual(findings, [],
+                                     f"{suffix} commented-out code fired "
+                                     f"{sorted(got)}:\n{source}")
+            finally:
+                os.unlink(path)
+        # a hardcoded secret in a comment is still a leak
+        with tempfile.NamedTemporaryFile(
+                suffix=".py", mode="w", delete=False) as tmp:
+            tmp.write("# API_KEY = \"a1b2c3d4e5f6a7b8c9d0e1f2a3b4\"\n"
+                      "q = input()\nopen(q)\n")
+            path = tmp.name
+        try:
+            got = {f.rule_id for f in loophole.scan_file(path)}
+            self.assertIn("SEC001", got,
+                          "secret in a comment must still fire SEC001")
+            self.assertIn("PATH001", got,
+                          "live sink next to the comment must still fire")
         finally:
             os.unlink(path)
 
@@ -3340,12 +3422,15 @@ class TestCache(unittest.TestCase):
         """Follow-up bot review on PR #112: CACHE_VERSION was bumped
         to 4 when EVAL003 was remapped from CWE-95 to CWE-473, so a
         cache written as version 3 must be rescanned — a stale EVAL003
-        entry must not keep reporting CWE-95."""
+        entry must not keep reporting CWE-95. Bumped to 5 for the
+        comment/docstring stripping fix (issue #224): a version-4
+        cache replays findings for commented-out sinks and misses
+        findings a comment used to hide, so it must be rescanned too."""
         sys.path.insert(0, ROOT)
         import loophole
-        self.assertEqual(loophole.CACHE_VERSION, 4,
-                         "CACHE_VERSION must be 4 after the EVAL003 remap")
-        self.assertEqual(loophole.VERSION, "1.2.2",
+        self.assertEqual(loophole.CACHE_VERSION, 5,
+                         "CACHE_VERSION must be 5 after the #224 fix")
+        self.assertEqual(loophole.VERSION, "1.3.0",
                          "VERSION must stay unchanged by the cache bump")
         with tempfile.TemporaryDirectory() as d:
             self._tree(d)
@@ -3353,13 +3438,15 @@ class TestCache(unittest.TestCase):
             scan_json(d, "--cache", cache)
             with open(cache) as fh:
                 stored = json.load(fh)
-            stored["cache_version"] = 3
-            with open(cache, "w") as fh:
-                json.dump(stored, fh)
-            _, data = scan_json(d, "--cache", cache)
-            self.assertEqual(
-                data["summary"]["cached"], 0,
-                "cache_version 3 entries must be rescanned, not served")
+            for old_version in (3, 4):
+                stored["cache_version"] = old_version
+                with open(cache, "w") as fh:
+                    json.dump(stored, fh)
+                _, data = scan_json(d, "--cache", cache)
+                self.assertEqual(
+                    data["summary"]["cached"], 0,
+                    f"cache_version {old_version} entries must be "
+                    "rescanned, not served")
 
     def test_cache_with_baseline(self):
         """Baseline filtering applies after cache retrieval, so a warm
