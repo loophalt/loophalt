@@ -51,3 +51,12 @@ attrs = params[:user] # tainted
 User.new(attrs) # MASS001 (tainted var)
 @user.update_attributes(params[:user]) # MASS001
 User.create!(params[:user]) # MASS001 (bang variant)
+
+f = params[:file] # tainted
+File.read("/var/data/" + f) # PATH002 (tainted concat into path)
+File.read(File.join("uploads", params[:f])) # PATH002 (File.join)
+File.read("uploads/#{params[:file]}") # PATH002 (interpolation)
+path = "uploads/" + params[:file]
+File.read(path) # PATH002 (joined var)
+File.read("/etc/hosts") # safe: literal path
+File.read(File.join("uploads", File.basename(params[:f]))) # safe: basename

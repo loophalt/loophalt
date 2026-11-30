@@ -2398,8 +2398,94 @@ def rule_PATH001(ctx):
     return out
 
 
+def _rb_var_assignment(ctx, var, lineno):
+    """Right-hand side of var's last assignment before lineno, or None.
+
+    Used by the Ruby PATH002 port: whether a tainted variable reaching
+    a file sink was built by joining (concatenation / File.join /
+    interpolation) or sanitized with File.basename decides the finding.
+    """
+    rhs = None
+    for line in ctx.lines[:lineno - 1]:
+        code = _code_line(line, "rb")
+        for stmt in _rb_statements(code):
+            m = re.search(
+                r"([@$]{0,2}[A-Za-z_]\w*)\s*(?:\|\|=|&&=|=)\s*(.+)", stmt)
+            if not m or m.group(1) != var:
+                continue
+            # avoid `==`, `!=`, `<=`, `>=` false matches
+            if re.match(r"[@$]{0,2}[A-Za-z_$\w]*\s*[=!<>]=\s*",
+                        stmt[m.start():]):
+                continue
+            rhs = m.group(2)
+    return rhs
+
+
 def rule_PATH002(ctx):
-    """'..' traversal sequence combined with user input."""
+    """'..' traversal sequence combined with user input.
+
+    Ruby: tainted input concatenated or File.join'ed into a file path
+    (high) — a joined params[:file] can carry '..' out of the base
+    directory, so the join itself is the traversal.
+    """
+    if ctx.lang == "rb":
+        out = []
+        code_lines = [_code_line(l, "rb") for l in ctx.lines]
+        sink_pat = (r"(?:(?:File|IO)\.(?:read|open|write|binread|binwrite|"
+                    r"foreach|readlines|new)\b|(?<![\w.])send_file\b)")
+        for i, line in enumerate(ctx.lines, 1):
+            for m, args in _rb_call_args(ctx, i, sink_pat, code_lines):
+                # File.basename() strips directories, so a joined
+                # basename'd name cannot escape the base directory.
+                # (A word char before basename would be another
+                # identifier, e.g. mybasename(); the '.' in
+                # File.basename is fine.)
+                if re.search(r"(?<![\w])basename\s*\(", args):
+                    continue
+                first = _first_arg(args).strip()
+                if not first:
+                    continue
+                if "File.join" in args:
+                    # path assembled with File.join — a literal join
+                    # stays silent via the taint check below.
+                    taint_var, taint_src = ctx.flow(args, i)
+                    joined = True
+                elif _rb_interp_present(first):
+                    taint_var, taint_src = _rb_interp_flow(ctx, first, i)
+                    joined = True
+                elif is_single_string_literal(first):
+                    continue
+                elif first in ctx.formatted_asof(i):
+                    taint_var, taint_src = ctx.flow(args, i)
+                    joined = True
+                else:
+                    taint_var, taint_src = ctx.flow(args, i)
+                    rhs = (_rb_var_assignment(ctx, taint_var, i)
+                           if taint_var else None)
+                    joined = (
+                        "+" in _rb_strip_literals(args)
+                        or (rhs is not None and (
+                            "+" in _rb_strip_literals(rhs)
+                            or "File.join" in rhs
+                            or _rb_interp_present(rhs))))
+                if not joined or (not taint_var and not taint_src):
+                    continue
+                if taint_var:
+                    rhs = _rb_var_assignment(ctx, taint_var, i)
+                    if rhs is not None and "basename" in rhs:
+                        continue
+                out.append(ctx.hit(
+                    "PATH002", "high",
+                    "Path traversal: user input joined into a file path (Ruby)", i,
+                    "'..' sequences let attackers escape the intended "
+                    "directory and read/write files elsewhere on disk.",
+                    "Canonicalize the path (realpath) and verify it stays "
+                    "inside the intended base directory.",
+                    taint=_taint_note(
+                        taint_var, taint_src,
+                        re.sub(r"\s*\($", "", m.group(0)) + "()")))
+                break
+        return out
     out = []
     for i, line in enumerate(ctx.lines, 1):
         for pat in FILE_SINKS[ctx.lang]:
@@ -5336,7 +5422,7 @@ RULES = [
     ("CMD004", ("php",), rule_CMD004),
     ("CMD005", ("rb",), rule_CMD005),
     ("PATH001", ("js", "py", "go", "php"), rule_PATH001),
-    ("PATH002", ("js", "py", "go", "php"), rule_PATH002),
+    ("PATH002", ("js", "py", "go", "php", "rb"), rule_PATH002),
     ("PATH003", ("py",), rule_PATH003),
     ("RAND001", ("js",), rule_RAND001),
     ("RAND002", ("py",), rule_RAND002),

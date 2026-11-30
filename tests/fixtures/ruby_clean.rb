@@ -40,3 +40,9 @@ user_params = params.require(:user).permit(:name, :email)
 @user = User.new(user_params) # safe: Strong Parameters
 @account.update(params[:account].permit(:name)) # safe: inline permit
 User.new(name: params[:name]) # safe: explicit keys
+
+File.read("/etc/hosts") # safe: literal path
+File.read(File.join("uploads", File.basename(params[:f]))) # safe: basename
+safe_name = File.basename(params[:name])
+File.read("uploads/" + safe_name) # safe: basename'd var
+File.read("uploads/#{File.basename(params[:file])}") # safe: basename in interpolation

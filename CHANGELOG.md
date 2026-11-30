@@ -2,6 +2,15 @@
 
 All notable changes to Loophole are documented here.
 
+## Unreleased
+
+- **PATH002 (Ruby)** — ported from JS/Python/Go/PHP (fixes #232):
+  tainted input concatenated or `File.join`ed into a file path —
+  `File.read("/var/data/" + f)`, `File.read(File.join("uploads",
+  params[:f]))`, `"uploads/#{params[:file]}"` or a variable built
+  that way — now fires PATH002 (high). A literal path and a
+  `File.basename`'d path stay clean.
+
 ## 1.3.0 — 2026-11-30
 
 ### New rules (62 → 72)
