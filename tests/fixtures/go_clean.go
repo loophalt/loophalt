@@ -5,6 +5,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
@@ -19,6 +20,10 @@ import (
 )
 
 var db *sql.DB
+
+func fileChecksum(data []byte) [32]byte {
+	return sha256.Sum256(data) // safe: checksum of file data
+}
 
 func getUser(id string) {
 	db.Query("SELECT * FROM users WHERE id = $1", id) // parameterized
