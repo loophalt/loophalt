@@ -2,6 +2,18 @@
 
 All notable changes to Loophole are documented here.
 
+## Unreleased
+
+### New rules
+
+- **CRY006 (fixes #162)** — flags SHA-256/SHA-512 used for password
+  hashing (Python `hashlib.sha256`/`sha512`, JS
+  `createHash('sha256'|'sha512')`, Go `sha256.Sum256`/`sha512.Sum512`,
+  PHP `hash('sha256'|'sha512', …)`, Ruby `Digest::SHA256`/`SHA512`):
+  fast, unsalted hashes are the exact thing developers reach for after
+  "fixing" an MD5/SHA-1 finding. SHA-256 on non-password data (file
+  checksums, HMAC, cache keys) stays silent, as does `hash_hmac`.
+
 ## 1.3.0 — 2026-11-30
 
 ### New rules (62 → 72)
