@@ -360,7 +360,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-tls003"></a>TLS003 | high | TLS validation off via `CERT_NONE`, unverified contexts, `VERIFYHOST=0`, `NODE_TLS_REJECT_UNAUTHORIZED=0` |
 | <a name="rule-tls004"></a>TLS004 | high | Go `tls.Config{InsecureSkipVerify: true}` |
 | <a name="rule-cors002"></a>CORS002 | high | CORS reflects any request Origin, or credentials combined with a wildcard origin |
-| <a name="rule-crlf001"></a>CRLF001 | medium | HTTP header injection — user-influenced value written into a response header |
+| <a name="rule-crlf001"></a>CRLF001 | medium | HTTP header injection — user-influenced value written into a response header (`setHeader`, `response.headers`, `header()`, Go `Header().Set`/`Add`) |
 | <a name="rule-cmp001"></a>CMP001 | medium | Secret/token compared with `==`/`===` instead of a constant-time compare |
 | <a name="rule-redir002"></a>REDIR002 | medium | DOM open redirect — `location` assigned from user input (JS/TS) |
 | <a name="rule-xxe002"></a>XXE002 | high | XXE — libxmljs entity expansion enabled (`noent`/`dtdload`) |

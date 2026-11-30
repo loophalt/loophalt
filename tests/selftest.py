@@ -267,7 +267,7 @@ EXPECTED = {
                    "CMP001", "DESER002"},
     "v2_vuln.php": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
                     "CMP001", "RAND004"},
-    "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
+    "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005", "CRLF001"},
     "ruby_vuln.rb": {"CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005"},
 }

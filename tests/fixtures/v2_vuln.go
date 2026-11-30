@@ -22,3 +22,10 @@ func login(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("in"))
 	}
 }
+
+func crlf(w http.ResponseWriter, r *http.Request) {
+	next := r.FormValue("next")
+	w.Header().Set("X-Redirect-Target", next)
+	w.Header().Set("Location", "/home")
+	w.Write([]byte("ok"))
+}

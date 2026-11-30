@@ -115,6 +115,13 @@ All notable changes to Loophole are documented here.
 
 ### Rule updates
 
+- **CRLF001** — now covers Go (fixes #159): `w.Header().Set` /
+  `w.Header().Add` with a tainted or dynamically built value fires
+  "HTTP header injection" (medium); static values and `r.Header.Set`
+  (request headers) stay silent. Vulnerable + clean fixtures in
+  `v2_vuln.go` / `v2_clean.go`, asserted via `EXPECTED` in
+  `tests/selftest.py`.
+
 - **COOKIE001** — cookies with `Secure` explicitly disabled are now
   flagged (fixes #163): `res.cookie(..., { httpOnly: true,
   secure: false })` (JS), `set_cookie(..., httponly=True,
