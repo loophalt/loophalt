@@ -118,6 +118,14 @@ function hashPassword(password) {
   return crypto2.createHash('md5').update(password).digest('hex'); // CRY001 password hash
 }
 
+function hashPasswordSha256(password) {
+  return crypto2.createHash('sha256').update(password).digest('hex'); // CRY006 password hash
+}
+
+function hashPasswordSha512(password) {
+  return crypto2.createHash('sha512').update(password).digest('hex'); // CRY006 password hash
+}
+
 const ldapClient = require('ldapjs').createClient({ url: 'ldap://dc' });
 app.post('/directory', (req, res) => {
   ldapClient.search('dc=example,dc=com', { filter: `(uid=${req.body.user})` }, () => {}); // LDAP001
