@@ -238,7 +238,7 @@ EXPECTED = {
                    "CMD001", "EVAL001", "EVAL002", "JWT001", "CORS001", "TLS001",
                    "ERR001", "RAND001", "SSRF001",
                    "PROTO001", "NOSQL001", "REDIR001", "JWT002", "UPL001",
-                   "REDOS001", "REDOS002", "LOG001", "ZIP001", "TLS002", "CRY001", "CRY005",
+                   "REDOS001", "REDOS002", "LOG001", "ZIP001", "TLS002", "CRY001", "CRY005", "CRY006",
                    "LDAP001", "CSRF001", "HDR001", "DESER001", "DBG001"},
     "ts_vuln.ts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.mts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
@@ -248,17 +248,17 @@ EXPECTED = {
                    "AUTH001", "DBG001", "ERR001",
                    "DESER001", "NOSQL001", "XXE001", "REDIR001", "ZIP001",
                    "CSRF001", "UPL001", "REDOS001", "REDOS002", "JWT002", "TLS002",
-                   "CRY005", "LOG001", "LDAP001", "HDR001", "XSS006"},
+                   "CRY005", "LOG001", "LDAP001", "HDR001", "XSS006", "CRY006"},
     "mktemp_vuln.py": {"PATH003"},
     "go_vuln.go": {"SEC001", "SEC002", "SQLI003", "CMD003", "CRY003", "CRY004", "RAND003",
                    "TLS004", "TLS002", "REDOS001", "LOG001", "XSS005", "AUTH001",
-                   "HDR001", "CRY005", "ERR001", "CORS001"},
+                   "HDR001", "CRY005", "ERR001", "CORS001", "CRY006"},
     "go_bare_listen.go": {"HDR001", "SEC002"},
     "php_vuln.php": {"SEC001", "SEC002", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003",
                      "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",
                      "DESER001", "XXE001", "REDIR001", "ZIP001", "UPL001",
                      "REDOS001", "TLS002", "CRY005", "LOG001", "LDAP001",
-                     "RAND004", "JWT001", "JWT002", "NOSQL001", "ERR001", "CORS001", "DBG001"},
+                     "RAND004", "JWT001", "JWT002", "NOSQL001", "ERR001", "CORS001", "DBG001", "CRY006"},
     "mixed_vuln.py": {"SEC003", "SEC004", "SEC005", "PATH002", "CORS001",
                       "DBG001"},
     "v2_vuln.js": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
@@ -268,7 +268,7 @@ EXPECTED = {
     "v2_vuln.php": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
                     "CMP001", "RAND004"},
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
-    "ruby_vuln.rb": {"CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001"},
+    "ruby_vuln.rb": {"CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001", "CRY006"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005"},
 }
 
@@ -325,8 +325,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 72, "SARIF should list all 72 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 72,
+        self.assertEqual(len(rules), 73, "SARIF should list all 73 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 73,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -360,10 +360,10 @@ class TestFixtures(unittest.TestCase):
         with workflow-command escaping, and exit code unchanged."""
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"))
         self.assertEqual(code, 1)
-        self.assertEqual(len(lines), 53)
+        self.assertEqual(len(lines), 55)
         errors = [l for l in lines if l.startswith("::error ")]
         warnings = [l for l in lines if l.startswith("::warning ")]
-        self.assertEqual(len(errors), 40)
+        self.assertEqual(len(errors), 42)
         self.assertEqual(len(warnings), 13)
         for line in lines:
             self.assertRegex(
@@ -380,7 +380,7 @@ class TestFixtures(unittest.TestCase):
             lines)
         # medium findings become ::warning, e.g. DBG001
         self.assertIn(
-            f"::warning file={fixture},line=85,title=DBG001::"
+            f"::warning file={fixture},line=93,title=DBG001::"
             "Debug mode enabled — app.run(debug=True)  # DBG001",
             lines)
         # no unescaped % may survive: every % starts %25, %0D or %0A
@@ -397,7 +397,7 @@ class TestFixtures(unittest.TestCase):
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"),
                                        "--severity", "high")
         self.assertEqual(code, 1)
-        self.assertEqual(len(lines), 40)
+        self.assertEqual(len(lines), 42)
         self.assertFalse(any(l.startswith("::warning ") for l in lines))
 
     def test_severity_filters_whole_run(self):
@@ -554,13 +554,13 @@ class TestFixtures(unittest.TestCase):
                     validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 72 rules with full
+        """A clean scan (0 results) still lists all 73 rules with full
         descriptions and help links (issue #7)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
         self.assertEqual(code, 0)
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
-        self.assertEqual(len(rules), 72)
+        self.assertEqual(len(rules), 73)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -678,7 +678,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("72 rules total", proc.stdout)
+        self.assertIn("73 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -795,8 +795,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 72,
-                         "--rules should list 72 rule IDs")
+        self.assertEqual(len(ids), 73,
+                         "--rules should list 73 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -1587,6 +1587,68 @@ class TestFixtures(unittest.TestCase):
             })
         finally:
             os.unlink(path)
+
+    def test_cry006_fast_hash_password(self):
+        """CRY006 (fixes #162): SHA-256/SHA-512 for password hashing
+        fires high in every language, while SHA-256 on non-password
+        data (file checksum, HMAC, static string) stays silent."""
+        sys.path.insert(0, ROOT)
+        import loophole
+        cases = {
+            ".py": ("import hashlib\n"
+                    "digest = hashlib.sha256(password.encode()).hexdigest()\n"
+                    "return hashlib.sha512(password.encode()).hexdigest() == stored\n",
+                    {("CRY006", 2), ("CRY006", 3)}),
+            ".js": ("const crypto = require('crypto');\n"
+                    "crypto.createHash(\"sha256\").update(password).digest(\"hex\")\n",
+                    {("CRY006", 2)}),
+            ".go": ("package main\n"
+                    "sum := sha256.Sum256([]byte(password))\n",
+                    {("CRY006", 2)}),
+            ".php": ("<?php\n"
+                     "$digest = hash(\"sha256\", $password);\n",
+                     {("CRY006", 2)}),
+            ".rb": ("Digest::SHA256.hexdigest(password)\n"
+                    "Digest::SHA512.hexdigest(password)\n",
+                    {("CRY006", 1), ("CRY006", 2)}),
+        }
+        for suffix, (src, expected) in cases.items():
+            with tempfile.NamedTemporaryFile(
+                    suffix=suffix, mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                findings = loophole.scan_file(path)
+                got = {(f.rule_id, f.line) for f in findings
+                       if f.rule_id == "CRY006"}
+                self.assertEqual(
+                    got, expected,
+                    f"{suffix}: CRY006 mismatch (got {sorted(got)})")
+                self.assertTrue(
+                    all(f.severity == "high" for f in findings
+                        if f.rule_id == "CRY006"),
+                    f"{suffix}: CRY006 must be high severity")
+            finally:
+                os.unlink(path)
+        clean = {
+            ".py": "import hashlib\nreturn hashlib.sha256(data).hexdigest()\n",
+            ".js": "crypto.createHash('sha256').update(data).digest('hex')\n",
+            ".go": "package main\nsum := sha256.Sum256(data)\n",
+            ".php": "<?php\n$sig = hash_hmac('sha256', $data, $key);\n",
+            ".rb": "Digest::SHA256.hexdigest(\"static-pepper\")\n",
+        }
+        for suffix, src in clean.items():
+            with tempfile.NamedTemporaryFile(
+                    suffix=suffix, mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                findings = loophole.scan_file(path)
+                self.assertNotIn(
+                    "CRY006", [f.rule_id for f in findings],
+                    f"{suffix}: CRY006 fired on non-password data")
+            finally:
+                os.unlink(path)
 
     def test_ruby_review_fixes(self):
         """Ruby review fixes (PR #187): Sourcery/CodeRabbit findings —
