@@ -18,6 +18,8 @@ if (in_array($cmd, $allowed, true)) {
 
 $hash = password_hash($_POST['password'], PASSWORD_ARGON2ID);
 
+$checksum = hash("sha256", file_get_contents('/data/static.json')); // safe: file checksum
+
 $bytes = random_bytes(32);
 
 $data = file_get_contents('/data/static.json');
