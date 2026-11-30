@@ -42,6 +42,8 @@ safe_token = SecureRandom.hex(32) # safe: SecureRandom
 
 Digest::MD5.hexdigest(password) # CRY001 (MD5 password hash)
 Digest::SHA1.hexdigest(password) # CRY002 (SHA-1 password hash)
+Digest::SHA256.hexdigest(password) # CRY006 (SHA-256 password hash)
+Digest::SHA512.hexdigest(password) # CRY006 (SHA-512 password hash)
 
 @user = User.new(params[:user]) # MASS001 (raw params)
 @account.update(params[:account]) # MASS001
