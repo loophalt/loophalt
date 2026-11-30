@@ -1,5 +1,5 @@
 name: "Loophole Security Scan"
-description: "Zero-dependency static security scanner for JS, TS, Python, Go, PHP and Ruby — 72 rules, taint tracking and SARIF upload."
+description: "Zero-dependency static security scanner for JS, TS, Python, Go, PHP and Ruby — 73 rules, taint tracking and SARIF upload."
 author: "Muhamad Raza Haider"
 branding:
   icon: "shield"
