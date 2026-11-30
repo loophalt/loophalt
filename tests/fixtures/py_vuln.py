@@ -76,6 +76,14 @@ def hash_password_sha1(password):
     return hashlib.sha1(password.encode()).hexdigest()  # CRY002 password hash
 
 
+def hash_password_sha256(password):
+    return hashlib.sha256(password.encode()).hexdigest()  # CRY006 password hash
+
+
+def hash_password_sha512(password):
+    return hashlib.sha512(password.encode()).hexdigest()  # CRY006 password hash
+
+
 @app.route('/admin/panel')
 def admin_panel():  # vuln: no access control here
     return "secret admin stuff"
