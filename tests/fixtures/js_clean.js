@@ -52,6 +52,10 @@ function makeSessionToken() {
   return crypto.randomUUID();
 }
 
+function fileChecksum(data) {
+  return crypto.createHash('sha256').update(data).digest('hex'); // safe: checksum of file data
+}
+
 app.use((req, res, next) => {
   res.setHeader('Access-Control-Allow-Origin', 'https://example.com');
   next();
