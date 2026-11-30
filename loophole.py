@@ -2627,6 +2627,34 @@ def rule_CRY002(ctx):
     return findings
 
 
+def rule_CRY006(ctx):
+    """SHA-256/SHA-512 used with passwords (fixes #162)."""
+    pats = {
+        "js": [r"(?i)(\bsha256|\bsha512|createHash\s*\(\s*['\"](sha256|sha512)['\"]).{0,60}password|"
+               r"password.{0,60}(\bsha256|\bsha512|createHash\s*\(\s*['\"](sha256|sha512)['\"])"],
+        "py": [r"(?i)(hashlib\.sha256|hashlib\.sha512|\bsha256\s*\(|\bsha512\s*\().{0,60}password|"
+               r"password.{0,60}(hashlib\.sha256|hashlib\.sha512|\bsha256\s*\(|\bsha512\s*\()"],
+        "go": [r"(?i)(sha256\.New|sha256\.Sum256|sha512\.New|sha512\.Sum512).{0,60}password|"
+               r"password.{0,60}(sha256\.New|sha256\.Sum256|sha512\.New|sha512\.Sum512)"],
+        "php": [r"(?i)(hash\s*\(\s*['\"](sha256|sha512)['\"]).{0,60}password|"
+                r"password.{0,60}(hash\s*\(\s*['\"](sha256|sha512)['\"])"],
+    }
+    findings = regex_rule(
+        ctx, "CRY006", "high", "SHA-256/SHA-512 used for password hashing", pats,
+        "SHA-256/SHA-512 are fast, unsalted hashes — GPU-friendly, so "
+        "password hashes fall to brute force. (Same flaw as MD5/SHA-1, "
+        "just with a longer digest.)",
+        "Use bcrypt, scrypt or Argon2id (never fast hashes) for passwords.")
+    if ctx.lang == "rb":
+        for digest in ("SHA256", "SHA512"):
+            findings.extend(_rb_password_digest_findings(
+                ctx, "CRY006", digest, "SHA-256/SHA-512 used for password hashing",
+                "SHA-256/SHA-512 are fast, unsalted hashes — GPU-friendly, so "
+                "password hashes fall to brute force.",
+                "Use bcrypt, scrypt or Argon2id (never fast hashes) for passwords."))
+    return findings
+
+
 def rule_CRY003(ctx):
     """DES / 3DES / RC4 / deprecated ciphers."""
     pats = {
@@ -5311,7 +5339,7 @@ def rule_XSS006(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 72 rules
+# Rule registry — 73 rules
 # ---------------------------------------------------------------------------
 
 RULES = [
@@ -5343,6 +5371,7 @@ RULES = [
     ("RAND003", ("go",), rule_RAND003),
     ("CRY001", ("js", "py", "go", "php", "rb"), rule_CRY001),
     ("CRY002", ("js", "py", "go", "php", "rb"), rule_CRY002),
+    ("CRY006", ("js", "py", "go", "php", "rb"), rule_CRY006),
     ("CRY003", ("js", "py", "go", "php"), rule_CRY003),
     ("CRY004", ("js", "py", "go", "php"), rule_CRY004),
     ("EVAL001", ("js", "py", "go", "php"), rule_EVAL001),
@@ -5426,7 +5455,7 @@ RULE_CWE = {
     "RAND004": "CWE-338", "RAND005": "CWE-338",
     # Weak / broken crypto (CWE-327); hardcoded IV (CWE-329);
     # password hashing (CWE-916).
-    "CRY001": "CWE-916", "CRY002": "CWE-916", "CRY003": "CWE-327",
+    "CRY001": "CWE-916", "CRY002": "CWE-916", "CRY006": "CWE-916", "CRY003": "CWE-327",
     "CRY004": "CWE-329", "CRY005": "CWE-327",
     # Code / eval injection (CWE-95); PHP external variable
     # modification (CWE-473); template injection (CWE-1336).
@@ -5697,7 +5726,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 72 rules, fired or not) stays fast. Returns {} when the file
+    all 73 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META
