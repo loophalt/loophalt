@@ -26,7 +26,7 @@ data = JSON.parse(params[:payload])
 doc = YAML.safe_load(params[:yaml])
 
 safe_token = SecureRandom.hex(32)
-Digest::SHA256.hexdigest(password) # safe: SHA-256 is not in CRY001's list
+Digest::SHA256.hexdigest("static-pepper") # safe: SHA-256 of a static string, not a password
 Digest::MD5.hexdigest(File.read('logo.png')) # safe: checksum of non-secret data
 otp = SecureRandom.random_number(1_000_000)
 
