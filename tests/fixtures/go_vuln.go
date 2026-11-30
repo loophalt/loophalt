@@ -130,3 +130,22 @@ var corsConfig = struct {
 }{
 	AllowedOrigins: []string{"*"}, // CORS001
 }
+// --- DOS001: Go servers with no timeouts (Slowloris) ---
+func startBareServer() {
+	log.Fatal(http.ListenAndServe(":8080", nil)) // DOS001
+}
+
+func startBareTLSServer() {
+	log.Fatal(http.ListenAndServeTLS(":8443", "cert.pem", "key.pem", nil)) // DOS001
+}
+
+func startServerNoTimeouts() {
+	srv := &http.Server{Addr: ":8080"} // DOS001
+	_ = srv.ListenAndServe()
+}
+
+func startServerZeroTimeout() {
+	srv := &http.Server{Addr: ":8080", ReadTimeout: 0} // DOS001
+	_ = srv
+}
+

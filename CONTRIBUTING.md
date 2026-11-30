@@ -44,6 +44,7 @@ Rule IDs are grouped by family:
 | `CSRF`  | cross-site request forgery                      |
 | `DBG`   | debug mode / endpoints exposed                  |
 | `DESER` | insecure deserialization                        |
+| `DOS`   | denial of service                                   |
 | `ERR`   | stack traces / exception details sent to clients|
 | `EVAL`  | dynamic code evaluation                         |
 | `HDR`   | missing security headers                        |
@@ -68,7 +69,6 @@ Rule IDs are grouped by family:
 
 Run `python3 loophole.py scan --rules` for the authoritative list of rules
 and families — it always reflects the scanner, even if this table lags.
-
 A rule reports a `Finding` with a rule id, severity
 (`critical` / `high` / `medium`), a plain-English title, file and line,
 the offending snippet — and, most importantly, **why it is dangerous and how to

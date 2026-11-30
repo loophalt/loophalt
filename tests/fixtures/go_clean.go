@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os/exec"
 	"regexp"
+	"time"
 )
 
 var db *sql.DB
@@ -127,3 +128,15 @@ func serveSecure() {
 	})
 	log.Fatal(http.ListenAndServe(":8080", securityHeaders(http.DefaultServeMux)))
 }
+// DOS001-safe: timeouts configured on the Server struct
+func startServerWithTimeouts() {
+	srv := &http.Server{
+		Addr:              ":8080",
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		Handler:           nil,
+	}
+	_ = srv.ListenAndServe()
+}
+

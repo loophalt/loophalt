@@ -5264,7 +5264,50 @@ def rule_XSS006(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 72 rules
+# DOS — denial of service (server timeouts)
+# ---------------------------------------------------------------------------
+
+# Timeout fields on an http.Server struct literal, with the value captured:
+# a field set to 0 (the Go zero value — including "0 * time.Second") is no
+# timeout at all, so it does not count as configured.
+_DOS_TIMEOUT_FIELD = re.compile(
+    r"\b(?:ReadHeaderTimeout|ReadTimeout|WriteTimeout)\s*:\s*([^\s,}/]+)")
+
+# Package-level server starts that always run with zero timeouts.
+_DOS_BARE_START = re.compile(
+    r"\bhttp\.(?:ListenAndServe|ListenAndServeTLS)\s*\(")
+
+# An http.Server struct literal (with or without &).
+_DOS_SERVER_STRUCT = re.compile(r"\bhttp\.Server\s*\{")
+
+
+def rule_DOS001(ctx):
+    """Go HTTP server with no timeouts (Slowloris)."""
+    if ctx.lang != "go":
+        return []
+    text = "\n".join(ctx.lines)
+    if any(m.group(1) != "0" for m in _DOS_TIMEOUT_FIELD.finditer(text)):
+        return []
+    why = ("A Go server started with the package-level "
+           "http.ListenAndServe / ListenAndServeTLS — or an http.Server "
+           "with no timeout fields — runs with zero read/write timeouts: "
+           "a client that dribbles request headers holds a connection "
+           "forever (Slowloris, CWE-400), letting one attacker exhaust "
+           "the server's connection pool. (Heuristic.)")
+    fix = ("Serve through an http.Server with ReadHeaderTimeout set "
+           "(plus ReadTimeout / WriteTimeout), e.g. srv := &http.Server"
+           "{Addr: addr, ReadHeaderTimeout: 5 * time.Second, "
+           "Handler: mux}; srv.ListenAndServe().")
+    for i, line in enumerate(ctx.lines, 1):
+        if _DOS_BARE_START.search(line) or _DOS_SERVER_STRUCT.search(line):
+            return [ctx.hit(
+                "DOS001", "medium",
+                "Go HTTP server with no timeouts (Slowloris)", i, why, fix)]
+    return []
+
+
+# ---------------------------------------------------------------------------
+# Rule registry — 73 rules
 # ---------------------------------------------------------------------------
 
 RULES = [
@@ -5341,6 +5384,7 @@ RULES = [
     ("XSS006", ("py",), rule_XSS006),
     ("DESER003", ("rb",), rule_DESER003),
     ("MASS001", ("rb",), rule_MASS001),
+    ("DOS001", ("go",), rule_DOS001),
 ]
 
 
@@ -5407,6 +5451,8 @@ RULE_CWE = {
     # RegExp built from user input (CWE-1333; merged into main after
     # the PR base, so the map covers it to stay complete on rebase).
     "REDOS002": "CWE-1333",
+    # Denial of service / resource exhaustion (CWE-400).
+    "DOS001": "CWE-400",
     "LOG001": "CWE-532",
     "LDAP001": "CWE-90",
     "HDR001": "CWE-693",
@@ -5448,6 +5494,7 @@ _CWE_NAMES = {
     "CWE-347": "Improper Verification of Cryptographic Signature",
     "CWE-352": "Cross-Site Request Forgery (CSRF)",
     "CWE-377": "Insecure Temporary File",
+    "CWE-400": "Uncontrolled Resource Consumption",
     "CWE-434": "Unrestricted Upload of File with Dangerous Type",
     "CWE-473": "PHP External Variable Modification",
     "CWE-489": "Active Debug Code",
@@ -5650,7 +5697,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 72 rules, fired or not) stays fast. Returns {} when the file
+    all 73 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META

@@ -252,7 +252,7 @@ EXPECTED = {
     "mktemp_vuln.py": {"PATH003"},
     "go_vuln.go": {"SEC001", "SEC002", "SQLI003", "CMD003", "CRY003", "CRY004", "RAND003",
                    "TLS004", "TLS002", "REDOS001", "LOG001", "XSS005", "AUTH001",
-                   "HDR001", "CRY005", "ERR001", "CORS001"},
+                   "HDR001", "CRY005", "ERR001", "CORS001", "DOS001"},
     "go_bare_listen.go": {"HDR001", "SEC002"},
     "php_vuln.php": {"SEC001", "SEC002", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003",
                      "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",
@@ -325,8 +325,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 72, "SARIF should list all 72 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 72,
+        self.assertEqual(len(rules), 73, "SARIF should list all 73 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 73,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -554,13 +554,13 @@ class TestFixtures(unittest.TestCase):
                     validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 72 rules with full
+        """A clean scan (0 results) still lists all 73 rules with full
         descriptions and help links (issue #7)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
         self.assertEqual(code, 0)
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
-        self.assertEqual(len(rules), 72)
+        self.assertEqual(len(rules), 73)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -678,7 +678,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("72 rules total", proc.stdout)
+        self.assertIn("73 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -795,8 +795,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 72,
-                         "--rules should list 72 rule IDs")
+        self.assertEqual(len(ids), 73,
+                         "--rules should list 73 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -863,6 +863,69 @@ class TestFixtures(unittest.TestCase):
                 except Exception as exc:  # noqa: BLE001
                     bad.append((rule_id, lang, repr(exc)))
         self.assertFalse(bad, f"rules crashed: {bad}")
+
+    def test_dos001_server_shapes(self):
+        """Issue #93: DOS001 must fire on each no-timeout server shape —
+        bare ListenAndServe / ListenAndServeTLS, an http.Server struct
+        with no timeout fields, and one with a zero timeout — and stay
+        silent when any timeout field is set. One finding per file, at
+        the server-start line."""
+        sys.path.insert(0, ROOT)
+        import loophole
+        cases = [
+            ("bare ListenAndServe",
+             'package main\nimport "net/http"\n\nfunc main() {\n'
+             '\thttp.ListenAndServe(":8080", nil)\n}\n', 5, True),
+            ("bare ListenAndServeTLS",
+             'package main\nimport "net/http"\n\nfunc main() {\n'
+             '\thttp.ListenAndServeTLS(":8443", "c.pem", "k.pem", nil)\n'
+             '}\n', 5, True),
+            ("Server struct without timeouts",
+             'package main\nimport "net/http"\n\nfunc main() {\n'
+             '\tsrv := &http.Server{Addr: ":8080"}\n'
+             '\t_ = srv.ListenAndServe()\n}\n', 5, True),
+            ("Server struct with zero timeout",
+             'package main\nimport "net/http"\n\nfunc main() {\n'
+             '\tsrv := &http.Server{Addr: ":8080", ReadTimeout: 0}\n'
+             '\t_ = srv\n}\n', 5, True),
+            ("Server struct with ReadHeaderTimeout",
+             'package main\nimport (\n\t"net/http"\n\t"time"\n)\n\n'
+             'func main() {\n'
+             '\tsrv := &http.Server{Addr: ":8080", '
+             'ReadHeaderTimeout: 5 * time.Second}\n'
+             '\t_ = srv.ListenAndServe()\n}\n', None, False),
+            ("Server struct with WriteTimeout",
+             'package main\nimport (\n\t"net/http"\n\t"time"\n)\n\n'
+             'func main() {\n'
+             '\tsrv := &http.Server{Addr: ":8080", '
+             'WriteTimeout: 10 * time.Second}\n'
+             '\t_ = srv.ListenAndServe()\n}\n', None, False),
+        ]
+        for label, code, line, should_fire in cases:
+            with self.subTest(shape=label):
+                with tempfile.NamedTemporaryFile(
+                        suffix=".go", mode="w", delete=False) as tmp:
+                    tmp.write(code)
+                    path = tmp.name
+                try:
+                    findings = [f for f in loophole.scan_file(path)
+                                if f.rule_id == "DOS001"]
+                finally:
+                    os.unlink(path)
+                if should_fire:
+                    self.assertEqual(
+                        len(findings), 1,
+                        f"{label}: expected exactly one DOS001 finding, "
+                        f"got {len(findings)}")
+                    self.assertEqual(
+                        findings[0].line, line,
+                        f"{label}: DOS001 fired on line "
+                        f"{findings[0].line}, expected {line}")
+                else:
+                    self.assertEqual(
+                        findings, [],
+                        f"{label}: DOS001 should stay silent, got "
+                        f"{[(f.line, f.title) for f in findings]}")
 
     def test_inline_suppression(self):
         sys.path.insert(0, ROOT)

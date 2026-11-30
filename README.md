@@ -285,7 +285,7 @@ Loophole found 3 issue(s): 1 critical, 2 high, 0 medium
   (no shell). Never concatenate input into a command string.
 ```
 
-## Rules (72)
+## Rules (73)
 
 The catalogue is also available as JSON — the same fields
 `scan --explain` shows — so docs and tooling need not maintain the
@@ -297,7 +297,6 @@ python3 loophole.py scan --rules --json rules.json
 
 That writes one object per rule with `id`, `languages`, `severity`,
 `title` and `help_uri`.
-
 | ID | Severity | What it catches |
 |----|----------|-----------------|
 | <a name="rule-sec001"></a>SEC001 | high | Hardcoded API key / token / secret (pattern + length) |
@@ -372,6 +371,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-deser003"></a>DESER003 | high | `Marshal.load` / `YAML.load` on dynamic data (Ruby) — `Marshal.load` on dynamic data of unknown origin is medium |
 | <a name="rule-xss006"></a>XSS006 | high | Python `mark_safe()` / `Markup()` on dynamic values, Jinja `safe` filter on dynamic expressions, `autoescape=False` |
 | <a name="rule-mass001"></a>MASS001 | high | Rails mass assignment — `.new` / `.create` / `.update` / `.assign_attributes` / `.update_attributes` with raw `params` (Strong Parameters `.permit(...)` stays silent) |
+| <a name="rule-dos001"></a>DOS001 | medium | Go HTTP server with no timeouts — bare `http.ListenAndServe` / `ListenAndServeTLS`, or `http.Server` without timeout fields (Slowloris, CWE-400) |
 
 Each finding carries: rule id, severity, `file:line`, code snippet, taint
 path (when tracked), *why it matters*, and a *fix suggestion*.

@@ -4,7 +4,7 @@ All notable changes to Loophole are documented here.
 
 ## 1.3.0 — 2026-11-30
 
-### New rules (62 → 72)
+### New rules (62 → 73)
 
 - **MASS001 (Ruby)** — flags Rails mass assignment (fixes #214): `.new` /
   `.create` / `.update` / `.assign_attributes` / `.update_attributes`
@@ -28,6 +28,12 @@ All notable changes to Loophole are documented here.
   dedicated selftest covering taint flows, interpolation, the safe
   forms, and comment-only sources/sinks.
 
+- **DOS001 (Go)** — flags a Go HTTP server with no timeouts (fixes #93):
+  bare `http.ListenAndServe` / `ListenAndServeTLS`, or an `http.Server`
+  struct with no timeout fields (including a timeout explicitly set to
+  0). A server with `ReadHeaderTimeout` (or `ReadTimeout` /
+  `WriteTimeout`) configured stays clean. One finding per file, at the
+  server-start line.
 - **PATH003 (Python)** — flags `tempfile.mktemp()` and bare `mktemp()`
   when `tempfile` is imported (fixes #91): the returned name is not
   created, so a symlink race can redirect the write. `mkstemp()` and
