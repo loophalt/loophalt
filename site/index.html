@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Loophole — Zero-Dependency Static Security Scanner</title>
-<meta name="description" content="Loophole is a static security scanner in a single Python file with zero dependencies. 61 checks for secrets, injection, XSS and more across JavaScript/TypeScript, Python, Go and PHP — with taint tracking and a fix for every finding.">
+<meta name="description" content="Loophole is a static security scanner in a single Python file with zero dependencies. 96 checks for secrets, injection, XSS and more across JavaScript/TypeScript, Python, Go, PHP, Ruby and C# — with taint tracking and a fix for every finding.">
 <link rel="icon" type="image/x-icon" href="https://raw.githubusercontent.com/rootsiemen/loophole/main/assets/favicon.ico">
 <link rel="icon" type="image/png" sizes="32x32" href="https://raw.githubusercontent.com/rootsiemen/loophole/main/assets/favicon-32.png">
 <link rel="icon" type="image/png" sizes="192x192" href="https://raw.githubusercontent.com/rootsiemen/loophole/main/assets/favicon-192.png">
@@ -195,8 +195,8 @@ footer{border-top:1px solid var(--line);margin-top:64px;padding:38px 0 46px;back
 
 <div class="wrap">
   <div class="stats">
-    <div class="stat"><div class="n">61</div><div class="l">security checks</div></div>
-    <div class="stat"><div class="n">5</div><div class="l">languages covered</div></div>
+    <div class="stat"><div class="n">83</div><div class="l">security checks</div></div>
+    <div class="stat"><div class="n">6</div><div class="l">languages covered</div></div>
     <div class="stat"><div class="n">0</div><div class="l">dependencies</div></div>
     <div class="stat"><div class="n">1</div><div class="l">file — that's the install</div></div>
   </div>
@@ -221,7 +221,7 @@ footer{border-top:1px solid var(--line);margin-top:64px;padding:38px 0 46px;back
 
   <section id="rules">
     <div class="sec-head"><span class="sec-num">Fig. 02</span><h2>The rule catalog</h2></div>
-    <p class="lead">Sixty-one checks across the vulnerability classes that actually ship to production. A sample of the catalog — severities and titles below are <strong>verbatim from real scans</strong>.</p>
+    <p class="lead">Eighty-three checks across the vulnerability classes that actually ship to production. A sample of the catalog — severities and titles below are <strong>verbatim from real scans</strong>.</p>
     <table>
       <thead><tr><th>Rule</th><th>Severity</th><th>What it catches</th><th>Language</th></tr></thead>
       <tbody>
@@ -335,7 +335,7 @@ python3 loophole.py scan . ; <span class="k">echo</span> $?</pre>
         <p class="about">A zero-dependency static security scanner in a single Python file. Built with the standard library only — because your security tool shouldn't be a supply-chain risk itself.</p>
       </div>
       <div><h4>Project</h4><a href="https://github.com/rootsiemen/loophole">Repository</a><a href="https://github.com/rootsiemen/loophole/releases">Releases</a><a href="https://github.com/rootsiemen/loophole/issues">Issues</a><a href="#rules">Rule catalog</a><a href="/about.html">About</a></div>
-      <div><h4>Resources</h4><a href="#usage">Usage guide</a><a href="#action">GitHub Action</a><a href="https://github.com/rootsiemen/loophole/blob/main/CONTRIBUTING.md">Contributing</a><a href="https://github.com/rootsiemen/loophole/labels/good%20first%20issue">Good first issues</a><a href="/tools.html">All 61 checks</a><a href="/other-tools.html">Other tools</a></div>
+      <div><h4>Resources</h4><a href="#usage">Usage guide</a><a href="#action">GitHub Action</a><a href="https://github.com/rootsiemen/loophole/blob/main/CONTRIBUTING.md">Contributing</a><a href="https://github.com/rootsiemen/loophole/labels/good%20first%20issue">Good first issues</a><a href="/tools.html">All 96 checks</a><a href="/other-tools.html">Other tools</a></div>
       <div><h4>Trust</h4><a href="https://github.com/rootsiemen/loophole/blob/main/SECURITY.md">Security policy</a><a href="https://github.com/rootsiemen/loophole/blob/main/CODE_OF_CONDUCT.md">Code of Conduct</a><a href="https://github.com/rootsiemen/loophole/blob/main/LICENSE">MIT License</a><a href="/privacy.html">Privacy Policy</a><a href="/contact.html">Contact</a></div>
     </div>
     <div class="foot-base"><span>© 2026 Loophole — created &amp; maintained by <a href="https://github.com/rootsiemen" style="display:inline;color:var(--muted)">@rootsiemen</a></span><span>PYTHON STDLIB ONLY · NO TELEMETRY · NO ACCOUNTS</span></div>

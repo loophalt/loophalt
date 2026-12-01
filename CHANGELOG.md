@@ -70,6 +70,29 @@ All notable changes to Loophole are documented here.
   stack, and an above-line comment reaches only the next line, so it
   never leaks onto findings two lines down.
 
+### New rules (91 → 96)
+
+- **C# support (fixes #42)** — `.cs` files are now scanned. Taint sources:
+  `Request.Query` / `Request.Form` / `Request.Headers` / `Request.Cookies` /
+  `Request.QueryString`, `HttpContext.Request`, `Console.ReadLine`,
+  `args`. Five new rules: **SQLI006** (high) — `SqlCommand` /
+  `SqlDataAdapter` / `CommandText` built from `$\"…{…}\"` interpolation,
+  concatenation, `string.Format`, formatted variables or tainted queries
+  (parameterized literals with `@`-named parameters stay clean);
+  **CMD006** (critical/high) — `Process.Start` / `ProcessStartInfo` with
+  interpolated or tainted commands, especially via `cmd.exe /c` /
+  `powershell` (literal commands stay clean); **XSS008** (high) —
+  `Response.Write` of unencoded user input (`HtmlEncode`/`UrlEncode`
+  stay clean); **DESER004** (high/medium) — `BinaryFormatter.Deserialize`
+  on user-controlled or dynamic data; **TLS005** (high) —
+  `ServerCertificateCustomValidationCallback` returning `true` and
+  `DangerousAcceptAnyServerCertificateValidator`. The secret rules
+  (SEC001–SEC005) and the password-hash / weak-cipher rules (CRY001–
+  CRY003) now cover C# too (`MD5.Create` / `SHA1.Create` with passwords,
+  `DES.Create`). Vulnerable + clean fixtures for `.cs`, plus a dedicated
+  selftest covering taint flows, interpolation, the safe forms, and
+  comment-only sources/sinks.
+
 ## 1.3.0 — 2026-11-30
 
 ### New rules (62 → 72)
