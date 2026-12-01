@@ -2,7 +2,7 @@
 """
 Loophole — a lightweight static security scanner for catching loopholes in code.
 
-Scans JavaScript/TypeScript, Python, Go and PHP for common security flaws:
+Scans JavaScript/TypeScript, Python, Go, PHP, Ruby and C# for common security flaws:
 hardcoded secrets, SQL injection, XSS, command injection, path traversal,
 insecure randomness, weak crypto, eval(), SSRF, missing auth, CORS/JWT/TLS
 misconfigurations and debug leaks — with lightweight taint tracking from
@@ -237,6 +237,7 @@ LANG_BY_EXT = {
     ".php": "php", ".phtml": "php",
     ".rb": "rb", ".erb": "rb",  # ERB templates scanned as plain Ruby text
     ".rake": "rb", ".gemspec": "rb",    # plain Ruby under another name
+    ".cs": "cs",                        # C# (issue #42)
 }
 
 # Extensionless (or oddly suffixed) files whose name alone settles the
@@ -408,6 +409,20 @@ TAINT_SOURCES = {
         r"\$stdin\.gets\b",
         r"(?<![\w.])gets\b",
     ],
+    # C# (ASP.NET / .NET): request data, console/stdin, CLI args
+    "cs": [
+        r"Request\.(Query|Form|Headers|Cookies|QueryString)\b",
+        # Lowercase receivers are the idiomatic ASP.NET Core forms
+        # (minimal-API / controller parameters named request, req or
+        # httpRequest); the lookbehind keeps myrequest.Query out.
+        r"(?<![\w.])(?i:request|req|httpRequest|httpContext\.Request)"
+        r"\.(Query|Form|Headers|Cookies|QueryString)\b",
+        r"HttpContext\.Request\b",
+        r"Console\.ReadLine\s*\(",
+        r"Console\.In\.ReadLine\s*\(",
+        # Main(string[] args): the bare name, not myargs / args2.
+        r"(?<![\w.])args\b",
+    ],
 }
 
 # (variable-name pattern, assignment regex) per language. Group 1 = var name.
@@ -434,6 +449,12 @@ ASSIGN_PATTERNS = {
         # conditional assignment counts as a source assignment too.
         r"([@$]{1,2}[A-Za-z_]\w*)\s*(?:\|\|=|&&=|=)\s*(.+)",
         r"([A-Za-z_]\w*)\s*(?:\|\|=|&&=|=)\s*(.+)",
+    ],
+    "cs": [
+        # var x = … / string x = … / SqlCommand cmd = … — the plain
+        # pattern below already matches the `name = rhs` tail of a
+        # typed declaration, so one pattern covers both.
+        r"([A-Za-z_]\w*)\s*=\s*(.+)",
     ],
 }
 
@@ -615,6 +636,11 @@ def _rb_interp_present(text, shell=False):
 def _source_hit(rhs, lang):
     if lang == "rb":
         rhs = _rb_strip_literals(rhs)
+    if lang == "cs":
+        # Source-like text inside a string literal ("Request.Query")
+        # is documentation, not a source: blank literal contents
+        # first, keeping {…} interpolation holes (they are code).
+        rhs = _cs_blank_literals(rhs)
     return any(re.search(p, rhs) for p in TAINT_SOURCES[lang])
 
 
@@ -790,18 +816,157 @@ def _strip_line_comment(line, markers):
     return line
 
 
+def _cs_code_line(line):
+    """C# line with // and /* */ comments stripped, string-aware.
+
+    `//` inside a string (e.g. "http://…") is literal text, and a `#`
+    is not a comment in C# at all. Handles regular "..." strings,
+    interpolated $"…" / $@"…" (the `$` is copied, the quote rules
+    follow), verbatim @"…" (where "" is an escaped quote) and 'c'
+    char literals. Block comments are stripped within the line only.
+    """
+    out = []
+    i, n = 0, len(line)
+    while i < n:
+        ch = line[i]
+        if ch == "/" and i + 1 < n and line[i + 1] == "/":
+            break
+        if ch == "/" and i + 1 < n and line[i + 1] == "*":
+            close = line.find("*/", i + 2)
+            if close < 0:
+                break
+            i = close + 2
+            continue
+        if ch == "@" and i + 1 < n and line[i + 1] == '"':
+            # verbatim string: "" is an escaped quote, \ is literal.
+            out.append(line[i:i + 2])
+            i += 2
+            while i < n:
+                c = line[i]
+                out.append(c)
+                if c == '"' and i + 1 < n and line[i + 1] == '"':
+                    out.append('"')
+                    i += 2
+                    continue
+                if c == '"':
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch in "\"'":
+            quote = ch
+            out.append(ch)
+            i += 1
+            while i < n:
+                c = line[i]
+                out.append(c)
+                if c == "\\":
+                    if i + 1 < n:
+                        out.append(line[i + 1])
+                        i += 2
+                        continue
+                    i += 1
+                    continue
+                if c == quote:
+                    i += 1
+                    break
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _cs_code_lines(lines):
+    """C# lines with comments stripped, carrying state across lines.
+
+    Unlike the per-line _cs_code_line, a /* … */ block comment that
+    spans lines stays a comment on every line it covers: code naming
+    a source or sink inside it must not taint or flag. Comment text
+    is blanked (spaces, so columns survive); string state carries
+    too, so /* inside "…" or @"…" does not open a comment and a
+    verbatim @"…" string spanning lines is not mistaken for code.
+    """
+    out = []
+    in_block = False
+    in_verbatim = False
+    for line in lines:
+        chars = []
+        i, n = 0, len(line)
+        while i < n:
+            if in_block:
+                close = line.find("*/", i)
+                if close < 0:
+                    chars.append(" " * (n - i))
+                    i = n
+                    break
+                chars.append(" " * (close + 2 - i))
+                i = close + 2
+                in_block = False
+                continue
+            if in_verbatim:
+                c = line[i]
+                chars.append(c)
+                if c == '"' and i + 1 < n and line[i + 1] == '"':
+                    chars.append('"')
+                    i += 2
+                    continue
+                if c == '"':
+                    in_verbatim = False
+                i += 1
+                continue
+            ch = line[i]
+            if ch == "/" and i + 1 < n and line[i + 1] == "/":
+                break
+            if ch == "/" and i + 1 < n and line[i + 1] == "*":
+                in_block = True
+                i += 2
+                continue
+            if ch == "@" and i + 1 < n and line[i + 1] == '"':
+                in_verbatim = True
+                chars.append(line[i:i + 2])
+                i += 2
+                continue
+            if ch in "\"'":
+                quote = ch
+                chars.append(ch)
+                i += 1
+                while i < n:
+                    c = line[i]
+                    chars.append(c)
+                    if c == "\\":
+                        if i + 1 < n:
+                            chars.append(line[i + 1])
+                            i += 2
+                            continue
+                        i += 1
+                        continue
+                    if c == quote:
+                        i += 1
+                        break
+                    i += 1
+                continue
+            chars.append(ch)
+            i += 1
+        out.append("".join(chars))
+    return out
+
+
 def _code_line(line, lang):
     """Line with comments stripped (Go //, Ruby # outside strings).
 
     A comment naming a source (e.g. `# params are validated`) must not
     taint an assignment, and a sink named only in a comment must not
     flag. Ruby `#{...}` interpolation is kept: `#` followed by `{`
-    inside a string is code, not a comment.
+    inside a string is code, not a comment. C# `//` and `/* */` are
+    stripped string-aware, so a URL in a string survives.
     """
     if lang == "go":
         return _strip_line_comment(line, ("//",))
     if lang == "rb":
         return _rb_code_line(line)
+    if lang == "cs":
+        return _cs_code_line(line)
     return line
 
 
@@ -815,6 +980,19 @@ def _in_string(line, pos, lang=None):
     comment before pos also counts: an apostrophe inside a comment
     must not flip the quote state and hide a later assignment.
     """
+    if lang == "cs":
+        # C# string rules: a backslash escapes the quote only in
+        # regular strings; in a verbatim @"…" string the backslash is
+        # literal and quotes escape by doubling, so `@"C:\"` ends at
+        # the quote after the backslash and the assignment after it
+        # is real code. _cs_string_spans knows both spellings.
+        spans = _cs_string_spans(line)
+        if any(s <= pos < e for s, e, _i in spans):
+            return True
+        # A // comment before pos (on an unstripped line) hides it
+        # too; literal contents are blanked first, so a // inside a
+        # string does not count.
+        return "//" in _cs_blank_literals(line)[:pos]
     in_str = None
     in_block_comment = False
     i = 0
@@ -833,9 +1011,9 @@ def _in_string(line, pos, lang=None):
                 continue
             if ch == in_str:
                 in_str = None
-        elif lang in ("js", "go", "php") and line.startswith("//", i):
+        elif lang in ("js", "go", "php", "cs") and line.startswith("//", i):
             return True  # rest of the line is a comment
-        elif lang in ("js", "go", "php") and line.startswith("/*", i):
+        elif lang in ("js", "go", "php", "cs") and line.startswith("/*", i):
             in_block_comment = True
             i += 2
             continue
@@ -886,9 +1064,10 @@ def _copy_assign(code, lang):
     Only a bare identifier on the right counts; a call such as
     sanitize(u) is not a copy, so taint does not flow through it.
     Ruby lines can hold several statements, so each statement is
-    tried in order.
+    tried in order; C# lines can too (`a = "x"; b = tainted`).
     """
-    stmts = _rb_statements(code) if lang == "rb" else [code]
+    stmts = (_rb_statements(code) if lang == "rb"
+             else _cs_statements(code) if lang == "cs" else [code])
     for stmt in stmts:
         for pat in ASSIGN_PATTERNS[lang]:
             if "{" in pat:
@@ -917,45 +1096,64 @@ def find_tainted_vars(lines, lang, returners=None, seeds=None):
     """
     returners = returners or {}
     tainted = dict(seeds or {})
+    if lang == "cs":
+        # Block comments span lines: strip them file-wide first, or
+        # a source named inside /* … */ would taint a variable.
+        lines = _cs_code_lines(lines)
     if lang not in ASSIGN_PATTERNS:
         return tainted  # e.g. Dockerfile: no taint model, rules are textual
-    for line in lines:
-        code = _code_line(line, lang)
-        stmts = _rb_statements(code) if lang == "rb" else [code]
-        for stmt in stmts:
-            for pat in ASSIGN_PATTERNS[lang]:
-                m = _assign_match(stmt, pat, lang)
-                if not m:
+    if lang == "cs":
+        # Replay whole statements, in order: several assignments can
+        # share one line (`a = "x"; b = Request.Query["q"]`), and one
+        # assignment can span lines (`string v =` / `Request.Query`),
+        # so line-by-line replay would taint the wrong variable or
+        # none at all.
+        work = []
+        for text, _s, _e in _cs_logical_lines(lines):
+            work.extend(_cs_statements(text))
+    else:
+        work = []
+        for line in lines:
+            code = _code_line(line, lang)
+            work.extend(_rb_statements(code) if lang == "rb" else [code])
+    for stmt in work:
+        for pat in ASSIGN_PATTERNS[lang]:
+            m = _assign_match(stmt, pat, lang)
+            if not m:
+                continue
+            lhs, rhs = m.group(1), m.group(2)
+            if _source_hit(rhs, lang):
+                desc = rhs.strip()[:60]
+            else:
+                desc = _returner_desc(rhs, returners)
+                if desc is None:
                     continue
-                lhs, rhs = m.group(1), m.group(2)
-                if _source_hit(rhs, lang):
-                    desc = rhs.strip()[:60]
-                else:
-                    desc = _returner_desc(rhs, returners)
-                    if desc is None:
-                        continue
-                # destructuring: mark each name
-                if lang == "js" and "{" in pat:
-                    for name in lhs.split(","):
-                        name = name.strip().split(":")[0].split("=")[0].strip()
-                        if re.match(r"^[A-Za-z_$][\w$]*$", name):
-                            tainted[name] = desc
-                else:
-                    # avoid `==`, `!=`, `<=`, `>=` false matches
-                    before = stmt[m.start():]
-                    if re.match(r"[@$]{0,2}[A-Za-z_$\w]*\s*[=!<>]=\s*", before):
-                        continue
-                    tainted[lhs] = desc
-                break
+            # destructuring: mark each name
+            if lang == "js" and "{" in pat:
+                for name in lhs.split(","):
+                    name = name.strip().split(":")[0].split("=")[0].strip()
+                    if re.match(r"^[A-Za-z_$][\w$]*$", name):
+                        tainted[name] = desc
+            else:
+                # avoid `==`, `!=`, `<=`, `>=` false matches
+                before = stmt[m.start():]
+                if re.match(r"[@$]{0,2}[A-Za-z_$\w]*\s*[=!<>]=\s*", before):
+                    continue
+                tainted[lhs] = desc
+            break
     changed = True
     while changed:
         changed = False
-        for line in lines:
-            code = _code_line(line, lang)
+        for code in work:
             copy = _copy_assign(code, lang)
             if copy and copy[1] in tainted and copy[0] not in tainted:
                 tainted[copy[0]] = tainted[copy[1]]
                 changed = True
+            if lang == "cs":
+                built = _cs_string_build_taint(code, tainted)
+                if built and built[0] not in tainted:
+                    tainted[built[0]] = built[1]
+                    changed = True
     return tainted
 
 
@@ -1146,6 +1344,17 @@ def _taint_step(tainted, origin, line, lang, clear=True, indent=None,
                 _taint_step(tainted, origin, stmt, lang, clear, indent=ind,
                             returners=returners)
             return
+    if lang == "cs":
+        # One line can hold several statements, and one statement can
+        # span lines (the caller replays whole logical lines): split
+        # and replay each in order, as for Ruby above.
+        stmts = _cs_statements(code)
+        if len(stmts) > 1:
+            ind = indent if indent is not None else _indent(line)
+            for stmt in stmts:
+                _taint_step(tainted, origin, stmt, lang, clear, indent=ind,
+                            returners=returners)
+            return
     ind = indent if indent is not None else _indent(line)
     single = find_tainted_vars([line], lang, returners)
     if single:
@@ -1158,6 +1367,15 @@ def _taint_step(tainted, origin, line, lang, clear=True, indent=None,
         tainted[copy[0]] = tainted[copy[1]]
         origin[copy[0]] = ind
         return
+    if lang == "cs":
+        # `q = "…" + tainted` / string.Format / $"…{tainted}…" hands
+        # the tainted value on; the replay must propagate it the same
+        # way find_tainted_vars does for the file-wide view.
+        built = _cs_string_build_taint(code, tainted)
+        if built:
+            tainted[built[0]] = built[1]
+            origin[built[0]] = ind
+            return
     if not clear:
         return
     for pat in ASSIGN_PATTERNS[lang]:
@@ -1354,14 +1572,21 @@ def _split_top_level_args(args):
     return parts
 
 
-def _iter_call_args(lines, start_line, func_pat):
+def _iter_call_args(lines, start_line, func_pat, match_line=None):
     """Yield the argument text of every func_pat(...) call starting on
     start_line (1-based), collecting across physical lines until the
     parens balance. Handles several calls on one line.
+
+    match_line, when given, is the line the call name is matched
+    against — a caller passes the literal-blanked line, so a sink name
+    mentioned only inside a string literal (`"Process.Start(tool)"`)
+    never matches, while the arguments are still extracted from the
+    original text at the same offsets (blanking preserves length).
     """
     text = "\n".join(lines[start_line - 1:])
     first_line = lines[start_line - 1]
-    for m in re.finditer(func_pat + r"\s*\(", first_line):
+    search_line = match_line if match_line is not None else first_line
+    for m in re.finditer(func_pat + r"\s*\(", search_line):
         start = m.end()  # just after '('; same offset in joined text
         depth = 1
         in_str = None
@@ -1404,12 +1629,33 @@ def find_formatted_vars(lines, lang):
     }
     found = set()
     pat = pats.get(lang)
-    if not pat:
-        return found
-    for line in lines:
-        m = re.search(pat, _code_line(line, lang))
-        if m:
-            found.add(m.group(1))
+    if pat:
+        for line in lines:
+            m = re.search(pat, _code_line(line, lang))
+            if m:
+                found.add(m.group(1))
+    if lang == "cs":
+        # C#: $"…{…}" interpolated strings (also $@"…" verbatim),
+        # string.Format(…) and "…" + … concatenations all build a
+        # dynamic string before it reaches a sink. The interpolation
+        # check is escape-aware (\" and ""), so a hole after an
+        # escaped quote is still seen. Block comments are stripped
+        # file-wide first, so an assignment inside /* … */ is not
+        # mistaken for a formatted variable.
+        lines = _cs_code_lines(lines)
+        for text, _s, _e in _cs_logical_lines(lines):
+            for stmt in _cs_statements(text):
+                m = re.search(r"([A-Za-z_]\w*)\s*=\s*(.+)", stmt)
+                if not m:
+                    continue
+                var, rhs = m.group(1), m.group(2)
+                if re.match(r"[A-Za-z_]\w*\s*[=!<>]=\s*",
+                            stmt[m.start():]):
+                    continue
+                if (_cs_interp_present(rhs)
+                        or re.search(r"\bstring\.Format\s*\(", rhs)
+                        or _cs_concat_has_code(rhs)):
+                    found.add(var)
     return found
 
 
@@ -1438,6 +1684,16 @@ class Ctx:
         self.scoped = scoped
         self.tainted = find_tainted_vars(lines, lang, returners)
         self.formatted = find_formatted_vars(lines, lang)
+        # Comment-stripped C# lines, with /* … */ state carried
+        # across lines: taint replay and formatted replay must see
+        # the same code the rules see, not comment text.
+        self._cs_lines = _cs_code_lines(lines) if lang == "cs" else None
+        # Whole C# statements with their physical line spans, for the
+        # position-aware replay below (findings 1/3: shared-line and
+        # multiline assignments).
+        self._cs_logical = (_cs_logical_lines(self._cs_lines)
+                            if lang == "cs" else None)
+        self._asof_logical_idx = 0  # logical lines replayed so far (C#)
         self._asof_line = 0      # lines replayed into _asof_state so far
         self._asof_state = {}
         self._asof_origin = {}
@@ -1458,8 +1714,40 @@ class Ctx:
         value removes it, and `||=`/`&&=` leave it alone (conditional).
         Other languages keep the file-wide set.
         """
-        if self.lang != "rb":
+        if self.lang != "rb" and self.lang != "cs":
             return set(self.formatted)
+        if self.lang == "cs":
+            # Same replay as Ruby, with C# assignment shapes: an
+            # interpolated / string.Format / concat-built assignment
+            # adds the name; a plain `=` reassignment to a
+            # non-dynamic value removes it; `+=` of a literal onto a
+            # formatted var keeps it formatted, while `+=` onto a
+            # clean var only adds it when the appended fragment is
+            # itself dynamic. A var interpolated below the sink is
+            # not formatted yet. Replay whole statements, so an
+            # assignment split across lines or sharing its line is
+            # seen as one assignment, in order.
+            state = set()
+            for text, _start, end in self._cs_logical:
+                if end > lineno:
+                    break
+                for stmt in _cs_statements(text):
+                    m = re.search(r"([A-Za-z_]\w*)\s*(\+=|=)\s*(.+)",
+                                  stmt)
+                    if not m:
+                        continue
+                    if re.match(r"[A-Za-z_]\w*\s*[=!<>]=\s*",
+                                stmt[m.start():]):
+                        continue  # == / != / <= / >=, not an assignment
+                    var, op, rhs = m.group(1), m.group(2), m.group(3)
+                    dynamic = (_cs_interp_present(rhs)
+                               or re.search(r"\bstring\.Format\s*\(", rhs)
+                               or _cs_concat_has_code(rhs))
+                    if dynamic:
+                        state.add(var)
+                    elif op == "=":
+                        state.discard(var)
+            return state
         # Incremental like taint_asof: replay only the lines since the
         # last call, restarting when a caller moves backwards. Rules
         # scan lines in order, so a sink usually adds a few lines.
@@ -1573,14 +1861,52 @@ class Ctx:
         """
         if lineno < self._asof_line:
             self._asof_line = 0
+            self._asof_logical_idx = 0
             self._asof_state = {}
             self._asof_origin = {}
             self._seed_saved = {}
+        # C# replay runs on the comment-stripped lines, so a source
+        # named inside /* … */ cannot taint a variable.
+        src_lines = self._cs_lines if self._cs_lines is not None \
+            else self.lines
+        if self.lang == "cs":
+            # Replay whole statements: an assignment split across
+            # lines (`string v =` / `Request.Query["q"];`) only taints
+            # once its RHS is seen, and several assignments on one
+            # line are replayed in order. A statement ending after
+            # the sink line is not replayed yet — it completes later.
+            while self._asof_logical_idx < len(self._cs_logical):
+                text, start, end = self._cs_logical[self._asof_logical_idx]
+                if end > lineno:
+                    break
+                self._scope_seeds(start - 1)
+                _taint_step(self._asof_state, self._asof_origin, text,
+                            self.lang, returners=self.returners)
+                self._asof_logical_idx += 1
+                self._asof_line = end
+            # Fall through to the scope-seed / loop-tail handling below
+            # with _asof_line at the last replayed physical line.
+            idx = lineno - 1
+            self._scope_seeds(idx)
+            result = dict(self._asof_state)
+            for j in _enclosing_loops(self.lines, idx):
+                tail = self._loop_tail_cache.get(j)
+                if tail is None:
+                    tail, tail_origin = {}, {}
+                    loop_end = _loop_end(self.lines, j) + 1
+                    for text, s, _e in self._cs_logical:
+                        if s > j + 1 and s <= loop_end:
+                            _taint_step(tail, tail_origin, text,
+                                        self.lang,
+                                        returners=self.returners)
+                    self._loop_tail_cache[j] = tail
+                result.update(tail)
+            return result
         while self._asof_line < lineno:
             j = self._asof_line
             self._scope_seeds(j)
             _taint_step(self._asof_state, self._asof_origin,
-                        self.lines[j], self.lang, returners=self.returners)
+                        src_lines[j], self.lang, returners=self.returners)
             self._asof_line += 1
         idx = lineno - 1
         self._scope_seeds(idx)
@@ -1593,10 +1919,12 @@ class Ctx:
             # only) — a copy chain that starts before the sink and
             # lands after it also reaches the sink on the next
             # iteration — so a sink can only gain taint, never lose it.
+            # C# replays the comment-stripped lines, so a source
+            # named inside /* … */ cannot taint a variable.
             tail = self._loop_tail_cache.get(j)
             if tail is None:
                 tail, tail_origin = {}, {}
-                for line in self.lines[j + 1:_loop_end(self.lines, j) + 1]:
+                for line in src_lines[j + 1:_loop_end(self.lines, j) + 1]:
                     _taint_step(tail, tail_origin, line, self.lang,
                                 returners=self.returners)
                 self._loop_tail_cache[j] = tail
@@ -1672,6 +2000,9 @@ def rule_SEC001(ctx):
         "php": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophole: skip=SEC005
                 r"access[_-]?token|secret[_-]?key|client[_-]?secret)\s*=>?\s*"
                 r"['\"]([^'\"\s]{12,})['\"]"],
+        "cs": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophole: skip=SEC005
+               r"access[_-]?token|secret[_-]?key|client[_-]?secret)\s*[:=]\s*"
+               r"\"([^\"]{12,})\""],
     }
 
     def exclude(line):
@@ -1697,6 +2028,7 @@ def rule_SEC002(ctx):
         "py": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*=\s*['\"]([^'\"\s]{4,})['\"]"],
         "go": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*[:=]\s*\"([^\"]{4,})\""],
         "php": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*=>?\s*['\"]([^'\"\s]{4,})['\"]"],
+        "cs": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*[:=]\s*\"([^\"]{4,})\""],
     }
 
     def exclude(line):
@@ -1717,7 +2049,7 @@ def rule_SEC002(ctx):
 def rule_SEC003(ctx):
     """Private key material committed to source."""
     pats = {lang: [r"-----BEGIN (?:RSA )?PRIVATE KEY-----"]
-            for lang in ("js", "py", "go", "php")}
+            for lang in ("js", "py", "go", "php", "cs")}
     return regex_rule(
         ctx, "SEC003", "critical", "Private key in source code", pats,
         "A committed private key is a fully compromised identity. Cloning "
@@ -1730,7 +2062,7 @@ def rule_SEC003(ctx):
 def rule_SEC004(ctx):
     """AWS access key ID."""
     pats = {lang: [r"\bAKIA[0-9A-Z]{16}\b"]
-            for lang in ("js", "py", "go", "php")}
+            for lang in ("js", "py", "go", "php", "cs")}
     return regex_rule(
         ctx, "SEC004", "high", "Hardcoded AWS access key ID", pats,
         "AWS keys in code get harvested by scanners within minutes of a "
@@ -1748,6 +2080,7 @@ def rule_SEC005(ctx):
         "py": re.compile(r"['\"]([^'\"\s]{20,})['\"]"),
         "go": re.compile(r"\"([^\"]{20,})\""),
         "php": re.compile(r"['\"]([^'\"\s]{20,})['\"]"),
+        "cs": re.compile(r"\"([^\"]{20,})\""),
     }
     # don't double-report lines already caught by SEC001/SEC002
     findings = []
@@ -2097,6 +2430,802 @@ def _sqli_rb(ctx):
                     "SQLI005", "high", "Tainted input into SQL query (Ruby)", i,
                     SQLI_WHY, SQLI_FIX,
                     taint=_taint_note(taint_var, taint_src, "where")))
+    return out
+
+
+def _cs_scan_one(text, i, n):
+    """Scan the C# string/char literal whose quote is at text[i].
+
+    Returns (start, end, interpolated); start includes a $/@ prefix
+    ($", $@", @$"). Regular strings honour \\ escapes, verbatim
+    strings honour "" escapes, and {…} holes in interpolated strings
+    are skipped as code (braces nest, strings nest inside holes), so
+    an escaped quote never ends the span early.
+    """
+    ch = text[i]
+    start = i
+    interp = verbatim = False
+    if ch == '"':
+        k = i - 1
+        pref = ""
+        while k >= 0 and text[k] in "$@":
+            pref = text[k] + pref
+            k -= 1
+        if pref:
+            start = i - len(pref)
+            interp = "$" in pref
+            verbatim = "@" in pref
+    j = i + 1
+    if ch == "'":
+        while j < n:
+            if text[j] == "\\":
+                j += 2
+                continue
+            if text[j] == "'":
+                return (start, j + 1, False)
+            j += 1
+        return (start, n, False)
+    while j < n:
+        c = text[j]
+        if verbatim:
+            if c == '"' and j + 1 < n and text[j + 1] == '"':
+                j += 2
+                continue
+            if c == '"':
+                return (start, j + 1, interp)
+            j += 1
+            continue
+        if c == "\\":
+            j += 2
+            continue
+        if interp and c == "{":
+            if j + 1 < n and text[j + 1] == "{":
+                j += 2
+                continue
+            j = _cs_skip_hole(text, j, n)
+            continue
+        if c == '"':
+            return (start, j + 1, interp)
+        j += 1
+    return (start, n, interp)
+
+
+def _cs_skip_hole(text, j, n):
+    """j at '{' of an interpolation hole; return the index just past
+    the matching '}' (braces nest; strings inside are skipped whole)."""
+    depth = 1
+    j += 1
+    while j < n:
+        c = text[j]
+        if c in "\"'":
+            _s, e, _i = _cs_scan_one(text, j, n)
+            j = max(e, j + 1)
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return j + 1
+        j += 1
+    return n
+
+
+def _cs_interp_holes(text):
+    """[(start, end, expr)] for live {…} holes in interpolated C# strings.
+
+    `{{` / `}}` are literal braces, not holes: in `$"{{{name}}}"` the
+    outer pairs are literal text and only `{name}` is evaluated, while
+    `$"{{name}}"` has no hole at all. Holes are found with the string
+    scanner (_cs_scan_one / _cs_skip_hole), not a brace regex, so a
+    hole touching a literal brace is still seen. expr is the hole's
+    inner text (the evaluated code).
+    """
+    holes = []
+    for s, e, interp in _cs_string_spans(text):
+        if not interp:
+            continue
+        q = s
+        while q < e and text[q] not in "\"'":
+            q += 1
+        verbatim = "@" in text[s:q]
+        i = q + 1
+        while i < e - 1:
+            c = text[i]
+            if not verbatim and c == "\\":
+                i += 2
+                continue
+            if verbatim and c == '"' and i + 1 < e and text[i + 1] == '"':
+                i += 2
+                continue
+            if c == "{":
+                if i + 1 < e and text[i + 1] == "{":
+                    i += 2
+                    continue
+                end = _cs_skip_hole(text, i, e)
+                holes.append((i, end, text[i + 1:end - 1]))
+                i = end
+                continue
+            if c == "}" and i + 1 < e and text[i + 1] == "}":
+                i += 2
+                continue
+            i += 1
+    return holes
+
+
+def _cs_string_spans(text):
+    """[(start, end, interpolated)] for C# string/char literals in text."""
+    spans = []
+    i, n = 0, len(text)
+    while i < n:
+        if text[i] not in "\"'":
+            i += 1
+            continue
+        start, end, interp = _cs_scan_one(text, i, n)
+        spans.append((start, end, interp))
+        i = max(end, i + 1)
+    return spans
+
+
+def _cs_blank_literals(text):
+    """C# text with string/char literal contents replaced by spaces.
+
+    Quotes and prefixes survive, and {…} hole contents in
+    interpolated strings survive (they are code, not literal text),
+    so a tainted variable named inside literal text is not mistaken
+    for code while a hole still flows taint.
+    """
+    chars = list(text)
+    holes = _cs_interp_holes(text)
+    for start, end, interp in _cs_string_spans(text):
+        q = start
+        while q < end and text[q] not in "\"'":
+            q += 1
+        if q >= end:
+            continue
+        keep = set()
+        if interp:
+            for s, e, _expr in holes:
+                if s >= q and e <= end:
+                    keep.update(range(s, e))
+        for k in range(q + 1, max(end - 1, q + 1)):
+            if k not in keep:
+                chars[k] = " "
+    return "".join(chars)
+
+
+def _cs_split_concat(text):
+    """Split text on top-level '+' outside strings and nesting."""
+    spans = _cs_string_spans(text)
+    parts, depth, start = [], 0, 0
+    i, n, si = 0, len(text), 0
+    while i < n:
+        if si < len(spans) and i == spans[si][0]:
+            i = spans[si][1]
+            si += 1
+            continue
+        ch = text[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "+" and depth == 0:
+            parts.append(text[start:i])
+            start = i + 1
+        i += 1
+    parts.append(text[start:])
+    return [p for p in parts if p.strip()]
+
+
+def _cs_join_statement(code_lines, start_idx, max_lines=20, start_col=0):
+    """Join code_lines[start_idx:] until the statement ends.
+
+    Returns (joined_text, end_idx): the text from start_idx up to and
+    including the first ';' at depth 0 outside strings, or up to
+    max_lines when the statement never terminates. String state
+    (regular with \\ escapes, verbatim with "" escapes, char
+    literals) carries across lines, and ()/[]/{} depth is tracked, so
+    a ';' inside a string or a lambda/block body does not end the
+    statement early. A multiline TLS callback, CommandText assignment
+    or ProcessStartInfo property is one statement, not one line.
+    start_col starts the first line part-way through: a statement
+    that shares its line with an earlier one (`var x = 1; handler.… =
+    … => true;`) is collected from its own start, or the earlier
+    ';' would end the join before the statement is reached.
+    """
+    out = []
+    depth = 0
+    in_str = None  # None, '"', "'", or '@"' (verbatim)
+    i = start_idx
+    while i < len(code_lines) and i < start_idx + max_lines:
+        line = code_lines[i]
+        j = start_col if i == start_idx else 0
+        if i > start_idx:
+            out.append("\n")
+        while j < len(line):
+            ch = line[j]
+            out.append(ch)
+            if in_str == '@"':
+                if ch == '"' and j + 1 < len(line) \
+                        and line[j + 1] == '"':
+                    out.append('"')
+                    j += 2
+                    continue
+                if ch == '"':
+                    in_str = None
+                j += 1
+                continue
+            if in_str:
+                if ch == "\\":
+                    if j + 1 < len(line):
+                        out.append(line[j + 1])
+                        j += 2
+                        continue
+                    j += 1
+                    continue
+                if ch == in_str:
+                    in_str = None
+                j += 1
+                continue
+            if ch == "@" and j + 1 < len(line) and line[j + 1] == '"':
+                in_str = '@"'
+                out.append('"')
+                j += 2
+                continue
+            if ch in "\"'":
+                in_str = ch
+                j += 1
+                continue
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            elif ch == ";" and depth == 0:
+                return "".join(out), i
+            j += 1
+        i += 1
+    return "".join(out), i - 1
+
+
+def _cs_split_top(text, sep):
+    """Split text on sep at depth 0 (outside any (), [], {})."""
+    parts, depth, start = [], 0, 0
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif depth == 0 and text.startswith(sep, i):
+            parts.append(text[start:i])
+            i += len(sep)
+            start = i
+            continue
+        i += 1
+    parts.append(text[start:])
+    return parts
+
+
+def _cs_parens_balanced(text):
+    """True if text's (), [], {} balance to 0 and never go negative."""
+    depth = 0
+    for ch in text:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0
+
+
+def _cs_expr_end(text):
+    """Text up to the first top-level ';' or '}' (statement end)."""
+    depth = 0
+    for i, ch in enumerate(text):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                return text[:i]
+            depth -= 1
+        elif ch == ";" and depth == 0:
+            return text[:i]
+    return text
+
+
+def _cs_always_true_expr(expr):
+    """True if a C# boolean expression is unconditionally true: the
+    bare literal `true`, or a top-level `||` disjunction with a `true`
+    disjunct. `true && …` is not always true, and neither is a
+    comparison or a method call.
+    """
+    for part in _cs_split_top(expr, "||"):
+        p = part.strip()
+        while (len(p) >= 2 and p.startswith("(") and p.endswith(")")
+               and _cs_parens_balanced(p)):
+            p = p[1:-1].strip()
+        if p == "true":
+            return True
+    return False
+
+
+def _cs_callback_always_true(text):
+    """True if a C# certificate-callback statement returns true
+    unconditionally (text is literal-blanked). A lambda `=> true`
+    or `=> … || true` is always true; `=> true && errors ==
+    SslPolicyErrors.None` is not — the `&&` operand can still
+    reject. A block body must be just `{ return true; }`.
+    """
+    m = re.search(r"=>", text)
+    if m and _cs_always_true_expr(_cs_expr_end(text[m.end():])):
+        return True
+    if re.search(r"\{\s*return\s+true\s*;\s*\}", text):
+        return True
+    return False
+
+
+def _cs_statements(code):
+    """[statement, ...] — split C# code on top-level ';'.
+
+    Splits only at depth 0 outside strings (so `for (...; ...; ...)`
+    and `{ ...; ... }` initializers stay whole); a trailing empty
+    fragment is dropped. One physical line can hold several statements
+    (`string a = "x"; string b = Request.Query["q"]`); taint must be
+    tracked per statement, in order, or a later statement's source
+    taints the wrong variable and an earlier clean reassignment is
+    never seen.
+    """
+    spans = _cs_string_spans(code)
+    parts, depth, start = [], 0, 0
+    i, n, si = 0, len(code), 0
+    while i < n:
+        if si < len(spans) and i == spans[si][0]:
+            i = spans[si][1]
+            si += 1
+            continue
+        ch = code[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == ";" and depth <= 0:
+            parts.append(code[start:i])
+            start = i + 1
+        i += 1
+    parts.append(code[start:])
+    return [p for p in parts if p.strip()]
+
+
+def _cs_stmt_continues(text, next_line):
+    """True if a C# statement chunk needs the next line to complete.
+
+    The chunk continues while its parens/brackets stay unbalanced,
+    while it ends with an operator that expects more (`=`, `,`, `+`,
+    `(`, `[`, `.`, `?`, `:`, `&&`, `||`, `=>`), or while the next line
+    starts with a continuation (`.`, `+`, `,`, `?`, `&&`, `||`, `=>`).
+    A chunk ending with `{` that opens a control block (`if (…) {`)
+    does not continue — its body is separate statements; an assignment
+    into an object initializer (`x = new Foo {`) does, because it
+    holds an `=` before the brace.
+    """
+    stripped = text.rstrip()
+    if not stripped:
+        return False
+    spans = _cs_string_spans(text)
+    depth = 0
+    i, n, si = 0, len(text), 0
+    while i < n:
+        if si < len(spans) and i == spans[si][0]:
+            i = spans[si][1]
+            si += 1
+            continue
+        ch = text[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        i += 1
+    if depth > 0:
+        if stripped.endswith("{"):
+            blanked = _cs_blank_literals(text)
+            if "=" not in blanked:
+                return False
+        return True
+    if depth < 0:
+        return False
+    if stripped.endswith(("=", ",", "+", "(", "[", ".", "?", ":",
+                          "&&", "||", "=>")):
+        return True
+    if stripped.endswith((";", "}")):
+        return False
+    nxt = (next_line or "").strip()
+    if nxt.startswith((".", "+", ",", "?", "&&", "||", "=>", ":")):
+        return True
+    return False
+
+
+def _cs_logical_lines(code_lines):
+    """[(text, start, end)] — join C# lines into statements.
+
+    code_lines are comment-stripped (see _cs_code_lines). A statement
+    that ends mid-expression — `string value =` with the RHS on the
+    next line, or an unterminated call — is joined with the lines that
+    complete it, so taint replay sees the whole assignment instead of
+    an empty RHS and a bare source expression. start/end are 1-based
+    physical line numbers; a chunk of only blank lines is skipped.
+    """
+    out = []
+    buf = None  # [text, start_idx]
+    i, n = 0, len(code_lines)
+    while i < n:
+        line = code_lines[i]
+        if buf is None:
+            buf = [line, i]
+        else:
+            buf[0] += "\n" + line
+        nxt = code_lines[i + 1] if i + 1 < n else ""
+        if _cs_stmt_continues(buf[0], nxt):
+            i += 1
+            continue
+        if buf[0].strip():
+            out.append((buf[0], buf[1] + 1, i + 1))
+        buf = None
+        i += 1
+    if buf is not None and buf[0].strip():
+        out.append((buf[0], buf[1] + 1, n))
+    return out
+
+
+def _cs_scan_to_delim(text, pos):
+    """Text from pos up to the next top-level ',', ';' or '}'.
+
+    String-aware (via _cs_string_spans) and nesting-aware, so a
+    delimiter inside a string literal or parens does not end the
+    fragment. Used to recover an assignment RHS from joined text.
+    """
+    spans = _cs_string_spans(text)
+    depth = 0
+    j = pos
+    while j < len(text):
+        if any(s <= j < e for s, e, _ in spans):
+            j += 1
+            continue
+        c = text[j]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif c in ",;" and depth == 0:
+            break
+        j += 1
+    return text[pos:j], j
+
+
+def _cs_string_build_taint(code, tainted):
+    """(lhs, desc) if code builds a string from a tainted var (C#).
+
+    `q = "…" + tainted`, `q = string.Format("…", tainted)` and
+    `q = $"…{tainted}…"` all hand the tainted value on, so the
+    assignment taints q. A plain call `q = Foo(tainted)` does not —
+    the call may sanitise. Literal contents are blanked first, so a
+    tainted name mentioned only inside literal text does not taint.
+    """
+    if not tainted:
+        return None
+    for pat in ASSIGN_PATTERNS["cs"]:
+        m = _assign_match(code, pat, "cs")
+        if not m:
+            continue
+        if re.match(r"[A-Za-z_]\w*\s*[=!<>]=\s*", code[m.start():]):
+            continue
+        lhs, rhs = m.group(1), m.group(2)
+        if lhs in tainted:
+            continue
+        blanked = _cs_blank_literals(rhs)
+        var = tainted_in_call(blanked, tainted)
+        if not var:
+            continue
+        if re.search(r"\bstring\.Format\s*\(", rhs):
+            return (lhs, tainted[var])
+        if _cs_interp_present(rhs):
+            return (lhs, tainted[var])
+        if '"' in rhs and '+' in rhs:
+            return (lhs, tainted[var])
+        return None
+    return None
+
+
+def _cs_formatted_def(ctx, var, lineno):
+    """Interpolated-string text of var's assignment as of lineno (C#).
+
+    Returns the `$"…"`, `$@"…"` span of the latest assignment before
+    the sink line, or None when var was never assigned an interpolated
+    string (or was reassigned to a plain value since). Lets a sink
+    recover the severity of a command built in a variable hop, e.g.
+    `cmd = $"powershell -Command {script}"; Process.Start(cmd);`.
+    """
+    defn = None
+    cleaned = getattr(ctx, "_cs_lines", None)
+    logical = getattr(ctx, "_cs_logical", None)
+    if logical is not None:
+        chunks = [text for text, _s, e in logical if e <= lineno]
+    elif cleaned is not None:
+        chunks = [text for text, _s, e in _cs_logical_lines(cleaned)
+                  if e <= lineno]
+    else:
+        chunks = [text for text, _s, e in _cs_logical_lines(
+            _cs_code_lines(ctx.lines)) if e <= lineno]
+    for text in chunks:
+        for stmt in _cs_statements(text):
+            m = re.search(r"\b" + re.escape(var) + r"\s*=\s*(.+)", stmt)
+            if not m:
+                continue
+            rhs = m.group(1).strip()
+            if rhs.startswith(("=", "!", "<", ">")):
+                continue
+            found = None
+            for s, e, interp in _cs_string_spans(rhs):
+                if interp:
+                    found = rhs[s:e]
+                    break
+            defn = found
+    return defn
+
+
+def _cs_initializer_props(code_lines, start_idx):
+    """[(line_no, prop, rhs)] for a ProcessStartInfo initializer (C#).
+
+    Starting at code_lines[start_idx] (0-based), find `new
+    ProcessStartInfo` (optionally namespace-qualified, optionally
+    with constructor args) followed by a `{ … }` object initializer,
+    and return each bare `FileName = …` / `Arguments = …` inside it
+    with its 1-based line number. [] when there is no initializer.
+    """
+    joined, _end = _cs_join_statement(code_lines, start_idx)
+    # Match on the literal-blanked text, so a `new
+    # ProcessStartInfo { FileName = … }` mentioned only inside a
+    # string literal never yields props (blanking preserves offsets,
+    # so the brace scan below still uses the original text).
+    m = re.search(r"\bnew\s+(?:[\w.]*\.)?ProcessStartInfo\b",
+                  _cs_blank_literals(joined))
+    if not m:
+        return []
+    spans = _cs_string_spans(joined)
+    j = m.end()
+    brace = -1
+    depth = 0
+    while j < len(joined):
+        if any(s <= j < e for s, e, _ in spans):
+            j += 1
+            continue
+        c = joined[j]
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+        elif c == "{" and depth == 0:
+            brace = j
+            break
+        elif c == ";" and depth == 0:
+            return []
+        j += 1
+    if brace < 0:
+        return []
+    depth = 0
+    k, body_end = brace, -1
+    while k < len(joined):
+        if any(s <= k < e for s, e, _ in spans):
+            k += 1
+            continue
+        c = joined[k]
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                body_end = k
+                break
+        k += 1
+    if body_end < 0:
+        return []
+    body = joined[brace + 1:body_end]
+    out = []
+    for pm in re.finditer(r"(FileName|Arguments)\s*=\s*",
+                          _cs_blank_literals(body)):
+        rhs, _ = _cs_scan_to_delim(body, pm.end())
+        lineno = start_idx + 1 + joined[:brace + 1 + pm.start()].count("\n")
+        out.append((lineno, pm.group(1), rhs.strip()))
+    return out
+
+
+def _cs_concat_has_code(rhs):
+    """True when a C# `"…" + …` concatenation joins code, not just
+    literals: `"a" + "b"` is a constant, but `"a" + userId` is a
+    dynamic string. Literal contents are blanked first, so a `+`
+    inside literal text does not count."""
+    blanked = _cs_blank_literals(rhs)
+    if re.search(r'"\s*\+\s*|\+\s*"', blanked) is None:
+        return False
+    return re.search(r"[A-Za-z_]\w*", blanked) is not None
+
+
+def _cs_is_string_literal(arg):
+    """True if arg is exactly one C# string literal (nothing else).
+
+    Unlike is_single_string_literal, the optional @ / $ prefixes do
+    not count as code: @"notepad.exe" is a literal, and a hole-less
+    $@"notepad.exe" is one too. A $ string with a live {…} hole is
+    dynamic, as is any concatenation — both return False.
+    """
+    a = arg.strip()
+    spans = _cs_string_spans(a)
+    if len(spans) != 1:
+        return False
+    s, e, interp = spans[0]
+    if s != 0 or e != len(a):
+        return False
+    if interp and _cs_interp_present(a):
+        return False
+    return True
+
+
+def _cs_new_assignments(code_lines):
+    """{var: [(lineno, type), ...]} for `x = new [ns.]Type(` /
+    `x = new [ns.]Type {` (C#).
+
+    Lets a rule tell a ProcessStartInfo receiver from any other
+    object: `m = new Metadata(); m.FileName = …` is not a process.
+    The type is recorded per assignment, in order — a later method's
+    own local named `job` must not hide an earlier `ProcessStartInfo
+    job`, and the type in force is the one assigned at or before the
+    property write (see _cs_type_at). A variable never assigned with
+    `new` here (a parameter, a field) is absent, so callers must
+    treat it as unresolvable, not as known-other.
+    """
+    assigned = {}
+    for idx, line in enumerate(code_lines, 1):
+        for m in re.finditer(
+                r"([A-Za-z_]\w*)\s*=\s*new\s+(?:[\w.]*\.)?"
+                r"([A-Za-z_]\w*)\s*[\(\{]", _cs_blank_literals(line)):
+            assigned.setdefault(m.group(1), []).append((idx, m.group(2)))
+    return assigned
+
+
+def _cs_type_at(assigned, var, lineno):
+    """Type of var at lineno (C#): the latest `new` assignment at or
+    before that line, or None when var was never assigned with `new`
+    before it. A local declared later in the file must not change
+    what an earlier property write meant.
+    """
+    typ = None
+    for when, t in assigned.get(var, ()):
+        if when <= lineno:
+            typ = t
+        else:
+            break
+    return typ
+
+
+def _cs_interp_present(text):
+    """True if text holds a C# interpolated string with a live {…} hole.
+
+    `$"SELECT …{id}"` builds SQL from code; `$"SELECT …"` without a
+    hole and `{{…}}` escaped braces are plain text. Verbatim
+    interpolated strings ($@"…") count too. Holes come from the string
+    parser (_cs_interp_holes), so `$"{{{name}}}"` — literal outer
+    braces around a live `{name}` hole — still counts, while
+    `$"{{name}}"` does not.
+    """
+    return bool(_cs_interp_holes(text))
+
+
+def _cs_interp_flow(ctx, text, lineno):
+    """Taint flow through C# {…} interpolation holes only.
+
+    A tainted variable name can also appear as an ordinary word in the
+    surrounding SQL (a column, a table), which would mislabel the flow
+    — so check each interpolated expression on its own.
+    """
+    for _s, _e, expr in _cs_interp_holes(text):
+        var, src = ctx.flow(expr, lineno)
+        if var or src:
+            return var, src
+    return None, None
+
+
+def _sqli_cs(ctx):
+    """C# SQL injection: SqlCommand / SqlDataAdapter built from dynamic SQL."""
+    out = []
+    code_lines = _cs_code_lines(ctx.lines)
+    for i, line in enumerate(ctx.lines, 1):
+        # new SqlCommand(<query>, …) / new SqlDataAdapter(<query>, …):
+        # the query text is the first argument. Calls are collected
+        # across physical lines on comment-stripped lines, so a
+        # commented-out constructor never flags.
+        for args in _iter_call_args(
+                code_lines, i,
+                r"\bnew\s+(?:[\w.]*\.)?Sql(?:Command|DataAdapter)\b",
+                match_line=_cs_blank_literals(code_lines[i - 1])):
+            first = _first_arg(args).strip()
+            # Named arguments are matched by parameter name, not by
+            # position: `new SqlCommand(connection: conn, cmdText:
+            # query)` passes the tainted query as the second
+            # argument (SqlDataAdapter's name is selectCommandText).
+            m_named = re.search(
+                r"\b(?:cmdText|selectCommandText)\s*:\s*", args)
+            if m_named:
+                first, _ = _cs_scan_to_delim(args, m_named.end())
+                first = first.strip()
+            taint_var, taint_src = ctx.flow(args, i)
+            # Taint for the verdict is scoped to the query argument
+            # only: a tainted connection string is not SQL injection
+            # through this query, and a direct source as the query
+            # (Request.Query["q"]) carries taint_src with no var.
+            # Literal contents are blanked first, so a tainted
+            # variable name that merely appears as a word inside the
+            # SQL text ("SELECT name FROM users") is not a flow.
+            q_var, q_src = ctx.flow(_cs_blank_literals(first), i)
+            if _cs_interp_present(first):
+                q_var, q_src = _cs_interp_flow(ctx, first, i)
+            dynamic = (_cs_interp_present(first)
+                       or re.search(r"\bstring\.Format\s*\(", first)
+                       or re.search(r'"\s*\+\s*|\+\s*"', first) is not None
+                       or first in ctx.formatted_asof(i))
+            # A parameter marker in the text does not make a tainted
+            # query safe: a query built from user input that merely
+            # contains a literal "@id" is still injection. A fixed
+            # parameterized query stays silent because its query text
+            # carries no taint, not because of the marker.
+            if dynamic:
+                out.append(ctx.hit(
+                    "SQLI006", "high",
+                    "SQL injection via string building (C#)", i,
+                    SQLI_WHY, SQLI_FIX,
+                    taint=_taint_note(taint_var, taint_src, "SqlCommand")))
+            elif q_var or q_src:
+                out.append(ctx.hit(
+                    "SQLI006", "high",
+                    "Tainted input into SQL query (C#)", i,
+                    SQLI_WHY, SQLI_FIX,
+                    taint=_taint_note(q_var, q_src, "SqlCommand")))
+        # cmd.CommandText = <query>: the same hole through assignment.
+        # `+=` appends to the command, and the RHS may start on the
+        # next line, so an unterminated RHS is collected across lines.
+        m = re.search(r"\.CommandText\s*\+?=\s*(.*)", code_lines[i - 1])
+        if m:
+            rhs = m.group(1).strip()
+            if ";" not in rhs or rhs.rstrip().endswith(("+", ",", "(")):
+                joined, _ = _cs_join_statement(code_lines, i - 1)
+                m2 = re.search(r"\.CommandText\s*\+?=\s*", joined)
+                if m2:
+                    rhs, _ = _cs_scan_to_delim(joined, m2.end())
+                    rhs = rhs.strip()
+            else:
+                rhs = rhs.rstrip(";").strip()
+            taint_var, taint_src = ctx.flow(_cs_blank_literals(rhs), i)
+            dynamic = (_cs_interp_present(rhs)
+                       or re.search(r"\bstring\.Format\s*\(", rhs)
+                       or re.search(r'"\s*\+\s*|\+\s*"', rhs) is not None
+                       or rhs in ctx.formatted_asof(i))
+            # See above: a parameter marker does not make a tainted
+            # query safe; a fixed parameterized query is silent
+            # because its text carries no taint.
+            if dynamic:
+                out.append(ctx.hit(
+                    "SQLI006", "high",
+                    "SQL injection via string building (C#)", i,
+                    SQLI_WHY, SQLI_FIX,
+                    taint=_taint_note(taint_var, taint_src, "CommandText")))
+            elif taint_var or taint_src:
+                out.append(ctx.hit(
+                    "SQLI006", "high",
+                    "Tainted input into SQL query (C#)", i,
+                    SQLI_WHY, SQLI_FIX,
+                    taint=_taint_note(taint_var, taint_src, "CommandText")))
     return out
 
 
@@ -2481,6 +3610,140 @@ def rule_CMD005(ctx):
     return out
 
 
+def rule_CMD006(ctx):
+    """C# Process.Start with a dynamic or tainted command."""
+    out = []
+    code_lines = _cs_code_lines(ctx.lines)
+    # Variables assigned with `new …`: which receivers are a
+    # ProcessStartInfo, and which are known to be something else.
+    assigned = _cs_new_assignments(code_lines)
+    for i, line in enumerate(ctx.lines, 1):
+        for args in _iter_call_args(
+                code_lines, i,
+                r"(?<![\w])(?:Process\.Start|ProcessStartInfo)",
+                match_line=_cs_blank_literals(code_lines[i - 1])):
+            first = _first_arg(args).strip()
+            taint_var, taint_src = ctx.flow(args, i)
+            # A shell is in play when cmd.exe / powershell is named, or
+            # /c -c is passed: tainted arguments then become commands.
+            shell = (re.search(r"(?i)(cmd(\.exe)?|powershell(\.exe)?)"
+                               r"\b", args) is not None
+                     or re.search(r"""['"]\s*-c['"]""", args) is not None)
+            if _cs_interp_present(first):
+                taint_var, taint_src = _cs_interp_flow(ctx, first, i)
+            first_tainted = (
+                (taint_var is not None and word_in(first, taint_var))
+                or (taint_src is not None and word_in(first, taint_src)))
+            # A command built in a variable hop: `cmd = $"powershell
+            # -Command {script}"; Process.Start(cmd);` is the same
+            # hole as the inline form. A tainted hole — or a shell
+            # named in the interpolated text — is critical; a clean
+            # interpolation stays a high-severity dynamic command.
+            formatted_critical = False
+            if re.fullmatch(r"[A-Za-z_]\w*", first) \
+                    and first in ctx.formatted_asof(i):
+                defn = _cs_formatted_def(ctx, first, i)
+                if defn is not None:
+                    f_var, f_src = _cs_interp_flow(ctx, defn, i)
+                    if f_var or f_src:
+                        formatted_critical = True
+                        taint_var, taint_src = f_var, f_src
+                    elif re.search(
+                            r"(?i)(cmd(\.exe)?|powershell(\.exe)?)\b",
+                            defn):
+                        formatted_critical = True
+            if _cs_interp_present(first) or first_tainted \
+                    or formatted_critical or (
+                    shell and (taint_var or taint_src
+                               or _cs_interp_present(args))):
+                out.append(ctx.hit(
+                    "CMD006", "critical",
+                    "Command injection via Process.Start (C#)", i,
+                    CMD_WHY,
+                    "Avoid Process.Start with dynamic input; call the "
+                    "binary directly with an argument array, or validate "
+                    "the command against an allow-list.",
+                    taint=_taint_note(taint_var, taint_src,
+                                      "Process.Start")))
+            elif re.search(r"[A-Za-z_]\w*", first) \
+                    and not _cs_is_string_literal(first):
+                # bare variable / non-literal first arg of unknown
+                # origin, e.g. Process.Start(cmd): still a process
+                # launch with attacker-shapeable input.
+                out.append(ctx.hit(
+                    "CMD006", "high",
+                    "Dynamic command via Process.Start (C#)", i,
+                    CMD_WHY,
+                    "Avoid Process.Start with dynamic input; call the "
+                    "binary directly with an argument array, or validate "
+                    "the command against an allow-list.",
+                    taint=_taint_note(taint_var, taint_src,
+                                      "Process.Start")))
+        # ProcessStartInfo { FileName = …, Arguments = … }: the
+        # properties are the command, so a tainted FileName or
+        # Arguments is the same hole without a call. The receiver
+        # must be a ProcessStartInfo (or unresolvable, e.g. a
+        # parameter): `metadata.FileName = …` on any other object
+        # is not a process launch at all.
+        for m in re.finditer(
+                r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.(FileName|Arguments)"
+                r"\s*=\s*(.*)", _cs_blank_literals(code_lines[i - 1])):
+            receiver, prop = m.group(1), m.group(2)
+            # RHS from the original line at the same offsets —
+            # blanking preserves length, so the spans line up.
+            rhs = code_lines[i - 1][m.start(3):m.end(3)].strip()
+            if "." not in receiver \
+                    and _cs_type_at(assigned, receiver, i) not in (
+                        None, "ProcessStartInfo"):
+                continue  # known non-ProcessStartInfo object at the write
+            # The RHS may start on the next line, so an unterminated
+            # RHS is collected across lines before checking.
+            if ";" not in rhs or rhs.rstrip().endswith(("+", ",", "(")):
+                joined, _ = _cs_join_statement(code_lines, i - 1)
+                m2 = re.search(r"\." + re.escape(prop) + r"\s*=\s*",
+                               _cs_blank_literals(joined))
+                if m2:
+                    rhs, _ = _cs_scan_to_delim(joined, m2.end())
+                    rhs = rhs.strip()
+            else:
+                rhs = rhs.rstrip(";").strip()
+            if _cs_is_string_literal(rhs):
+                continue
+            taint_var, taint_src = ctx.flow(rhs, i)
+            if taint_var or taint_src or _cs_interp_present(rhs):
+                out.append(ctx.hit(
+                    "CMD006", "critical",
+                    f"Command injection via ProcessStartInfo.{prop} (C#)",
+                    i, CMD_WHY,
+                    "Avoid ProcessStartInfo with dynamic input; call the "
+                    "binary directly with an argument array, or validate "
+                    "the command against an allow-list.",
+                    taint=_taint_note(taint_var, taint_src,
+                                      "ProcessStartInfo." + prop)))
+        # ProcessStartInfo object initializers: `new ProcessStartInfo
+        # { Arguments = "/c " + input }` has no dotted property, so
+        # the initializer body is checked the same way, reporting on
+        # the property line inside the initializer.
+        if re.search(r"\bnew\s+(?:[\w.]*\.)?ProcessStartInfo\b",
+                     _cs_blank_literals(code_lines[i - 1])):
+            for pline, prop, rhs in _cs_initializer_props(code_lines,
+                                                          i - 1):
+                if _cs_is_string_literal(rhs):
+                    continue
+                taint_var, taint_src = ctx.flow(rhs, pline)
+                if taint_var or taint_src or _cs_interp_present(rhs):
+                    out.append(ctx.hit(
+                        "CMD006", "critical",
+                        f"Command injection via ProcessStartInfo.{prop} (C#)",
+                        pline, CMD_WHY,
+                        "Avoid ProcessStartInfo with dynamic input; call "
+                        "the binary directly with an argument array, or "
+                        "validate the command against an allow-list.",
+                        taint=_taint_note(taint_var, taint_src,
+                                          "ProcessStartInfo." + prop)))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # PATH — path traversal / local file inclusion
 # ---------------------------------------------------------------------------
@@ -2719,6 +3982,8 @@ def rule_CRY001(ctx):
                r"password.{0,60}(md5\.New|md5\.Sum)"],
         "php": [r"(?i)(md5\s*\().{0,60}password|"
                r"password.{0,60}\bmd5\s*\("],
+        "cs": [r"(?i)(MD5\.Create|MD5CryptoServiceProvider).{0,60}password|"
+               r"password.{0,60}(MD5\.Create|MD5CryptoServiceProvider)"],
     }
     findings = regex_rule(
         ctx, "CRY001", "high", "MD5 used for password hashing", pats,
@@ -2745,6 +4010,8 @@ def rule_CRY002(ctx):
                r"password.{0,60}(sha1\.New|sha1\.Sum)"],
         "php": [r"(?i)(sha1\s*\().{0,60}password|"
                r"password.{0,60}\bsha1\s*\("],
+        "cs": [r"(?i)(SHA1\.Create|SHA1CryptoServiceProvider).{0,60}password|"
+               r"password.{0,60}(SHA1\.Create|SHA1CryptoServiceProvider)"],
     }
     findings = regex_rule(
         ctx, "CRY002", "high", "SHA-1 used for password hashing", pats,
@@ -2769,6 +4036,8 @@ def rule_CRY003(ctx):
         "go": [r"\bdes\.NewCipher\b", r"\bdes\.NewTripleDESCipher\b",
                r"\brc4\.NewCipher\b"],
         "php": [r"(?i)['\"]des(-ede3?)?['\"]", r"MCRYPT_DES\b"],  # loophole: skip=CRY003
+        "cs": [r"\bDES\.Create\b", r"DESCryptoServiceProvider\b",
+               r"\bTripleDES\.Create\b", r"TripleDESCryptoServiceProvider\b"],
     }
     return regex_rule(
         ctx, "CRY003", "medium", "Weak cipher (DES/3DES/RC4)", pats,
@@ -4991,6 +6260,53 @@ def rule_TLS004(ctx):
         "Remove InsecureSkipVerify and configure proper root CAs instead.")
 
 
+def rule_TLS005(ctx):
+    """C# TLS certificate validation disabled."""
+    out = []
+    code_lines = _cs_code_lines(ctx.lines)
+    for i, line in enumerate(ctx.lines, 1):
+        code = code_lines[i - 1]
+        # Names are matched on the literal-blanked line, so a callback
+        # name mentioned only inside a string literal never flags.
+        blanked = _cs_blank_literals(code)
+        # HttpClientHandler.DangerousAcceptAnyServerCertificateValidator:
+        # the name says it all — every certificate is accepted.
+        if re.search(
+                r"DangerousAcceptAnyServerCertificateValidator\b", blanked):
+            out.append(ctx.hit(
+                "TLS005", "high",
+                "TLS verification disabled (C#)", i,
+                "DangerousAcceptAnyServerCertificateValidator accepts any "
+                "server certificate, so any man-in-the-middle can "
+                "impersonate the server.",
+                "Remove the validator and configure proper root CAs "
+                "instead."))
+            continue
+        # ServerCertificateCustomValidationCallback returning true: a
+        # lambda `=> true` or a `{ return true; }` body accepts every
+        # certificate. The callback may span lines, so the statement
+        # is collected across lines before checking — from the
+        # callback's own start, since an earlier statement can share
+        # its line. The whole returned expression must be
+        # unconditionally true: `=> true && errors == None` still
+        # validates, so it stays silent.
+        m_cb = re.search(
+            r"ServerCertificateCustomValidationCallback\b", blanked)
+        if m_cb:
+            joined, _ = _cs_join_statement(code_lines, i - 1,
+                                           start_col=m_cb.start())
+            if _cs_callback_always_true(_cs_blank_literals(joined)):
+                out.append(ctx.hit(
+                    "TLS005", "high",
+                    "TLS verification disabled (C#)", i,
+                    "A ServerCertificateCustomValidationCallback that "
+                    "always returns true accepts any server certificate, "
+                    "so any man-in-the-middle can impersonate the server.",
+                    "Validate the certificate (chain, hostname, pinning) "
+                    "and return false for anything untrusted."))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # CORS002 — reflected Origin / credentials combined with wildcard
 # ---------------------------------------------------------------------------
@@ -5519,6 +6835,76 @@ def rule_MASS001(ctx):
     return out
 
 
+def rule_DESER004(ctx):
+    """C# BinaryFormatter.Deserialize on dynamic data."""
+    out = []
+    code_lines = _cs_code_lines(ctx.lines)
+    # `var fmt = new BinaryFormatter(); fmt.Deserialize(…)` — the
+    # formatter is usually held in a variable, so track those names.
+    # Lines are literal-blanked first, so a `new BinaryFormatter(`
+    # mentioned only inside a string never registers.
+    formatters = set()
+    for line in code_lines:
+        for m in re.finditer(
+                r"([A-Za-z_]\w*)\s*=\s*new\s+(?:[\w.]*\.)?BinaryFormatter\s*\(",
+                _cs_blank_literals(line)):
+            formatters.add(m.group(1))
+    # Plain local copies hand the formatter on: `var reader =
+    # formatter;` then `reader.Deserialize(…)` is still a
+    # BinaryFormatter call. Follow copies to a fixpoint — a copy of a
+    # copy counts too — but only bare-identifier copies (_copy_assign
+    # ignores calls like sanitize(fmt), which may return something
+    # else). An unrelated Deserialize on a name that never held a
+    # formatter stays out: the sink pattern below only matches the
+    # names collected here.
+    changed = True
+    while changed:
+        changed = False
+        for line in code_lines:
+            for stmt in _cs_statements(_cs_blank_literals(line)):
+                copy = _copy_assign(stmt, "cs")
+                if copy and copy[1] in formatters \
+                        and copy[0] not in formatters:
+                    formatters.add(copy[0])
+                    changed = True
+    sink = (r"(?<![\w])(?:(?:[\w.]*\.)?BinaryFormatter(?:\(\))?"
+            + (r"|" + "|".join(re.escape(f) for f in sorted(formatters))
+               if formatters else "")
+            + r")\.Deserialize")
+    for i, line in enumerate(ctx.lines, 1):
+        for args in _iter_call_args(
+                code_lines, i, sink,
+                match_line=_cs_blank_literals(code_lines[i - 1])):
+            first = _first_arg(args).strip()
+            if _is_constant_payload(first):
+                continue  # Deserialize on a constant: inert
+            taint_var, taint_src = ctx.flow(first, i)
+            if taint_var or taint_src:
+                out.append(ctx.hit(
+                    "DESER004", "high",
+                    "BinaryFormatter.Deserialize on user-controlled input",
+                    i,
+                    "BinaryFormatter.Deserialize on attacker-controlled "
+                    "bytes is arbitrary code execution — crafted payloads "
+                    "revive objects whose initialization runs code.",
+                    "Never deserialize user input with BinaryFormatter; "
+                    "use a safe format (JSON) or sign the payload (HMAC) "
+                    "and verify before loading.",
+                    taint=_taint_note(taint_var, taint_src,
+                                      "BinaryFormatter.Deserialize")))
+            else:
+                out.append(ctx.hit(
+                    "DESER004", "medium",
+                    "BinaryFormatter.Deserialize on dynamic data", i,
+                    "BinaryFormatter.Deserialize on data of unknown "
+                    "origin is arbitrary code execution if the data is "
+                    "ever attacker-controlled.",
+                    "Use JSON for untrusted data; never deserialize "
+                    "anything you did not produce yourself with "
+                    "BinaryFormatter."))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # XSS006 — Python template escaping bypasses (mark_safe / Markup / |safe /
 # autoescape off)
@@ -5599,6 +6985,51 @@ def rule_XSS006(ctx):
             out.append(ctx.hit(
                 "XSS006", "medium", "Jinja autoescape disabled", i,
                 _XSS006_AUTO_WHY, _XSS006_AUTO_FIX))
+    return out
+
+
+def rule_XSS008(ctx):
+    """C# Response.Write of unencoded user-controlled output."""
+    out = []
+    code_lines = _cs_code_lines(ctx.lines)
+    for i, line in enumerate(ctx.lines, 1):
+        for args in _iter_call_args(
+                code_lines, i, r"(?<![\w])Response\.Write",
+                match_line=_cs_blank_literals(code_lines[i - 1])):
+            first = _first_arg(args).strip()
+            if _cs_is_string_literal(first):
+                continue  # static HTML string: safe
+            # Encoded output is the safe idiom — but only when every
+            # top-level part is encoded, a literal, or identifier-free.
+            # HtmlEncode(name) + rawInput still writes rawInput raw.
+            parts = _cs_split_concat(first)
+            if parts and all(
+                    re.search(r"(HtmlEncode|UrlEncode)\s*\(", p)
+                    or _cs_is_string_literal(p.strip())
+                    or re.search(r"[A-Za-z_]\w*", p) is None
+                    for p in parts):
+                continue  # encoded: the safe idiom
+            # Only user-controlled output is flagged. An untainted
+            # value — a literal variable, DateTime.Now, a method
+            # return — is not "user input", however dynamic it looks:
+            # flagging it high with no taint was a false positive
+            # (PR #256 review, F15). Literal contents are blanked
+            # first, so a tainted name that merely appears as a word
+            # inside the written text is not a flow either.
+            taint_var, taint_src = ctx.flow(_cs_blank_literals(args), i)
+            if taint_var or taint_src:
+                out.append(ctx.hit(
+                    "XSS008", "high",
+                    "Unencoded Response.Write of user input (C#)", i,
+                    "Response.Write renders its argument as raw HTML. "
+                    "Anything user-controlled flowing into it is "
+                    "stored/reflected XSS — the same hole as innerHTML "
+                    "(XSS001) through a C# door.",
+                    "Encode with HttpUtility.HtmlEncode() before writing, "
+                    "or render the value through a Razor view (which "
+                    "encodes by default).",
+                    taint=_taint_note(taint_var, taint_src,
+                                      "Response.Write")))
     return out
 
 
@@ -6077,22 +7508,23 @@ def rule_EXTRACT001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 91 rules
+# Rule registry — 96 rules
 
 # ---------------------------------------------------------------------------
 
 RULES = [
     # id,       languages,        check function
-    ("SEC001", ("js", "py", "go", "php"), rule_SEC001),
-    ("SEC002", ("js", "py", "go", "php"), rule_SEC002),
-    ("SEC003", ("js", "py", "go", "php"), rule_SEC003),
-    ("SEC004", ("js", "py", "go", "php"), rule_SEC004),
-    ("SEC005", ("js", "py", "go", "php"), rule_SEC005),
+    ("SEC001", ("js", "py", "go", "php", "cs"), rule_SEC001),
+    ("SEC002", ("js", "py", "go", "php", "cs"), rule_SEC002),
+    ("SEC003", ("js", "py", "go", "php", "cs"), rule_SEC003),
+    ("SEC004", ("js", "py", "go", "php", "cs"), rule_SEC004),
+    ("SEC005", ("js", "py", "go", "php", "cs"), rule_SEC005),
     ("SQLI001", ("js",), _sqli_js),
     ("SQLI002", ("py",), _sqli_py),
     ("SQLI003", ("go",), _sqli_go),
     ("SQLI004", ("php",), _sqli_php),
     ("SQLI005", ("rb",), _sqli_rb),
+    ("SQLI006", ("cs",), _sqli_cs),
     ("XSS001", ("js",), rule_XSS001),
     ("XSS002", ("js",), rule_XSS002),
     ("XSS003", ("js",), rule_XSS003),
@@ -6102,15 +7534,16 @@ RULES = [
     ("CMD003", ("go",), rule_CMD003),
     ("CMD004", ("php",), rule_CMD004),
     ("CMD005", ("rb",), rule_CMD005),
+    ("CMD006", ("cs",), rule_CMD006),
     ("PATH001", ("js", "py", "go", "php"), rule_PATH001),
     ("PATH002", ("js", "py", "go", "php"), rule_PATH002),
     ("PATH003", ("py",), rule_PATH003),
     ("RAND001", ("js",), rule_RAND001),
     ("RAND002", ("py",), rule_RAND002),
     ("RAND003", ("go",), rule_RAND003),
-    ("CRY001", ("js", "py", "go", "php", "rb"), rule_CRY001),
-    ("CRY002", ("js", "py", "go", "php", "rb"), rule_CRY002),
-    ("CRY003", ("js", "py", "go", "php"), rule_CRY003),
+    ("CRY001", ("js", "py", "go", "php", "rb", "cs"), rule_CRY001),
+    ("CRY002", ("js", "py", "go", "php", "rb", "cs"), rule_CRY002),
+    ("CRY003", ("js", "py", "go", "php", "cs"), rule_CRY003),
     ("CRY004", ("js", "py", "go", "php"), rule_CRY004),
     ("EVAL001", ("js", "py", "go", "php"), rule_EVAL001),
     ("EVAL002", ("js",), rule_EVAL002),
@@ -6145,6 +7578,7 @@ RULES = [
     ("RAND005", ("rb",), rule_RAND005),
     ("TLS003", ("js", "py", "php"), rule_TLS003),
     ("TLS004", ("go",), rule_TLS004),
+    ("TLS005", ("cs",), rule_TLS005),
     ("CORS002", ("js", "py", "go", "php"), rule_CORS002),
     ("CRLF001", ("js", "py", "php"), rule_CRLF001),
     ("CMP001", ("js", "py", "go", "php"), rule_CMP001),
@@ -6162,6 +7596,8 @@ RULES = [
     ("SSH001", ("js", "py", "go", "php", "rb"), rule_SSH001),
     ("TIMEOUT001", ("py",), rule_TIMEOUT001),
     ("EXC001", ("py", "js"), rule_EXC001),
+    ("DESER004", ("cs",), rule_DESER004),
+    ("XSS008", ("cs",), rule_XSS008),
     ("ASSERT001", ("py",), rule_ASSERT001),
     ("CLEAR001", ("js", "py", "go", "php", "rb"), rule_CLEAR001),
     ("DOCK001", ("docker",), rule_DOCK001),
@@ -6212,13 +7648,14 @@ RULE_CWE = {
     "PPROF001": "CWE-489", "EXTRACT001": "CWE-22",
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",
-    "SQLI004": "CWE-89", "SQLI005": "CWE-89",
+    "SQLI004": "CWE-89", "SQLI005": "CWE-89", "SQLI006": "CWE-89",
     # Cross-site scripting (CWE-79).
     "XSS001": "CWE-79", "XSS002": "CWE-79", "XSS003": "CWE-79",
     "XSS004": "CWE-79", "XSS005": "CWE-79", "XSS006": "CWE-79",
+    "XSS008": "CWE-79",
     # OS command injection (CWE-78).
     "CMD001": "CWE-78", "CMD002": "CWE-78", "CMD003": "CWE-78",
-    "CMD004": "CWE-78", "CMD005": "CWE-78",
+    "CMD004": "CWE-78", "CMD005": "CWE-78", "CMD006": "CWE-78",
     # Path traversal / Zip Slip (CWE-22).
     "PATH001": "CWE-22", "PATH002": "CWE-22", "ZIP001": "CWE-22",
     # Predictable temporary file (CWE-377; merged into main after the
@@ -6241,7 +7678,7 @@ RULE_CWE = {
     "JWT001": "CWE-347", "JWT002": "CWE-347",
     # TLS: certificate validation (CWE-295), weak protocol (CWE-327).
     "TLS001": "CWE-295", "TLS002": "CWE-327", "TLS003": "CWE-295",
-    "TLS004": "CWE-295",
+    "TLS004": "CWE-295", "TLS005": "CWE-295",
     "DBG001": "CWE-489",
     "ERR001": "CWE-209",
     "PROTO001": "CWE-1321",
@@ -6251,6 +7688,7 @@ RULE_CWE = {
     # Unsafe reflection: externally-controlled input selecting
     # classes or code (CWE-470).
     "DISP001": "CWE-470",
+    "DESER004": "CWE-502",
     "NOSQL001": "CWE-943",
     "XXE001": "CWE-611", "XXE002": "CWE-611",
     "REDIR001": "CWE-601", "REDIR002": "CWE-601",
@@ -6606,7 +8044,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 91 rules, fired or not) stays fast. Returns {} when the file
+    all 96 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META
@@ -8302,7 +9740,7 @@ def build_parser():
     p = argparse.ArgumentParser(
         prog="loophole",
         description="Loophole v%s — static security scanner for "
-                    "JS/TS, Python, Go and PHP." % VERSION)
+                    "JS/TS, Python, Go, PHP, Ruby and C#." % VERSION)
     sub = p.add_subparsers(dest="command", required=True)
     s = sub.add_parser("scan", help="scan files or directories")
     s.add_argument("paths", nargs="*", metavar="path",

@@ -273,6 +273,8 @@ EXPECTED = {
     "ruby_vuln.rb": {"CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005"},
+    "cs_vuln.cs": {"SEC001", "SEC002", "SQLI006", "CMD006", "XSS008",
+                   "DESER004", "TLS005", "CRY001", "CRY002", "CRY003"},
 }
 
 # Same rules must fire for the alternate extensions as for their .php counterpart.
@@ -282,7 +284,8 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
          "php_clean.php", "all_clean.js", "v2_clean.js", "v2_clean.py",
          "v2_clean.php", "v2_clean.go", "mktemp_clean.py",
          "go_text_template_clean.go", "ruby_clean.rb", "ruby_clean.erb",
-         "ruby_redirect_clean.rb"]
+         "ruby_redirect_clean.rb",
+         "cs_clean.cs"]
 
 
 class TestFixtures(unittest.TestCase):
@@ -345,8 +348,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 91, "SARIF should list all 91 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 91,
+        self.assertEqual(len(rules), 96, "SARIF should list all 96 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 96,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -574,12 +577,13 @@ class TestFixtures(unittest.TestCase):
                     validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 91 rules with full        descriptions and help links (issue #7)."""
+        """A clean scan (0 results) still lists all 96 rules with full
+        descriptions and help links (issue #7)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
         self.assertEqual(code, 0)
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
-        self.assertEqual(len(rules), 91)
+        self.assertEqual(len(rules), 96)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -697,7 +701,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("91 rules total", proc.stdout)
+        self.assertIn("96 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -814,8 +818,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 91,
-                         "--rules should list 91 rule IDs")
+        self.assertEqual(len(ids), 96,
+                         "--rules should list 96 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -1784,6 +1788,343 @@ class TestFixtures(unittest.TestCase):
             self.assertEqual(
                 [f.rule_id for f in findings if f.line == 4],
                 ["DISP001"])
+        finally:
+            os.unlink(path)
+
+
+    def test_csharp_rules(self):
+        """C# rules (issue #42): taint flows Request.Query/Form ->
+        var -> sink, interpolation flags SQLi/CMD/XSS, parameterized
+        literals and encoded output stay silent, and comments naming
+        a source or sink do not flag."""
+        sys.path.insert(0, ROOT)
+        import loophole
+        src = (
+            "string name = Request.Query[\"name\"];\n"                 # 1
+            "string id = Request.Form[\"id\"];\n"                      # 2
+            "var cmd = new SqlCommand($\"SELECT * FROM users WHERE name = '{name}'\", null);\n"  # 3 SQLI006 high
+            "var cmd2 = new SqlCommand(\"SELECT * FROM users WHERE id = \" + id, null);\n"  # 4 SQLI006 high
+            "string q = $\"SELECT * FROM orders WHERE id = {id}\";\n"  # 5
+            "var cmd3 = new SqlCommand(q, null);\n"                    # 6 SQLI006 high
+            "var cmd4 = new SqlCommand(\"SELECT * FROM users WHERE id = @id\", null);\n"  # 7 silent (@param)
+            "Process.Start(\"cmd.exe\", \"/c \" + id);\n"                # 8 CMD006 critical
+            "Process.Start($\"powershell -Command {id}\");\n"          # 9 CMD006 critical
+            "Process.Start(id);\n"                                     # 10 CMD006 critical
+            "string tool = GetToolName();\n"                           # 11
+            "Process.Start(tool);\n"                                   # 12 CMD006 high
+            "Process.Start(\"notepad.exe\");\n"                         # 13 silent (literal)
+            "Response.Write(\"Hello \" + name);\n"                      # 14 XSS008 high
+            "Response.Write(HttpUtility.HtmlEncode(name));\n"          # 15 silent (encoded)
+            "var formatter = new BinaryFormatter();\n"                # 16
+            "var obj = formatter.Deserialize(stream);\n"              # 17 DESER004 medium
+            "var obj2 = formatter.Deserialize(Request.Form[\"data\"]);\n"  # 18 DESER004 high
+            "handler.ServerCertificateCustomValidationCallback = (s, c, ch, e) => true;\n"  # 19 TLS005 high
+            "handler.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;\n"  # 20 TLS005 high
+            "byte[] hash = MD5.Create().ComputeHash(Encoding.UTF8.GetBytes(password));\n"  # 21 CRY001 high
+            "var des = DES.Create();\n"                                # 22 CRY003 medium
+            "// Process.Start(id) in a comment\n"                      # 23 silent
+            "string x = \"http://example.com\"; // Request.Query[\"id\"] in a comment\n"  # 24
+            "Response.Write(x);\n"                                     # 25 silent (F15): x is a
+            # literal, not user input — and the comment on line 24 must
+            # not taint it (if it did, line 25 would flag as tainted).
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophole.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            for rid, ln in (("SQLI006", 3), ("SQLI006", 4),
+                            ("SQLI006", 6), ("CMD006", 8),
+                            ("CMD006", 9), ("CMD006", 10),
+                            ("CMD006", 12), ("XSS008", 14),
+                            ("DESER004", 17), ("DESER004", 18),
+                            ("TLS005", 19), ("TLS005", 20),
+                            ("CRY001", 21), ("CRY003", 22)):
+                self.assertIn((rid, ln), by_key, f"{rid} line {ln} missing")
+            self.assertEqual(by_key[("CMD006", 8)].severity, "critical")
+            self.assertEqual(by_key[("CMD006", 12)].severity, "high")
+            self.assertEqual(by_key[("DESER004", 18)].severity, "high")
+            self.assertEqual(by_key[("DESER004", 17)].severity, "medium")
+            self.assertIn("name", by_key[("SQLI006", 3)].taint)
+            self.assertIn("Request.Query", by_key[("SQLI006", 3)].taint)
+            for ln in (7, 13, 15, 23, 25):
+                self.assertNotIn(ln, {f.line for f in findings},
+                                 f"line {ln}: safe counterpart flagged")
+        finally:
+            os.unlink(path)
+
+    def test_csharp_review_false_negatives(self):
+        """C# review findings on PR #256: direct sources (F20),
+        multiline sinks (F1/F5/F17), built queries (F3), lowercase
+        receivers (F2), escaped-quote interpolation (F16), qualified
+        sinks (F4), mixed encoded output (F7), ProcessStartInfo
+        initializers (F12) and interpolated commands via a variable
+        (F13) — with the silent counterparts for each."""
+        sys.path.insert(0, ROOT)
+        import loophole
+        src = (
+            "string name = Request.Query[\"name\"];\n"                 # 1
+            "string id = Request.Form[\"id\"];\n"                      # 2
+            "string low = request.Query[\"x\"];\n"                     # 3 F2
+            "var cLow = new SqlCommand(low, null);\n"                 # 4 SQLI006
+            "string low2 = req.Query[\"y\"];\n"                        # 5 F2
+            "var cLow2 = new SqlCommand(low2, null);\n"               # 6 SQLI006
+            "string myrequest = \"q\";\n"                              # 7
+            "string a = myrequest.Query[\"x\"];\n"                     # 8 F2 boundary
+            "var c0 = new SqlCommand(a, null);\n"                     # 9 silent
+            "string q3 = \"SELECT * FROM users WHERE id = \" + id;\n"  # 10 F3 concat
+            "var c3 = new SqlCommand(q3, null);\n"                    # 11 SQLI006
+            "string q3b = string.Format(\"SELECT * FROM users WHERE id = {0}\", id);\n"  # 12 F3 Format
+            "var c3b = new SqlCommand(q3b, null);\n"                  # 13 SQLI006
+            "string q2 = \"SELECT * FROM users WHERE id = \" + \"5\";\n"  # 14 F3 clean
+            "var c2 = new SqlCommand(q2, null);\n"                    # 15 silent
+            "var c20 = new SqlCommand(Request.Query[\"q\"], null);\n"  # 16 SQLI006 F20
+            "var c20b = new SqlCommand();\n"                          # 17
+            "c20b.CommandText = Request.Query[\"q\"];\n"              # 18 SQLI006 F20
+            "var c4 = new System.Data.SqlClient.SqlCommand(q3, null);\n"  # 19 SQLI006 F4
+            "var o4 = new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter().Deserialize(Request.Form[\"d\"]);\n"  # 20 DESER004 F4
+            "this.Response.Write(name);\n"                            # 21 XSS008 F4
+            "System.Diagnostics.Process.Start(id);\n"                 # 22 CMD006 critical F4
+            "var c5 = new SqlCommand(\"SELECT * FROM users\", null);\n"  # 23
+            "c5.CommandText += \" AND id = \" + id;\n"                # 24 SQLI006 F5
+            "c5.CommandText =\n"                                      # 25 F5 multiline
+            "    \"SELECT * FROM users WHERE id = \" + id;\n"         # 26
+            "c5.CommandText += \" AND id = @id\";\n"                   # 27 silent F5
+            "Response.Write(HttpUtility.HtmlEncode(name) + Request.Form[\"comment\"]);\n"  # 28 XSS008 F7
+            "Response.Write(HttpUtility.HtmlEncode(name));\n"         # 29 silent F7
+            "handler.ServerCertificateCustomValidationCallback =\n"    # 30 F1
+            "    (s, cert, ch, e) => true;\n"                         # 31
+            "handler.ServerCertificateCustomValidationCallback = (s, cert, ch, e) => {\n"  # 32 F1
+            "    return true;\n"                                      # 33
+            "};\n"                                                     # 34
+            "handler.ServerCertificateCustomValidationCallback = (s, cert, ch, e) => false;\n"  # 35 silent F1
+            "handler.ServerCertificateCustomValidationCallback = (s, cert, ch, e) => {\n"  # 36 silent F1
+            "    if (cert == null) return false;\n"                   # 37
+            "    return ch.Build(cert);\n"                            # 38
+            "};\n"                                                     # 39
+            "var psi = new ProcessStartInfo {\n"                      # 40 F12
+            "    FileName = \"cmd.exe\",\n"                            # 41
+            "    Arguments = \"/c \" + id\n"                          # 42 CMD006 critical
+            "};\n"                                                     # 43
+            "Process.Start(psi);\n"                                   # 44 CMD006 high
+            "string script = Request.Query[\"s\"];\n"                 # 45
+            "string cmd13 = $\"powershell -Command {script}\";\n"     # 46 F13
+            "Process.Start(cmd13);\n"                                 # 47 CMD006 critical
+            "string n = \"5\";\n"                                      # 48
+            "string c2x = $\"notepad --x {n}\";\n"                     # 49 F13 clean
+            "Process.Start(c2x);\n"                                   # 50 CMD006 high
+            "string id16 = GetId();\n"                                # 51
+            "var c16 = new SqlCommand($\"SELECT * FROM users WHERE \\\"Id\\\" = {id16}\", null);\n"  # 52 SQLI006 F16
+            "var c16b = new SqlCommand($@\"SELECT * FROM users WHERE \"\"Id\"\" = {id16}\", null);\n"  # 53 SQLI006 F16
+            "string q16 = $@\"SELECT * FROM users WHERE \"\"Id\"\" = {id16}\";\n"  # 54 F16
+            "var c16c = new SqlCommand(q16, null);\n"                 # 55 SQLI006 F16
+            "var psi2 = new ProcessStartInfo();\n"                    # 56
+            "psi2.Arguments =\n"                                      # 57 F17
+            "    \"/c \" + id;\n"                                      # 58
+            "var psi3 = new ProcessStartInfo {\n"                     # 59 F12 clean
+            "    FileName = \"notepad.exe\",\n"                        # 60
+            "    Arguments = \"-n 5\"\n"                               # 61
+            "};\n"                                                     # 62
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophole.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            for rid, ln in (("SQLI006", 4), ("SQLI006", 6),
+                            ("SQLI006", 11), ("SQLI006", 13),
+                            ("SQLI006", 16), ("SQLI006", 18),
+                            ("SQLI006", 19), ("SQLI006", 24),
+                            ("SQLI006", 25), ("SQLI006", 52),
+                            ("SQLI006", 53), ("SQLI006", 55),
+                            ("DESER004", 20), ("XSS008", 21),
+                            ("XSS008", 28), ("CMD006", 22),
+                            ("CMD006", 42), ("CMD006", 44),
+                            ("CMD006", 47), ("CMD006", 50),
+                            ("CMD006", 57), ("TLS005", 30),
+                            ("TLS005", 32)):
+                self.assertIn((rid, ln), by_key, f"{rid} line {ln} missing")
+            for rid, ln in (("CMD006", 22), ("CMD006", 42),
+                            ("CMD006", 47), ("CMD006", 57)):
+                self.assertEqual(by_key[(rid, ln)].severity, "critical",
+                                 f"{rid} line {ln} must be critical")
+            for rid, ln in (("CMD006", 44), ("CMD006", 50)):
+                self.assertEqual(by_key[(rid, ln)].severity, "high",
+                                 f"{rid} line {ln} must stay high")
+            self.assertEqual(by_key[("DESER004", 20)].severity, "high")
+            self.assertIn("low", by_key[("SQLI006", 4)].taint)
+            self.assertIn("script", by_key[("CMD006", 47)].taint)
+            for ln in (9, 15, 27, 29, 35, 36, 37, 38, 39, 59, 60, 61, 62):
+                self.assertNotIn(ln, {f.line for f in findings},
+                                 f"line {ln}: safe counterpart flagged")
+        finally:
+            os.unlink(path)
+
+    def test_csharp_review_false_positives(self):
+        """C# review findings on PR #256: source-like text in string
+        literals (F8), multiline /* */ comments (F9), stale formatted
+        state (F10), tainted connection-string args (F11, incidentally
+        fixed in the false-negative batch), untainted Response.Write
+        (F15), tainted names inside SQL literals (F19), verbatim
+        literals (F21) and .FileName/.Arguments on non-ProcessStartInfo
+        objects (F22) — with the true positives each fix must keep.
+
+        F15 decision: XSS008 requires taint evidence for its high
+        "user input" finding. The old behaviour flagged any identifier
+        (a literal variable, DateTime.Now, a method return) as high
+        "user input" with no taint attached — a message that was
+        simply untrue for those values, and a literal string variable
+        is provably safe. Untainted dynamic values stay silent.
+        """
+        sys.path.insert(0, ROOT)
+        import loophole
+        src = (
+            "string userId = Request.Query[\"id\"];\n"                 # 1
+            "string name = Request.Query[\"name\"];\n"                 # 2
+            "string s = \"Request.Query\";\n"                          # 3 F8
+            "Response.Write(s);\n"                                     # 4 silent F8
+            "string t = $\"prefix {Request.Query[\"x\"]}\";\n"         # 5 F8 hole
+            "Response.Write(t);\n"                                     # 6 XSS008 F8
+            "string q9 = \"safe\";\n"                                   # 7 F9 clean init
+            "/*\n"                                                      # 8 F9
+            "Process.Start(Request.Query[\"cmd\"]);\n"                 # 9 silent F9
+            "string q9 = Request.Query[\"x\"];\n"                      # 10 silent F9
+            "*/ Process.Start(Request.Query[\"cmd\"]);\n"              # 11 CMD006 critical F9
+            "Response.Write(q9);\n"                                    # 12 silent F9
+            "string q10 = $\"SELECT * FROM orders WHERE id = {userId}\";\n"  # 13 F10
+            "q10 = \"SELECT 1\";\n"                                    # 14 F10
+            "var c10 = new SqlCommand(q10, null);\n"                   # 15 silent F10
+            "var c10b = new SqlCommand(q2b, null);\n"                  # 16 silent F10
+            "string q2b = $\"SELECT * FROM t WHERE id = {userId}\";\n"  # 17 F10
+            "string q10c = $\"SELECT * FROM t WHERE id = {userId}\";\n"  # 18 F10
+            "var c10c = new SqlCommand(q10c, null);\n"                 # 19 SQLI006 F10
+            "string connStr = Request.Query[\"conn\"];\n"              # 20 F11
+            "var da = new SqlDataAdapter(\"SELECT * FROM users\", connStr);\n"  # 21 silent F11
+            "var c11 = new SqlCommand(\"SELECT * FROM users\", connStr);\n"  # 22 silent F11
+            "var c11b = new SqlDataAdapter(\"SELECT * FROM t WHERE id = \" + userId, connStr);\n"  # 23 SQLI006 F11
+            "Response.Write(DateTime.Now.ToString());\n"               # 24 silent F15
+            "Response.Write(GetStatus());\n"                           # 25 silent F15
+            "int counter = 3;\n"                                       # 26
+            "Response.Write(counter.ToString());\n"                    # 27 silent F15
+            "var c19 = new SqlCommand(\"SELECT name FROM users\", null);\n"  # 28 silent F19
+            "var c19b = new SqlCommand(\"SELECT * FROM users WHERE id = \" + name, null);\n"  # 29 SQLI006 F19
+            "Process.Start(@\"notepad.exe\");\n"                       # 30 silent F21
+            "Response.Write(@\"Hello\");\n"                            # 31 silent F21
+            "Process.Start($@\"notepad.exe\");\n"                      # 32 silent F21
+            "Process.Start($@\"{name}\");\n"                           # 33 CMD006 critical F21
+            "string filename = Request.Query[\"f\"];\n"                # 34 F22
+            "var metadata = new Metadata();\n"                         # 35
+            "metadata.FileName = filename;\n"                          # 36 silent F22
+            "var config = new Config();\n"                             # 37
+            "config.Arguments = userId;\n"                             # 38 silent F22
+            "var psi = new ProcessStartInfo();\n"                      # 39
+            "psi.FileName = userId;\n"                                 # 40 CMD006 critical F22
+            "ProcessStartInfo p;\n"                                    # 41
+            "p.FileName = userId;\n"                                   # 42 CMD006 critical F22
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophole.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            for rid, ln in (("XSS008", 6), ("CMD006", 11),
+                            ("SQLI006", 19), ("SQLI006", 23),
+                            ("SQLI006", 29), ("CMD006", 33),
+                            ("CMD006", 40), ("CMD006", 42)):
+                self.assertIn((rid, ln), by_key, f"{rid} line {ln} missing")
+            for rid, ln in (("CMD006", 11), ("CMD006", 33),
+                            ("CMD006", 40), ("CMD006", 42)):
+                self.assertEqual(by_key[(rid, ln)].severity, "critical",
+                                 f"{rid} line {ln} must be critical")
+            self.assertIn("Request.Query", by_key[("XSS008", 6)].taint)
+            # Line 12 is the F9 regression check: q9 was initialised
+            # clean before the block comment, and the commented
+            # assignment inside it must not taint it — a Response.Write
+            # after the comment stays silent. Asserting only line 10
+            # silent would pass even if the replay wrongly tainted q9.
+            for ln in (4, 9, 10, 12, 15, 16, 21, 22, 24, 25, 27, 28,
+                       30, 31, 32, 36, 38):
+                self.assertNotIn(ln, {f.line for f in findings},
+                                 f"line {ln}: false positive flagged")
+        finally:
+            os.unlink(path)
+
+
+    def test_csharp_review2_fixes(self):
+        """C# review findings on PR #256, second round: shared-line
+        assignments (F1), verbatim-string quote rules for assignment
+        positions (F2), multiline source assignments (F3), parsed
+        interpolation holes (F4), receiver type at the property write
+        (F5), named SQL arguments (F6), parameter markers not
+        suppressing tainted SQL (F7), sink names only at executable
+        positions (F8), callback assignment collection (F9), the full
+        certificate-callback return expression (F10) and
+        BinaryFormatter aliases (F11) — each with the true positive
+        (or the silence) it must keep.
+        """
+        sys.path.insert(0, ROOT)
+        import loophole
+        src = (
+            "string label = \"fixed\"; string value = Request.Query[\"q\"];\n"  # 1 F1
+            "Response.Write(value);\n"                                        # 2 XSS008 F1
+            "Log(@\"C:\\\"); string v2 = Request.Query[\"q\"];\n"                # 3 F2
+            "Response.Write(v2);\n"                                           # 4 XSS008 F2
+            "string v3 =\n"                                                    # 5 F3
+            "    Request.Query[\"q\"];\n"                                       # 6 F3
+            "Response.Write(v3);\n"                                           # 7 XSS008 F3
+            "string name = Request.Query[\"n\"];\n"                            # 8 F4
+            "var cmd4 = new SqlCommand($\"SELECT * FROM t WHERE n = {{{name}}}\", null);\n"  # 9 SQLI006 F4
+            "var job = new ProcessStartInfo();\n"                             # 10 F5
+            "job.FileName = Request.Query[\"tool\"];\n"                        # 11 CMD006 F5
+            "void Later() {\n"                                                # 12
+            "var job = new Metadata();\n"                                     # 13 F5
+            "job.FileName = Request.Query[\"f\"];\n"                           # 14 silent F5
+            "}\n"                                                              # 15
+            "var conn = new SqlConnection();\n"                               # 16
+            "string query6 = Request.Query[\"q\"];\n"                          # 17 F6
+            "var c6 = new SqlCommand(connection: conn, cmdText: query6);\n"   # 18 SQLI006 F6
+            "string q7 = Request.Query[\"q\"];\n"                              # 19 F7
+            "var c7 = new SqlCommand(string.Concat(\"SELECT * FROM t WHERE id = \", q7, \" AND x = @id\"), conn);\n"  # 20 SQLI006 F7
+            "var c7b = new SqlCommand(\"SELECT * FROM t WHERE id = @id\", conn);\n"  # 21 silent F7
+            "var c7c = new SqlCommand();\n"                                    # 22
+            "c7c.CommandText = string.Concat(\"SELECT * FROM t WHERE id = \", q7, \" AND x = @id\");\n"  # 23 SQLI006 F7
+            "var ex = \"Process.Start(tool)\";\n"                              # 24 silent F8
+            "var x9 = 1; handler.ServerCertificateCustomValidationCallback = (s, c, ch, e) => true;\n"  # 25 TLS005 F9
+            "handler2.ServerCertificateCustomValidationCallback = (s, c, ch, e) => true && e == SslPolicyErrors.None;\n"  # 26 silent F10
+            "handler3.ServerCertificateCustomValidationCallback = (s, c, ch, e) => true;\n"  # 27 TLS005 F10
+            "handler4.ServerCertificateCustomValidationCallback = (s, c, ch, e) => { return true; };\n"  # 28 TLS005 F10
+            "var formatter = new BinaryFormatter();\n"                        # 29 F11
+            "var reader = formatter;\n"                                       # 30 F11
+            "reader.Deserialize(Request.Body);\n"                             # 31 DESER004 F11
+            "var other = new JsonSerializer();\n"                             # 32
+            "other.Deserialize(Request.Body);\n"                              # 33 silent F11
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophole.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            for rid, ln in (("XSS008", 2), ("XSS008", 4), ("XSS008", 7),
+                            ("SQLI006", 9), ("CMD006", 11),
+                            ("SQLI006", 18), ("SQLI006", 20),
+                            ("SQLI006", 23), ("TLS005", 25),
+                            ("TLS005", 27), ("TLS005", 28),
+                            ("DESER004", 31)):
+                self.assertIn((rid, ln), by_key, f"{rid} line {ln} missing")
+            self.assertEqual(by_key[("CMD006", 11)].severity, "critical",
+                             "CMD006 line 11 must be critical")
+            for ln in (1, 3, 5, 6, 8, 10, 12, 13, 14, 15, 16, 17, 19,
+                       21, 22, 24, 26, 29, 30, 32, 33):
+                self.assertNotIn(ln, {f.line for f in findings},
+                                 f"line {ln}: false positive flagged")
         finally:
             os.unlink(path)
 
@@ -3274,9 +3615,34 @@ class TestPrecommit(unittest.TestCase):
         self.assertEqual(hook["language"], "python")
         self.assertEqual(hook["entry"], "loophole scan")
         for tag in ("javascript", "jsx", "ts", "tsx", "python", "go",
-                    "php"):
+                    "php", "ruby", "erb", "c#"):
             self.assertIn(tag, hook["types_or"],
                           f"types_or is missing {tag}")
+
+    def test_hook_types_cover_scanner_languages(self):
+        """Every language the scanner detects must reach the hook
+        (PR #256, F23): types_or dropped C#, so staged .cs files were
+        never scanned even though the README claimed they were. This
+        parses the manifest as text, so it holds even where PyYAML is
+        missing."""
+        sys.path.insert(0, ROOT)
+        import loophole
+        # pre-commit identify tag per scanner language (plus erb:
+        # .erb files are scanned as Ruby, and pre-commit tags them
+        # by extension). The quoted "c#" matters: an unquoted # in
+        # a YAML flow list starts a comment.
+        lang_tags = {"js": "javascript", "py": "python", "go": "go",
+                     "php": "php", "rb": "ruby", "cs": "c#"}
+        with open(self.HOOKS_FILE) as fh:
+            text = fh.read()
+        m = re.search(r"types_or:\s*\[([^\]]*)\]", text)
+        self.assertIsNotNone(m, "types_or line missing from hooks file")
+        tags = [t.strip().strip("\"'") for t in m.group(1).split(",")]
+        for lang in sorted(set(loophole.LANG_BY_EXT.values())):
+            self.assertIn(lang_tags[lang], tags,
+                          f"hook types_or is missing {lang_tags[lang]} "
+                          f"(language {lang})")
+        self.assertIn("erb", tags, "hook types_or is missing erb")
 
     def test_hooks_yaml_structure_without_yaml(self):
         """The hook definition is present even where PyYAML is missing."""
@@ -3302,6 +3668,16 @@ class TestPrecommit(unittest.TestCase):
         proc = self._run_hook(os.path.join(FIX, "py_vuln.py"))
         self.assertEqual(proc.returncode, 1,
                          "hook should fail on py_vuln.py:\n" + proc.stdout)
+
+    def test_hook_fails_on_csharp_vulnerable_fixture(self):
+        proc = self._run_hook(os.path.join(FIX, "cs_vuln.cs"))
+        self.assertEqual(proc.returncode, 1,
+                         "hook should fail on cs_vuln.cs:\n" + proc.stdout)
+
+    def test_hook_passes_on_csharp_clean_fixture(self):
+        proc = self._run_hook(os.path.join(FIX, "cs_clean.cs"))
+        self.assertEqual(proc.returncode, 0,
+                         "hook should pass on cs_clean.cs:\n" + proc.stdout)
 
     def test_hook_passes_on_clean_fixture(self):
         proc = self._run_hook(os.path.join(FIX, "py_clean.py"))

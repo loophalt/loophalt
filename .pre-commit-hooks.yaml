@@ -12,4 +12,4 @@
   description: Static security scan for hardcoded secrets, SQLi, XSS, command injection and more.
   entry: loophole scan
   language: python
-  types_or: [javascript, jsx, ts, tsx, python, go, php, ruby, erb]
+  types_or: [javascript, jsx, ts, tsx, python, go, php, ruby, erb, "c#"]

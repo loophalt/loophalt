@@ -12,7 +12,7 @@ This project is tested with BrowserStack.
 **Loophole** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
 crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, C#
-and Dockerfiles**. 91 rules, taint tracking, SARIF output — one Python file,
+and Dockerfiles**. 96 rules, taint tracking, SARIF output — one Python file,
 no dependencies, no network calls.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
@@ -263,7 +263,7 @@ repos:
       - id: loophole
 ```
 
-The hook scans every staged JavaScript, TypeScript, Python, Go, PHP and Ruby
+The hook scans every staged JavaScript, TypeScript, Python, Go, PHP, Ruby and C#
 file and fails the commit when a file has critical or high findings
 (the scanner's default exit behaviour). Until the package is
 pip-installable (issue #21), the hook runs from a checkout of this
@@ -345,7 +345,7 @@ Loophole found 3 issue(s): 1 critical, 2 high, 0 medium
   (no shell). Never concatenate input into a command string.
 ```
 
-## Rules (91)
+## Rules (96)
 
 The catalogue is also available as JSON — the same fields
 `scan --explain` shows — so docs and tooling need not maintain the
@@ -371,6 +371,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-sqli003"></a>SQLI003 | high | SQL string building — Go (`fmt.Sprintf`, concat) |
 | <a name="rule-sqli004"></a>SQLI004 | high | SQL string building — PHP (`.` concat) |
 | <a name="rule-sqli005"></a>SQLI005 | high | SQL string building — Ruby (`where`/`find_by_sql` with `#{…}` interpolation) |
+| <a name="rule-sqli006"></a>SQLI006 | high | SQL string building — C# (`SqlCommand` / `SqlDataAdapter` / `CommandText` with `$"…{…}"` interpolation, concat or tainted query) |
 | <a name="rule-xss001"></a>XSS001 | high | Dynamic `innerHTML` / `outerHTML` assignment |
 | <a name="rule-xss002"></a>XSS002 | medium | Dynamic `document.write()` |
 | <a name="rule-xss003"></a>XSS003 | high | React `dangerouslySetInnerHTML` with dynamic value |
@@ -380,6 +381,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-cmd003"></a>CMD003 | critical | Go `exec.Command("sh","-c", …)` / tainted args |
 | <a name="rule-cmd004"></a>CMD004 | critical | PHP `system/exec/shell_exec/passthru` with `$` input |
 | <a name="rule-cmd005"></a>CMD005 | critical | Ruby `system`/backticks/`exec`/`Open3` with interpolated or tainted command (critical) or dynamic command of unknown origin (high) |
+| <a name="rule-cmd006"></a>CMD006 | critical | C# `Process.Start` / `ProcessStartInfo` with interpolated or tainted command (critical) or dynamic command of unknown origin (high) |
 | <a name="rule-path001"></a>PATH001 | high | File operation on user-influenced path |
 | <a name="rule-path002"></a>PATH002 | medium | `..` traversal combined with user input |
 | <a name="rule-path003"></a>PATH003 | high | Predictable temp file name via `tempfile.mktemp()` (Python) |
@@ -424,6 +426,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-rand005"></a>RAND005 | medium | `rand` for tokens/secrets (Ruby; `SecureRandom` aware) |
 | <a name="rule-tls003"></a>TLS003 | high | TLS validation off via `CERT_NONE`, unverified contexts, `VERIFYHOST=0`, `NODE_TLS_REJECT_UNAUTHORIZED=0` |
 | <a name="rule-tls004"></a>TLS004 | high | Go `tls.Config{InsecureSkipVerify: true}` |
+| <a name="rule-tls005"></a>TLS005 | high | C# TLS validation disabled (`ServerCertificateCustomValidationCallback` returning `true`, `DangerousAcceptAnyServerCertificateValidator`) |
 | <a name="rule-cors002"></a>CORS002 | high | CORS reflects any request Origin, or credentials combined with a wildcard origin |
 | <a name="rule-crlf001"></a>CRLF001 | medium | HTTP header injection — user-influenced value written into a response header |
 | <a name="rule-cmp001"></a>CMP001 | medium | Secret/token compared with `==`/`===` instead of a constant-time compare |
@@ -432,6 +435,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-xss005"></a>XSS005 | high | `insertAdjacentHTML`, Vue `v-html`, Angular `bypassSecurityTrust*`, Go `template.HTML()` on dynamic values, Go `text/template` executed into an HTTP response |
 | <a name="rule-deser002"></a>DESER002 | high | `jsonpickle.decode` (Python) / `v8.deserialize` (JS) on dynamic data |
 | <a name="rule-deser003"></a>DESER003 | high | `Marshal.load` / `YAML.load` on dynamic data (Ruby) — `Marshal.load` on dynamic data of unknown origin is medium |
+| <a name="rule-deser004"></a>DESER004 | high | `BinaryFormatter.Deserialize` on dynamic data (C#) — dynamic data of unknown origin is medium |
 | <a name="rule-xss006"></a>XSS006 | high | Python `mark_safe()` / `Markup()` on dynamic values, Jinja `safe` filter on dynamic expressions, `autoescape=False` |
 | <a name="rule-mass001"></a>MASS001 | high | Rails mass assignment — `.new` / `.create` / `.update` / `.assign_attributes` / `.update_attributes` with raw `params` (Strong Parameters `.permit(...)` stays silent) |
 | <a name="rule-perm001"></a>PERM001 | medium | World-writable file permissions — `chmod` with 0777/0666 (ordinary 0644/0755 stay silent) |
@@ -447,10 +451,12 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-dock004"></a>DOCK004 | high | Remote script piped to shell / remote `ADD` in Dockerfile |
 | <a name="rule-dock005"></a>DOCK005 | medium | `sudo` installed in the container image |
 | <a name="rule-xss007"></a>XSS007 | high | Rails `html_safe` / `raw()` bypassing output escaping |
+| <a name="rule-xss008"></a>XSS008 | high | C# `Response.Write` of unencoded user input |
 | <a name="rule-ls001"></a>LS001 | medium | Token or secret stored in `localStorage`/`sessionStorage` |
 | <a name="rule-msg001"></a>MSG001 | medium | `postMessage` with wildcard (`*`) target origin |
 | <a name="rule-pprof001"></a>PPROF001 | medium | Go `net/http/pprof` debug endpoints exposed |
 | <a name="rule-extract001"></a>EXTRACT001 | medium | Archive `extractall` without a path-traversal filter |
+
 
 Each finding carries: rule id, severity, `file:line`, code snippet, taint
 path (when tracked), *why it matters*, and a *fix suggestion*.
@@ -462,7 +468,8 @@ Loophole performs lightweight intra-file taint analysis:
 1. **Sources** — assignments from `req.query` / `req.body` / `req.params`,
    `ctx.query` / `ctx.request.body` (Koa), `request.query` / `request.body`
    (Fastify), `request.args` / `request.form`, `$_GET` / `$_POST` /
-   `$_REQUEST` / `$_COOKIE`, `r.URL.Query()`, `os.Args`, Ruby `params` / `cookies` / `request.body`, and friends mark a
+   `$_REQUEST` / `$_COOKIE`, `r.URL.Query()`, `os.Args`, Ruby `params` / `cookies` / `request.body`, C# `Request.Query` / `Request.Form` /
+   `Request.Headers` / `HttpContext.Request` / `Console.ReadLine` / `args`, and friends mark a
    variable tainted. Go also covers the frameworks real services use: gin
    (`c.Query()` / `c.Param()` / `c.PostForm()` / `c.GetHeader()`), chi
    (`chi.URLParam()`), gorilla/mux (`mux.Vars()`), plus `r.Header.Get()`,
@@ -786,7 +793,7 @@ loophole/
 ├── README.md
 └── tests/
     ├── selftest.py        # python3 tests/selftest.py
-    └── fixtures/          # 35 fixtures (18 vulnerable + 17 clean)
+    └── fixtures/          # 36 fixtures (18 vulnerable + 18 clean)
 ```
 
 ## Contributing

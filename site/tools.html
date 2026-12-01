@@ -4,16 +4,16 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>All 61 Security Checks — Loophole</title>
-<meta name="description" content="All 61 Loophole security checks in plain English — secrets, injection, XSS, uploads, sessions and encryption across JavaScript, Python, Go and PHP.">
+<meta name="description" content="All 96 Loophole security checks in plain English — secrets, injection, XSS, uploads, sessions and encryption across JavaScript, Python, Go and PHP.">
 <link rel="canonical" href="https://www.hakio.tech/tools.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Loophole">
 <meta property="og:title" content="All 61 Security Checks — Loophole">
-<meta property="og:description" content="All 61 Loophole security checks in plain English — secrets, injection, XSS, uploads, sessions and encryption across JavaScript, Python, Go and PHP.">
+<meta property="og:description" content="All 96 Loophole security checks in plain English — secrets, injection, XSS, uploads, sessions and encryption across JavaScript, Python, Go and PHP.">
 <meta property="og:url" content="https://www.hakio.tech/tools.html">
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="All 61 Security Checks — Loophole">
-<meta name="twitter:description" content="All 61 Loophole security checks in plain English — secrets, injection, XSS, uploads, sessions and encryption across JavaScript, Python, Go and PHP.">
+<meta name="twitter:description" content="All 96 Loophole security checks in plain English — secrets, injection, XSS, uploads, sessions and encryption across JavaScript, Python, Go and PHP.">
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"ItemList","name":"Loophole — All 61 Security Checks","numberOfItems":61,"itemListElement":[
 {"@type":"ListItem","position":1,"name":"SEC001 — Hardcoded API key / token / secret"},
@@ -77,6 +77,11 @@
 {"@type":"ListItem","position":59,"name":"XXE002 — XML entity expansion via libxmljs"},
 {"@type":"ListItem","position":60,"name":"XSS005 — Dynamic HTML via insertAdjacentHTML / v-html"},
 {"@type":"ListItem","position":61,"name":"DESER002 — Unsafe deserialization (jsonpickle / v8.deserialize)"}
+{"@type":"ListItem","position":62,"name":"SQLI006 — SQL injection via string building (C#)"},
+{"@type":"ListItem","position":63,"name":"CMD006 — Command injection (C#)"},
+{"@type":"ListItem","position":64,"name":"XSS008 — Unencoded Response.Write (C#)"},
+{"@type":"ListItem","position":65,"name":"DESER004 — Unsafe BinaryFormatter deserialization (C#)"},
+{"@type":"ListItem","position":66,"name":"TLS005 — TLS validation disabled via callback (C#)"}
 ]}
 </script>
 <link rel="icon" type="image/x-icon" href="https://raw.githubusercontent.com/rootsiemen/loophole/main/assets/favicon.ico">
@@ -212,7 +217,7 @@ footer{border-top:1px solid var(--line);margin-top:64px;padding:38px 0 46px;back
     <div class="sec-head"><span class="sec-num">02</span><h2>🗄️ Database Safety</h2></div>
     <p class="cat-sub">Ways a visitor can steal, change or delete your data through normal-looking forms.</p>
     <div class="tgrid">
-      <div class="tool"><div class="ic">💉</div><h3>SQL Injection</h3><p>Typed input slips into database commands — the classic way entire customer lists get stolen. Covers JavaScript, Python, Go and PHP.</p><div class="foot"><span class="pill high">HIGH</span><span class="code">SQLI001–004</span></div></div>
+      <div class="tool"><div class="ic">💉</div><h3>SQL Injection</h3><p>Typed input slips into database commands — the classic way entire customer lists get stolen. Covers JavaScript, Python, Go, PHP, Ruby and C#.</p><div class="foot"><span class="pill high">HIGH</span><span class="code">SQLI001–006</span></div></div>
       <div class="tool"><div class="ic">🍃</div><h3>NoSQL Injection</h3><p>The same trick aimed at MongoDB-style databases — login forms are the favourite target.</p><div class="foot"><span class="pill high">HIGH</span><span class="code">NOSQL001</span></div></div>
       <div class="tool"><div class="ic">📇</div><h3>LDAP Injection</h3><p>Company directory lookups built from typed input can be twisted to bypass logins.</p><div class="foot"><span class="pill high">HIGH</span><span class="code">LDAP001</span></div></div>
     </div>
@@ -222,8 +227,8 @@ footer{border-top:1px solid var(--line);margin-top:64px;padding:38px 0 46px;back
     <div class="sec-head"><span class="sec-num">03</span><h2>🚪 Hackers' Entry Points</h2></div>
     <p class="cat-sub">Code that lets a visitor run things on your site or server they should never touch.</p>
     <div class="tgrid">
-      <div class="tool"><div class="ic">🖥️</div><h3>Cross-Site Scripting (XSS)</h3><p>Comments and reviews shown without cleaning, so attackers can hide scripts in them. Four patterns covered.</p><div class="foot"><span class="pill high">HIGH</span><span class="code">XSS001–004</span></div></div>
-      <div class="tool"><div class="ic">⌨️</div><h3>Command Injection</h3><p>Visitor input turned into server commands — the attacker ends up driving your machine.</p><div class="foot"><span class="pill crit">CRITICAL</span><span class="code">CMD001–004</span></div></div>
+      <div class="tool"><div class="ic">🖥️</div><h3>Cross-Site Scripting (XSS)</h3><p>Comments and reviews shown without cleaning, so attackers can hide scripts in them. Six patterns covered, including C# Response.Write.</p><div class="foot"><span class="pill high">HIGH</span><span class="code">XSS001–004, XSS008</span></div></div>
+      <div class="tool"><div class="ic">⌨️</div><h3>Command Injection</h3><p>Visitor input turned into server commands — the attacker ends up driving your machine. C# Process.Start included.</p><div class="foot"><span class="pill crit">CRITICAL</span><span class="code">CMD001–004, CMD006</span></div></div>
       <div class="tool"><div class="ic">🧨</div><h3>Code Injection (eval)</h3><p>eval() and friends running text as code — if any of that text comes from a visitor, game over.</p><div class="foot"><span class="pill crit">CRITICAL</span><span class="code">EVAL001–002</span></div></div>
       <div class="tool"><div class="ic">📡</div><h3>Server-Side Request Forgery</h3><p>Your server tricked into calling internal addresses it should never reveal or reach.</p><div class="foot"><span class="pill high">HIGH</span><span class="code">SSRF001</span></div></div>
       <div class="tool"><div class="ic">🧬</div><h3>Prototype Pollution</h3><p>A JavaScript flaw where attackers quietly rewrite how your whole app behaves.</p><div class="foot"><span class="pill high">HIGH</span><span class="code">PROTO001</span></div></div>
@@ -243,7 +248,7 @@ footer{border-top:1px solid var(--line);margin-top:64px;padding:38px 0 46px;back
       <div class="tool"><div class="ic">🗂️</div><h3>Path Traversal</h3><p>Tricks like "../" that let visitors read files outside the folder they were allowed into.</p><div class="foot"><span class="pill high">HIGH</span><span class="code">PATH001–002</span></div></div>
       <div class="tool"><div class="ic">🤐</div><h3>Zip Slip</h3><p>A booby-trapped ZIP that writes files anywhere on your server when opened.</p><div class="foot"><span class="pill high">HIGH</span><span class="code">ZIP001</span></div></div>
       <div class="tool"><div class="ic">📤</div><h3>Unsafe File Uploads</h3><p>Upload boxes that never check what kind of file arrived — a favourite break-in route.</p><div class="foot"><span class="pill high">HIGH</span><span class="code">UPL001</span></div></div>
-      <div class="tool"><div class="ic">📦</div><h3>Unsafe Deserialization</h3><p>Saved-data formats (pickle, unserialize) that execute whatever an attacker packed inside.</p><div class="foot"><span class="pill high">HIGH</span><span class="code">DESER001</span></div></div>
+      <div class="tool"><div class="ic">📦</div><h3>Unsafe Deserialization</h3><p>Saved-data formats (pickle, unserialize, C# BinaryFormatter) that execute whatever an attacker packed inside.</p><div class="foot"><span class="pill high">HIGH</span><span class="code">DESER001, DESER004</span></div></div>
       <div class="tool"><div class="ic">🧳</div><h3>Unsafe Deserialization (jsonpickle / v8)<span class="new">NEW</span></h3><p>jsonpickle.decode and v8.deserialize rebuild objects from attacker data — code execution hiding in a saved file.</p><div class="foot"><span class="pill high">HIGH</span><span class="code">DESER002</span></div></div>
     </div>
   </section>
@@ -280,13 +285,13 @@ footer{border-top:1px solid var(--line);margin-top:64px;padding:38px 0 46px;back
       <div class="tool"><div class="ic">📶</div><h3>Outdated TLS Versions</h3><p>Old connection protocols (TLS 1.0/1.1) that browsers and attackers both left behind.</p><div class="foot"><span class="pill med">MEDIUM</span><span class="code">TLS002</span></div></div>
       <div class="tool"><div class="ic">🎰</div><h3>Predictable Random Values</h3><p>"Random" codes and tokens an attacker can guess — session IDs, reset links, OTPs.</p><div class="foot"><span class="pill med">MEDIUM</span><span class="code">RAND001–003</span></div></div>
       <div class="tool"><div class="ic">🔢</div><h3>Weak PHP Random for Tokens<span class="new">NEW</span></h3><p>PHP rand(), mt_rand() and uniqid() are predictable — fine for shuffling a list, fatal for tokens and OTPs.</p><div class="foot"><span class="pill med">MEDIUM</span><span class="code">RAND004</span></div></div>
-      <div class="tool"><div class="ic">🛑</div><h3>TLS Validation Off (CERT_NONE)<span class="new">NEW</span></h3><p>Certificate checks disabled at the SSL layer — ssl.CERT_NONE, unverified contexts, or NODE_TLS_REJECT_UNAUTHORIZED=0 — let a fake server in.</p><div class="foot"><span class="pill high">HIGH</span><span class="code">TLS003</span></div></div>
+      <div class="tool"><div class="ic">🛑</div><h3>TLS Validation Off (CERT_NONE)<span class="new">NEW</span></h3><p>Certificate checks disabled at the SSL layer — ssl.CERT_NONE, unverified contexts, NODE_TLS_REJECT_UNAUTHORIZED=0, or a C# validation callback returning true — let a fake server in.</p><div class="foot"><span class="pill high">HIGH</span><span class="code">TLS003, TLS005</span></div></div>
     </div>
   </section>
 
   <section data-cat="runtime" id="server-guard">
     <div class="sec-head"><span class="sec-num">07</span><h2>🖥️ Runtime Protection</h2></div>
-    <p class="cat-sub">The 61 checks above scan your code before it ships. <strong style="color:var(--text)">Loophole Server Guard</strong> is the other half — a runtime tool that watches the server while it runs, and rings the alarm the moment someone comes probing.</p>
+    <p class="cat-sub">The 96 checks above scan your code before it ships. <strong style="color:var(--text)">Loophole Server Guard</strong> is the other half — a runtime tool that watches the server while it runs, and rings the alarm the moment someone comes probing.</p>
     <div class="tgrid">
       <div class="tool" style="grid-column:1/-1">
         <div class="ic">🛡️</div>
@@ -306,7 +311,7 @@ python3 sitealarm.py --config sitealarm.json run
 
 <span style="color:#5b6b80"># live dashboard — top attackers, active bans, incidents</span>
 python3 sitealarm.py dashboard</pre>
-        <p style="margin-top:14px">And because it's Loophole: Server Guard also runs Loophole's own 61 code checks against the server's code on a schedule. New critical or high findings raise the same alarm and the same alerts — so <strong style="color:var(--text)">code holes and live attacks show up in one dashboard</strong>. Pure Python 3 standard library, zero dependencies — same rule as the scanner.</p>
+        <p style="margin-top:14px">And because it's Loophole: Server Guard also runs Loophole's own 96 code checks against the server's code on a schedule. New critical or high findings raise the same alarm and the same alerts — so <strong style="color:var(--text)">code holes and live attacks show up in one dashboard</strong>. Pure Python 3 standard library, zero dependencies — same rule as the scanner.</p>
         <div class="foot"><span class="pill med">RUNTIME</span><span class="code">SERVER GUARD · ZERO DEPENDENCIES</span></div>
       </div>
     </div>
