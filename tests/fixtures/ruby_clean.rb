@@ -32,6 +32,18 @@ Digest::SHA256.hexdigest(password) # safe: SHA-256 is not in CRY001's list
 Digest::MD5.hexdigest(File.read('logo.png')) # safe: checksum of non-secret data
 otp = SecureRandom.random_number(1_000_000)
 
+begin
+  File.write("audit.log", entry)
+rescue IOError => e # safe: the error is logged
+  Rails.logger.warn("audit write failed: #{e.message}")
+end
+begin
+  charge.capture!
+rescue Stripe::CardError # safe: re-raised
+  raise
+end
+retries = Integer(ENV.fetch("RETRIES", "3")) rescue 3 # safe: a real fallback value
+
 # a dice roll for the game
 dice = rand(1..6)
 

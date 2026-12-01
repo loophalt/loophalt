@@ -5628,7 +5628,8 @@ _JS_EMPTY_CATCH = re.compile(
 
 
 def rule_EXC001(ctx):
-    """Exception silently swallowed: Python except: pass, JS empty catch."""
+    """Exception silently swallowed: Python except: pass, JS empty catch,
+    Ruby empty rescue / `rescue nil`."""
     out = []
     lines = ctx.lines
     if ctx.lang == "js":
@@ -5654,6 +5655,8 @@ def rule_EXC001(ctx):
                 "Handle the error, rethrow it, or at minimum log it with "
                 "enough context to debug later."))
         return out
+    if ctx.lang == "rb":
+        return _rb_exc001(ctx)
     for i, line in enumerate(lines, 1):
         m = re.match(r"\s*except\b[^:]*:\s*(pass)?\s*$", line)
         if not m:
@@ -5677,6 +5680,60 @@ def rule_EXC001(ctx):
                 "B110 try/except/pass).",
                 "Handle the error, re-raise it, or at minimum log it "
                 "with enough context to debug later."))
+    return out
+
+
+# A `rescue` clause on its own line: bare, with exception classes, with
+# `=> e`, or with a trailing `then`. The modifier form (`x rescue nil`)
+# has code before the keyword and is matched separately.
+_RB_RESCUE_CLAUSE = re.compile(
+    r"^\s*rescue\b(?:\s+[A-Z][\w:]*(?:\s*,\s*[A-Z][\w:]*)*)?"
+    r"(?:\s*=>\s*@{0,2}[a-z_]\w*)?(?:\s+then)?\s*$")
+# Keywords that close a rescue body. Reaching one of them first means
+# the clause body held nothing but blank lines and comments.
+_RB_RESCUE_BODY_END = re.compile(r"^\s*(?:end|ensure|else|rescue)\b")
+_RB_RESCUE_MODIFIER = re.compile(
+    r"\S\s+(?P<kw>rescue)\s+(?P<value>nil|false)\s*(?:$|[;)])")
+
+
+def _rb_exc001(ctx):
+    """EXC001 for Ruby: an empty rescue clause, or `expr rescue nil`."""
+    out = []
+    if ctx._rb_code_lines is None:
+        ctx._rb_code_lines = [_code_line(l, "rb") for l in ctx.lines]
+    code_lines = ctx._rb_code_lines
+    for i, code in enumerate(code_lines, 1):
+        if _RB_RESCUE_CLAUSE.match(code):
+            body_empty = False
+            for nxt in code_lines[i:]:
+                if not nxt.strip():
+                    continue
+                body_empty = bool(_RB_RESCUE_BODY_END.match(nxt))
+                break
+            if body_empty:
+                out.append(ctx.hit(
+                    "EXC001", "medium",
+                    "Exception silently swallowed (empty rescue)", i,
+                    "A rescue clause with an empty body hides bugs, "
+                    "failed writes and security errors alike — the "
+                    "program continues as if the operation succeeded.",
+                    "Handle the error, re-raise it, or at minimum log "
+                    "it with enough context to debug later."))
+            continue
+        for m in _RB_RESCUE_MODIFIER.finditer(code):
+            if _in_string(code, m.start("kw")):
+                continue
+            out.append(ctx.hit(
+                "EXC001", "medium",
+                f"Exception silently swallowed (rescue {m.group('value')})",
+                i,
+                f"The `rescue {m.group('value')}` modifier discards every "
+                "StandardError raised by the expression, including "
+                "security and I/O errors, and leaves no trace of the "
+                "failure.",
+                "Rescue the specific exception you expect, and log or "
+                "handle it; let anything else propagate."))
+            break
     return out
 
 
@@ -6011,7 +6068,7 @@ RULES = [
     ("BIND001", ("js", "py", "go", "php", "rb"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb"), rule_SSH001),
     ("TIMEOUT001", ("py",), rule_TIMEOUT001),
-    ("EXC001", ("py", "js"), rule_EXC001),
+    ("EXC001", ("py", "js", "rb"), rule_EXC001),
     ("ASSERT001", ("py",), rule_ASSERT001),
     ("CLEAR001", ("js", "py", "go", "php"), rule_CLEAR001),
     ("DOCK001", ("docker",), rule_DOCK001),

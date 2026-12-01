@@ -45,6 +45,13 @@ safe_token = SecureRandom.hex(32) # safe: SecureRandom
 Digest::MD5.hexdigest(password) # CRY001 (MD5 password hash)
 Digest::SHA1.hexdigest(password) # CRY002 (SHA-1 password hash)
 
+begin
+  File.write("audit.log", entry)
+rescue # EXC001 (empty rescue, comment-only body)
+  # ignored
+end
+count = Integer(raw_count) rescue nil # EXC001 (rescue nil modifier)
+
 @user = User.new(params[:user]) # MASS001 (raw params)
 @account.update(params[:account]) # MASS001
 User.create(params[:user]) # MASS001

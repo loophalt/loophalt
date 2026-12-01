@@ -270,7 +270,7 @@ EXPECTED = {
     "v2_vuln.php": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
                     "CMP001", "RAND004"},
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
-    "ruby_vuln.rb": {"CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
+    "ruby_vuln.rb": {"CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001", "EXC001",
                      "REDIR001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005"},
 }
@@ -4615,6 +4615,45 @@ class TestCWE(unittest.TestCase):
         findings = self._scan_source(code, ".js")
         lines = sorted(f["line"] for f in findings if f["rule_id"] == "EXC001")
         self.assertEqual(lines, [1, 2, 3, 6, 7, 8, 14, 15, 16])
+
+    def test_exc001_ruby_lines(self):
+        """Issue #307: each Ruby rescue shape is checked on its own line,
+        so one pattern breaking can't hide behind another."""
+        code = (
+            "begin\n"                                        # 1
+            "  a\n"                                          # 2
+            "rescue\n"                                       # 3 flag: empty
+            "end\n"                                          # 4
+            "begin\n"                                        # 5
+            "  a\n"                                          # 6
+            "rescue => e # nothing to do\n"                  # 7 flag: comment only
+            "  # really nothing\n"                           # 8
+            "\n"                                             # 9
+            "ensure\n"                                       # 10
+            "  close\n"                                      # 11
+            "end\n"                                          # 12
+            "begin\n"                                        # 13
+            "  a\n"                                          # 14
+            "rescue IOError, Errno::ENOENT\n"                # 15 flag: falls into next clause
+            "rescue StandardError => e\n"                    # 16 clean: logs
+            "  logger.error(e.message)\n"                    # 17
+            "end\n"                                          # 18
+            "def load\n"                                     # 19
+            "  read\n"                                       # 20
+            "rescue Errno::ENOENT\n"                         # 21 clean: re-raises
+            "  raise\n"                                      # 22
+            "end\n"                                          # 23
+            "n = Integer(s) rescue nil\n"                    # 24 flag
+            "ok = save rescue false\n"                       # 25 flag
+            "foo(bar rescue nil)\n"                          # 26 flag
+            "n = Integer(s) rescue 0\n"                      # 27 clean: fallback
+            "msg = 'try x rescue nil; then'\n"               # 28 clean: string
+            "# y = z rescue nil\n"                           # 29 clean: comment
+            "x = y rescue nil_value\n"                       # 30 clean: not nil
+        )
+        findings = self._scan_source(code, ".rb")
+        lines = sorted(f["line"] for f in findings if f["rule_id"] == "EXC001")
+        self.assertEqual(lines, [3, 7, 15, 24, 25, 26])
 
     def test_cookie001_per_finding_cwe(self):
         """Bot review on PR #112: COOKIE001 must report CWE-614 for
