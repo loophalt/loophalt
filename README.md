@@ -148,8 +148,9 @@ so the exit code does not depend on path order.
 ## Docker
 
 No local Python needed — scan from the container image instead.
-The image is `python:3.12-slim`, contains only `loophalt.py`
-(stdlib only, no extra dependencies), and runs as a non-root user.
+The image is `python:3.12-slim`, contains only the `loophalt.py` shim and
+the `loophalt/` package (stdlib only, no extra dependencies), and runs as
+a non-root user.
 
 ```bash
 docker build -t loophalt .
@@ -793,12 +794,18 @@ loophalt:
 
 ```
 loophalt/
-├── loophalt.py            # the scanner (single file, stdlib only)
+├── loophalt.py            # thin shim: re-exports the package and runs it
+├── loophalt/              # the scanner (stdlib only)
+│   ├── __init__.py        # public surface: main, RULES, Finding, ...
+│   ├── config.py          # version, languages, config files
+│   ├── engine.py          # language detection, taint tracking, scanning
+│   ├── rules.py           # the 99 rule implementations + RULES registry
+│   ├── reports.py         # terminal/JSON/SARIF/HTML/JUnit/GitLab output
+│   └── cli.py             # argument parsing and main()
 ├── completions/           # shell completions for bash and zsh
 │   ├── loophalt.bash
 │   └── _loophalt
 ├── Dockerfile               # container image: python:3.12-slim, non-root, stdlib only
-├── loophalt                # shell wrapper: loophalt scan <path>
 ├── README.md
 └── tests/
     ├── selftest.py        # python3 tests/selftest.py
@@ -807,7 +814,7 @@ loophalt/
 
 ## Contributing
 
-1. New rules go in `loophalt.py`: write a `rule_XXXnnn(ctx)` function
+1. New rules go in `loophalt/rules.py`: write a `rule_XXXnnn(ctx)` function
    returning a list of findings, register it in `RULES` with its languages.
 2. Add a vulnerable fixture *and* a clean counterpart under
    `tests/fixtures/` — the clean one must produce **zero** findings.
