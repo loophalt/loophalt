@@ -130,6 +130,14 @@ func serveSecure() {
 	log.Fatal(http.ListenAndServe(":8080", securityHeaders(http.DefaultServeMux)))
 }
 
+// --- Issue #75: JWT001-safe Go counterparts ---
+func parseTokenVerified(t string, keyFunc jwt.Keyfunc) {
+	_, _ = jwt.ParseWithClaims(t, jwt.MapClaims{}, keyFunc, jwt.WithValidMethods([]string{"HS256"})) // JWT001-safe
+	_, _ = jwt.Parse(t, keyFunc) // JWT001-safe: real key function
+	_, _ = jwt.ParseWithClaims( // JWT001-safe: real key function, multi-line call
+		t, jwt.MapClaims{}, keyFunc)
+}
+
 // --- Issue #167: JWT002-safe Go counterparts ---
 func parseTokenSafe(t string, claims jwt.Claims, keyFunc jwt.Keyfunc) {
 	_, _ = jwt.ParseWithClaims(t, claims, keyFunc, jwt.WithValidMethods([]string{"HS256"})) // JWT002-safe
