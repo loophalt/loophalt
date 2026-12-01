@@ -20,6 +20,7 @@ import (
 	"regexp"
 	texttemplate "text/template"
 
+	"github.com/go-ldap/ldap/v3"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -215,4 +216,13 @@ func handleVarSQL(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("id")
 	query := "SELECT * FROM items WHERE id = " + id
 	db.Query(query) // SQLI003 concat via variable
+}
+
+// --- Issue #84: LDAP001 Go port ---
+func searchUser(w http.ResponseWriter, r *http.Request, conn *ldap.Conn) {
+	username := r.URL.Query().Get("u") // tainted
+	filter := fmt.Sprintf("(uid=%s)", username)
+	req, _ := ldap.NewSearchRequest("dc=example,dc=com", ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false, filter, []string{"dn"}, nil) // LDAP001
+	_, _ = conn.Search(req)
+	_ = req
 }

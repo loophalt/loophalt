@@ -5338,6 +5338,7 @@ _LDAP_SINKS = {
     "js": r"\.search\s*\(",
     "py": r"\.(search_s|search_ext_s|search|search_ext)\s*\(",
     "php": r"\bldap_search\s*\(|\bldap_list\s*\(|\bldap_read\s*\(",
+    "go": r"\bNewSearchRequest\s*\(",
 }
 
 # A bare ".search(" only counts as an LDAP sink when the file actually
@@ -5348,6 +5349,43 @@ _LDAP_GATE = re.compile(
     re.MULTILINE)
 
 
+# go-ldap is imported as github.com/go-ldap/ldap[/v3]; a NewSearchRequest
+# in a file without that import is some other package's constructor.
+_LDAP_GO_GATE = re.compile(r"go-ldap/ldap")
+
+
+def _ldap_filter_escaped(filt, lines):
+    """True when a Go LDAP filter value was built with ldap.EscapeFilter.
+
+    Covers the escaper inline in the filter expression, in the assignment
+    that built a filter variable, and one hop further (a variable the
+    Sprintf call interpolates that was itself assigned from EscapeFilter).
+    String literals are stripped before collecting identifiers, so a
+    literal like "(uid=%s)" cannot pull in unrelated names.
+    """
+    if "EscapeFilter" in filt:
+        return True
+    names = set(re.findall(r"[A-Za-z_]\w*", filt))
+    for _hop in range(2):
+        found = set()
+        for line in lines:
+            code = _code_line(line, "go")
+            for name in names:
+                m = re.search(r"(?<![\w.])" + re.escape(name) +
+                              r"\s*:?=\s*(.+)", code)
+                if not m:
+                    continue
+                rhs = m.group(1)
+                if "EscapeFilter" in rhs:
+                    return True
+                found.update(re.findall(
+                    r"[A-Za-z_]\w*", _STR_LIT.sub("", rhs)))
+        if not found - names:
+            break
+        names |= found
+    return False
+
+
 def rule_LDAP001(ctx):
     """LDAP filter/DN built from unescaped user input."""
     out = []
@@ -5355,6 +5393,7 @@ def rule_LDAP001(ctx):
     if not sink:
         return out
     gated = _LDAP_GATE.search("\n".join(ctx.lines)) is not None
+    go_gated = _LDAP_GO_GATE.search("\n".join(ctx.lines)) is not None
     for i, line in enumerate(ctx.lines, 1):
         m = re.search(sink, line)
         if not m:
@@ -5362,6 +5401,42 @@ def rule_LDAP001(ctx):
         if ctx.lang in ("js", "py") and not gated \
                 and not re.search(r"search_(s|ext)\s*\(", line):
             continue  # generic .search( without any LDAP library in play
+        if ctx.lang == "go":
+            if not go_gated:
+                continue  # NewSearchRequest without a go-ldap import
+            # NewSearchRequest(baseDN, scope, deref, sizeLimit, timeout,
+            # typesOnly, filter, attributes, controls): the filter is
+            # the 7th argument.
+            args = call_args(line, r"NewSearchRequest")
+            if args is None:
+                continue
+            parts = _split_top_level_args(args)
+            if len(parts) < 7:
+                continue  # cannot identify the filter argument
+            filt = parts[6].strip()
+            if is_string_literal(filt):
+                continue  # static filter: safe
+            if _ldap_filter_escaped(filt, ctx.lines):
+                continue  # ldap.EscapeFilter applied: safe
+            taint_var, taint_src = ctx.flow(filt, i)
+            dynamic = (taint_var or taint_src
+                       or "fmt.Sprintf" in filt
+                       or re.search(r'"\s*\+\s*|\+\s*"', filt) is not None
+                       or filt in ctx.formatted_at(i))
+            if dynamic:
+                out.append(ctx.hit(
+                    "LDAP001", "high",
+                    "LDAP injection via unescaped input",
+                    i,
+                    "Building LDAP filters from raw input lets attackers "
+                    "inject wildcards and boolean clauses ((|(uid=*))) to "
+                    "enumerate the directory or bypass authentication.",
+                    "Escape filter values with ldap.EscapeFilter (RFC 4515 "
+                    "escaping) and DN components; never concat raw input "
+                    "into a filter.",
+                    taint=_taint_note(taint_var, taint_src,
+                                      "NewSearchRequest")))
+            continue
         region = line[m.start():]
         if ctx.lang == "js":
             region = line
@@ -7218,7 +7293,7 @@ RULES = [
     ("TLS002", ("js", "py", "go", "php"), rule_TLS002),
     ("CRY005", ("js", "py", "php", "go"), rule_CRY005),
     ("LOG001", ("js", "py", "go", "php"), rule_LOG001),
-    ("LDAP001", ("js", "py", "php"), rule_LDAP001),
+    ("LDAP001", ("js", "py", "php", "go"), rule_LDAP001),
     ("HDR001", ("js", "py", "go"), rule_HDR001),
     ("SSTI001", ("js", "py", "go", "php"), rule_SSTI001),
     ("COOKIE001", ("js", "py", "php"), rule_COOKIE001),

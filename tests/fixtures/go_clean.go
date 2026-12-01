@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/go-ldap/ldap/v3"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -188,4 +189,20 @@ func parseVerified(t string, claims jwt.Claims, key []byte) {
 	}
 	_, _ = jwt.ParseWithClaims(t, claims, keyFunc) // JWT001-safe: real key func
 	_, _ = jwt.Parse(t, keyFunc) // JWT001-safe: real key func
+}
+
+// --- Issue #84: LDAP001-safe Go counterparts ---
+func searchUserSafe(w http.ResponseWriter, r *http.Request, conn *ldap.Conn) {
+	username := r.URL.Query().Get("u") // tainted
+	safe := ldap.EscapeFilter(username)
+	filter := fmt.Sprintf("(uid=%s)", safe)
+	req, _ := ldap.NewSearchRequest("dc=example,dc=com", ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false, filter, []string{"dn"}, nil) // LDAP001-safe: escaped
+	_, _ = conn.Search(req)
+	_ = req
+}
+
+func searchUserStatic(conn *ldap.Conn) {
+	req, _ := ldap.NewSearchRequest("dc=example,dc=com", ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false, "(uid=admin)", []string{"dn"}, nil) // LDAP001-safe: static filter
+	_, _ = conn.Search(req)
+	_ = req
 }
