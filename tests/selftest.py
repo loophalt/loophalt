@@ -396,6 +396,40 @@ class TestFixtures(unittest.TestCase):
         self.assertEqual(jwt_lines, {2, 4},
                          "only executable interpolations and command calls fire")
 
+    def test_ruby_crlf001_bot_review_cases(self):
+        # Bot-review follow-up on PR #338: concatenation, shorthand
+        # interpolation, request-header copies, compound writes,
+        # multiline/heredoc values must fire; clean concatenations,
+        # validated picks, percent literals, literal words inside
+        # interpolation, and sinks inside strings must stay silent.
+        code = (
+            'x = "clean"\n'
+            '@path = params[:path]\n'
+            'headers[\'A\'] = "prefix" + params[:x] + "suffix"\n'
+            'headers[\'B\'] = "a" + x\n'
+            'headers[\'C\'] = "a" + "b"\n'
+            'headers[\'D\'] = "Hello #{ \'params\' }"\n'
+            'headers[\'E\'] = "Hello #@path"\n'
+            'headers[\'F\'] = %w[inline attachment].include?(params[:mode]) ? \'inline\' : \'attachment\'\n'
+            'headers[\'G\'] = %(nosniff)\n'
+            'headers[\'H\'] = request.headers[\'X-Orig\']\n'
+            'headers[\'I\'] = "safe #{name}"\n'
+            'example = "headers[\'J\'] = params[:x]"\n'
+            'headers[\'K\'] ||= params[:x]\n'
+            'headers[\'L\'] += params[:x]\n'
+            'headers[\'M\'] =\n'
+            '  params[:x]\n'
+            'headers[\'N\'] = <<~NOTE\n'
+            '  Hello #{params[:name]}\n'
+            'NOTE\n'
+            'headers[\'O\'] = "prefix" + x\n'
+        )
+        findings = self._scan_source(code, ".rb")
+        crlf_lines = {f["line"] for f in findings
+                      if f["rule_id"] == "CRLF001"}
+        self.assertEqual(crlf_lines, {3, 7, 10, 13, 14, 15, 17},
+                         "only tainted header values should fire")
+
     def test_ruby_jwt002_limits_options_to_key_and_algorithm_values(self):
         code = (
             "JWT.decode(token, key, true, algorithm: 'HS256', aud: 'none')\n"
