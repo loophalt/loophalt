@@ -5926,11 +5926,23 @@ def rule_CRLF001(ctx):
             if re.search(r"\bheader\s*\(", line) \
                     and "Location:" not in line:
                 args = call_args(line, r"\bheader")
+        elif ctx.lang == "rb":
+            code = _code_line(line, "rb")  # a sink named in a comment is silent
+            m = re.search(
+                r"(?<![\w.])(?:(?:response|self)\s*\.\s*)?headers\s*\[[^\]]*\]\s*=(?!=)\s*(.+)$",
+                code)
+            if m:
+                args = m.group(1)
         if args is None:
             continue
-        if is_string_literal(args.strip().rstrip(";")):
+        if is_string_literal(args.strip().rstrip(";")) and not (
+                ctx.lang == "rb" and _rb_interp_present(args)):
             continue  # static value (e.g. a fixed CSP header): safe
         taint_var, taint_src = ctx.flow(args, i)
+        if ctx.lang == "rb" and not (taint_var or taint_src):
+            # "#{params[:x]}": flow strips string literals, so taint
+            # inside an interpolation is checked on its own.
+            taint_var, taint_src = _rb_interp_flow(ctx, args, i)
         dynamic = (taint_var or taint_src
                    or re.search(r"\+\s*['\"]|['\"]\s*\+|\.\s*\$|\$\{|"
                                 r"%\s*\(|\bf['\"]", args))
@@ -7227,7 +7239,7 @@ RULES = [
     ("TLS003", ("js", "py", "php"), rule_TLS003),
     ("TLS004", ("go",), rule_TLS004),
     ("CORS002", ("js", "py", "go", "php"), rule_CORS002),
-    ("CRLF001", ("js", "py", "php"), rule_CRLF001),
+    ("CRLF001", ("js", "py", "php", "rb"), rule_CRLF001),
     ("CMP001", ("js", "py", "go", "php"), rule_CMP001),
     ("REDIR002", ("js",), rule_REDIR002),
     ("XXE002", ("js",), rule_XXE002),
