@@ -76,6 +76,12 @@ headers['X-Frame-Options'] = 'DENY'
 response.headers['Content-Type'] = 'text/html; charset=utf-8'
 headers['X-Tag'] = 'user #1' # safe: literal with a hash, no interpolation
 # headers['X-Custom'] = params[:x] is an insecure example.
+clean_val = "fixed"
+headers['X-Clean'] = "prefix" + clean_val # safe: concatenation of literals and a clean var
+headers['X-Const'] = %w[inline attachment].include?(params[:mode]) ? 'inline' : 'attachment' # safe: validated pick of literals
+headers['X-Pct'] = %(nosniff) # safe: percent literal
+headers['X-Word'] = "Hello #{ 'params' }" # safe: literal word inside interpolation
+fake_sink = "headers['X-Fake'] = params[:x]" # safe: sink inside a string
 
 # encrypted equivalents of FTP/Telnet stay clean (CLEAR001)
 require 'net/sftp'
