@@ -2,6 +2,25 @@
 
 All notable changes to Loophalt (formerly Loophole) are documented here.
 
+## Unreleased
+
+### Changed
+
+- **[Internals]: the scanner is now a package, not a single file
+  (issue #30).** The 9,594-line `loophalt.py` is split into the
+  `loophalt/` package — `config.py` (version, languages, config files),
+  `engine.py` (language detection, taint tracking, scanning),
+  `rules.py` (the 99 rule implementations + `RULES` registry),
+  `reports.py` (terminal/JSON/SARIF/HTML/JUnit/GitLab output) and
+  `cli.py` (argument parsing, `main()`). A thin `loophalt.py` shim at
+  the root re-exports the package, so `python3 loophalt.py scan ...`,
+  the GitHub Action, the pre-commit hook and `pip install loophalt`
+  keep working unchanged, and `python3 -m loophalt` now works too.
+  Zero behaviour change: the full selftest suite passes unmodified
+  and JSON output on the fixture tree is byte-identical. The
+  `loophalt` shell launcher retired — the `loophalt/` directory took
+  its name (the `pip install` console script covers that use).
+
 ## 1.4.0 — 2026-12-01
 
 ### Renamed
