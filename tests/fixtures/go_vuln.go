@@ -208,3 +208,16 @@ func handleVarSQL(w http.ResponseWriter, r *http.Request) {
 	query := "SELECT * FROM items WHERE id = " + id
 	db.Query(query) // SQLI003 concat via variable
 }
+
+// --- Issue #76: DBG001 Go port (expvar) + PPROF001 fixture coverage ---
+// (Illustrative snippets, as with the EVAL001 line above: a real file
+// would import each debug package once, named or blank, not both.)
+import (
+	_ "expvar"         // DBG001: blank import exposes /debug/vars on the default mux
+	_ "net/http/pprof" // PPROF001: blank import exposes /debug/pprof/
+)
+
+func exposeDebugEndpoints(w http.ResponseWriter, r *http.Request) {
+	http.Handle("/debug/vars", expvar.Handler()) // DBG001: expvar handler on the public mux
+	http.HandleFunc("/debug/pprof/", pprof.Index) // PPROF001: explicit pprof handler registration
+}

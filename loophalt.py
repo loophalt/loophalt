@@ -4083,7 +4083,8 @@ def rule_DBG001(ctx):
         "js": [r"(?i)\bdebug\s*:\s*true\b"],
         "py": [r"\bapp\.run\s*\([^)]*debug\s*=\s*True",
                r"(?i)^DEBUG\s*=\s*True"],
-        "go": [],
+        "go": [r"_\s+\"expvar\"",
+               r"\bexpvar\.Handler\s*\("],
         "php": [r"ini_set\s*\(\s*['\"]display_errors['\"]\s*,\s*['\"]?1",
                 r"(?i)\bdisplay_errors\s*=\s*On"],
     }
@@ -4091,7 +4092,9 @@ def rule_DBG001(ctx):
         ctx, "DBG001", "medium", "Debug mode enabled", pats,
         "Debug mode exposes stack traces, the interactive debugger and "
         "config values to anyone who triggers an error.",
-        "Disable debug in production (env-gated config, DEBUG=False).")
+        "Disable debug in production (env-gated config, DEBUG=False; "
+        "in Go, import expvar only in debug builds or serve it on a "
+        "separate localhost-only listener).")
 
 
 def rule_ERR001(ctx):
@@ -6925,7 +6928,7 @@ RULES = [
     ("CORS001", ("js", "py", "go", "php"), rule_CORS001),
     ("JWT001", ("js", "py", "php"), rule_JWT001),
     ("TLS001", ("js", "py", "php", "rb"), rule_TLS001),
-    ("DBG001", ("js", "py", "php"), rule_DBG001),
+    ("DBG001", ("js", "py", "go", "php"), rule_DBG001),
     ("ERR001", ("js", "py", "go", "php"), rule_ERR001),
     ("PROTO001", ("js",), rule_PROTO001),
     ("DESER001", ("js", "py", "php"), rule_DESER001),
