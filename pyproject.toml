@@ -20,4 +20,5 @@ Repository = "https://github.com/rootsiemen/loophalt"
 loophalt = "loophalt:main"
 
 [tool.setuptools]
-py-modules = ["loophalt", "loophalt_mcp"]
+packages = ["loophalt"]
+py-modules = ["loophalt_mcp"]
