@@ -27,6 +27,11 @@ All notable changes to Loophole are documented here.
   against an allowlist (`ALLOWED.include?(name)`, `name.in?(…)`,
   `case name`, or a trailing `if`/`unless` guard) stay clean.
 
+- **JWT001 (Go)** — port to Go (fixes #75): `ParseUnverified()` and
+  `jwt.Parse` / `ParseWithClaims` with a `nil` key function are now
+  flagged (including multi-line calls); parsing with a real key
+  function that checks the signing method stays clean.
+
 - **Git-history scan (`--history`)** — scan every unique blob version
   across all refs instead of the working tree, so secrets that were
   committed and later removed are still caught; findings are labelled
