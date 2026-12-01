@@ -277,7 +277,7 @@ EXPECTED = {
                     "CMP001", "RAND004"},
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
     "ruby_vuln.rb": {"CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
-                     "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002"},
+                     "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "CRLF001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005"},
 }
 
@@ -342,6 +342,21 @@ class TestFixtures(unittest.TestCase):
                             self.assertNotIn(
                                 n, redir_hits,
                                 f"{name}:{n} fixed redirect must stay silent")
+                    # Each CRLF001-marked line must fire on its own line,
+                    # and literal header values must stay silent.
+                    crlf_hits = {f["line"] for f in findings
+                                 if f["rule_id"] == "CRLF001"}
+                    for n, text in enumerate(lines, 1):
+                        if "# CRLF001" in text:
+                            self.assertIn(
+                                n, crlf_hits,
+                                f"{name}:{n} marked CRLF001 but did not fire: "
+                                f"{text.strip()}")
+                        if "headers['X-Static']" in text or \
+                                "response.headers['Content-Type']" in text:
+                            self.assertNotIn(
+                                n, crlf_hits,
+                                f"{name}:{n} literal header must stay silent")
 
     def test_clean_fixtures(self):
         for name in CLEAN:
