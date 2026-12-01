@@ -70,6 +70,13 @@ URI.open('https://example.com/#{feed}') # safe: single quotes, no interpolation
 
 # Net::HTTP.get(params[:url]) in a comment must stay silent
 
+# Literal header values are safe, and a sink named only in a comment
+# must stay silent.
+headers['X-Frame-Options'] = 'DENY'
+response.headers['Content-Type'] = 'text/html; charset=utf-8'
+headers['X-Tag'] = 'user #1' # safe: literal with a hash, no interpolation
+# headers['X-Custom'] = params[:x] is an insecure example.
+
 # encrypted equivalents of FTP/Telnet stay clean (CLEAR001)
 require 'net/sftp'
 Net::SFTP.start('example.com', 'deploy') do |sftp|
