@@ -81,6 +81,15 @@ redirect_to back, notice: "Welcome back" # REDIR001 (tainted var)
 redirect_to "/users/#{params[:id]}" # REDIR001 (interpolation)
 redirect_to root_path # safe: fixed route helper
 
+# Response headers built from user input let an attacker inject whole
+# new headers or split the response (CRLF injection).
+hdr_val = params[:hdr] # tainted
+headers['X-Custom'] = hdr_val # CRLF001 (tainted var)
+headers['X-Next'] = params[:next] # CRLF001 (direct source)
+response.headers['Location'] = "https://example.com/#{params[:path]}" # CRLF001 (interpolation)
+headers['X-Static'] = 'nosniff' # safe: literal
+response.headers['Content-Type'] = 'text/html' # safe: literal
+
 require 'net/ftp'
 ftp = Net::FTP.new('ftp.example.com') # CLEAR001
 ftp.getbinaryfile('report.csv', '/tmp/report.csv')
