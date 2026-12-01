@@ -1657,6 +1657,35 @@ def _secret_value_ok(value):
 # SEC — hardcoded secrets
 # ---------------------------------------------------------------------------
 
+# Ruby reads of an environment variable name: ENV["NAME"], ENV.fetch("NAME".
+# Only the variable name is removed before matching, so a hardcoded
+# fallback on the same line (ENV["K"] || "secret", ENV.fetch("K", "secret"))
+# is still checked.
+_RB_ENV_NAME = re.compile(
+    r"\bENV\s*\[\s*['\"][^'\"]*['\"]\s*\]|\bENV\.fetch\(\s*['\"][^'\"]*['\"]")
+
+
+def _rb_without_env_names(line):
+    return _RB_ENV_NAME.sub("ENV", line)
+
+
+def _rb_secret_value_ok(pattern, line):
+    """For a Ruby line, judge the value the pattern captured (its last
+    group), not whatever quoted text ends the line, so a placeholder
+    followed by a comment or a comma is still recognised."""
+    m = re.search(pattern, _rb_without_env_names(line))
+    return m is None or _secret_value_ok(m.group(m.lastindex))
+
+
+_RB_SEC001 = (
+    r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophole: skip=SEC005
+    r"access[_-]?token|secret[_-]?key|client[_-]?secret)['\"]?\]?\s*"
+    r"(?:=>|\|\|=|=|:)\s*['\"]([^'\"\s]{12,})['\"]")
+_RB_SEC002 = (
+    r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])['\"]?\]?\s*"
+    r"(?:=>|\|\|=|=|:)\s*['\"]([^'\"\s]{4,})['\"]")
+
+
 def rule_SEC001(ctx):
     """Hardcoded API key / token / secret."""
     pats = {
@@ -1672,9 +1701,15 @@ def rule_SEC001(ctx):
         "php": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophole: skip=SEC005
                 r"access[_-]?token|secret[_-]?key|client[_-]?secret)\s*=>?\s*"
                 r"['\"]([^'\"\s]{12,})['\"]"],
+        # Ruby: `api_key = "..."`, `API_KEY = "..."`, `api_key ||= "..."`,
+        # `api_key: "..."`, `:api_key => "..."`, `"api_key" => "..."` and
+        # `config[:api_key] = "..."`.
+        "rb": [_RB_SEC001],
     }
 
     def exclude(line):
+        if ctx.lang == "rb":
+            return not _rb_secret_value_ok(_RB_SEC001, line)
         if re.search(r"(?i)(process\.env|os\.environ|getenv|getenv\s*\()", line):
             return True
         m = re.search(r"['\"]([^'\"]+)['\"]\s*$", line)
@@ -1697,9 +1732,12 @@ def rule_SEC002(ctx):
         "py": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*=\s*['\"]([^'\"\s]{4,})['\"]"],
         "go": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*[:=]\s*\"([^\"]{4,})\""],
         "php": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*=>?\s*['\"]([^'\"\s]{4,})['\"]"],
+        "rb": [_RB_SEC002],
     }
 
     def exclude(line):
+        if ctx.lang == "rb":
+            return not _rb_secret_value_ok(_RB_SEC002, line)
         if re.search(r"(?i)(process\.env|os\.environ|getenv|getpass|prompt\s*\()", line):
             return True
         m = re.search(r"['\"]([^'\"]+)['\"]", line)
@@ -1717,7 +1755,7 @@ def rule_SEC002(ctx):
 def rule_SEC003(ctx):
     """Private key material committed to source."""
     pats = {lang: [r"-----BEGIN (?:RSA )?PRIVATE KEY-----"]
-            for lang in ("js", "py", "go", "php")}
+            for lang in ("js", "py", "go", "php", "rb")}
     return regex_rule(
         ctx, "SEC003", "critical", "Private key in source code", pats,
         "A committed private key is a fully compromised identity. Cloning "
@@ -1730,7 +1768,7 @@ def rule_SEC003(ctx):
 def rule_SEC004(ctx):
     """AWS access key ID."""
     pats = {lang: [r"\bAKIA[0-9A-Z]{16}\b"]
-            for lang in ("js", "py", "go", "php")}
+            for lang in ("js", "py", "go", "php", "rb")}
     return regex_rule(
         ctx, "SEC004", "high", "Hardcoded AWS access key ID", pats,
         "AWS keys in code get harvested by scanners within minutes of a "
@@ -1748,6 +1786,7 @@ def rule_SEC005(ctx):
         "py": re.compile(r"['\"]([^'\"\s]{20,})['\"]"),
         "go": re.compile(r"\"([^\"]{20,})\""),
         "php": re.compile(r"['\"]([^'\"\s]{20,})['\"]"),
+        "rb": re.compile(r"['\"]([^'\"\s]{20,})['\"]"),
     }
     # don't double-report lines already caught by SEC001/SEC002
     findings = []
@@ -1757,6 +1796,8 @@ def rule_SEC005(ctx):
             continue
         if re.search(r"(?i)(process\.env|os\.environ|getenv|getpass)", line):
             continue
+        if ctx.lang == "rb":
+            line = _rb_without_env_names(line)
         m = lit.search(line)
         if not m:
             continue
@@ -5934,11 +5975,11 @@ def rule_EXTRACT001(ctx):
 
 RULES = [
     # id,       languages,        check function
-    ("SEC001", ("js", "py", "go", "php"), rule_SEC001),
-    ("SEC002", ("js", "py", "go", "php"), rule_SEC002),
-    ("SEC003", ("js", "py", "go", "php"), rule_SEC003),
-    ("SEC004", ("js", "py", "go", "php"), rule_SEC004),
-    ("SEC005", ("js", "py", "go", "php"), rule_SEC005),
+    ("SEC001", ("js", "py", "go", "php", "rb"), rule_SEC001),
+    ("SEC002", ("js", "py", "go", "php", "rb"), rule_SEC002),
+    ("SEC003", ("js", "py", "go", "php", "rb"), rule_SEC003),
+    ("SEC004", ("js", "py", "go", "php", "rb"), rule_SEC004),
+    ("SEC005", ("js", "py", "go", "php", "rb"), rule_SEC005),
     ("SQLI001", ("js",), _sqli_js),
     ("SQLI002", ("py",), _sqli_py),
     ("SQLI003", ("go",), _sqli_go),

@@ -271,7 +271,8 @@ EXPECTED = {
                     "CMP001", "RAND004"},
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
     "ruby_vuln.rb": {"CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
-                     "REDIR001"},
+                     "REDIR001", "SEC001", "SEC002", "SEC003", "SEC004",
+                     "SEC005"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005"},
 }
 
@@ -4615,6 +4616,36 @@ class TestCWE(unittest.TestCase):
         findings = self._scan_source(code, ".js")
         lines = sorted(f["line"] for f in findings if f["rule_id"] == "EXC001")
         self.assertEqual(lines, [1, 2, 3, 6, 7, 8, 14, 15, 16])
+
+    def test_sec_rules_ruby_lines(self):
+        """Ruby SEC001-SEC005, line by line (bot review on PR #312): each
+        assignment shape on its own line, ENV reads stay clean, and a
+        hardcoded fallback next to an ENV read is still flagged."""
+        code = (
+            'API_KEY = "sk-live-9f2k4m7q8w3e5r6t7y2u9i4o6p1"\n'              # 1 SEC001  # loophole: skip=SEC001,SEC005
+            'opts = { :client_secret => "cs-live-8d7f6g5h4j3k2l1m0n9b" }\n'  # 2 SEC001  # loophole: skip=SEC005
+            'opts = { "api_key" => "ak-live-7h6g5f4d3s2a1q0w9e" }\n'         # 3 SEC001
+            'config[:auth_token] = "tk-live-5r4e3w2q1a0s9d8f"\n'             # 4 SEC001
+            '@api_key ||= "ak-live-3e4r5t6y7u8i9o0p1a"\n'                    # 5 SEC001
+            'DB_PASSWORD = "s3cr3t-p@ssw0rd-2024"\n'                         # 6 SEC002  # loophole: skip=SEC002
+            'smtp = { password: "s3cr3t-p@ssw0rd-2024" }\n'                  # 7 SEC002
+            'config[:password] = "hunter2-hunter2"\n'                        # 8 SEC002
+            'api_key = ENV["API_KEY"] || "Zx9kQ2mV7pL4tR8wB3nF6yH1cJ5dG0sA"\n'    # 9 SEC005 only  # loophole: skip=SEC005
+            'api_key = ENV["API_KEY"]\n'                                     # 10 clean
+            'secret_key = ENV.fetch("PAYMENTS_CLIENT_SECRET_KEY_NAME")\n'    # 11 clean
+            'api_secret = "your-api-secret-goes-here" # placeholder\n'       # 12 clean  # loophole: skip=SEC001
+            'smtp = { password: "changeme", port: 25 }\n'                    # 13 clean
+        )
+        findings = self._scan_source(code, ".rb")
+        by_rule = {}
+        for f in findings:
+            by_rule.setdefault(f["rule_id"], []).append(f["line"])
+        self.assertEqual(sorted(by_rule.get("SEC001", [])), [1, 2, 3, 4, 5])
+        self.assertEqual(sorted(by_rule.get("SEC002", [])), [6, 7, 8])
+        self.assertIn(9, by_rule.get("SEC005", []))
+        flagged = {line for lines in by_rule.values() for line in lines}
+        self.assertFalse(flagged & {10, 11, 12, 13},
+                         f"clean lines flagged: {by_rule}")
 
     def test_cookie001_per_finding_cwe(self):
         """Bot review on PR #112: COOKIE001 must report CWE-614 for

@@ -27,11 +27,11 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 
 | Rule | CWE | Languages |
 | --- | --- | --- |
-| SEC001 | CWE-798 | js,py,go,php |
-| SEC002 | CWE-798 | js,py,go,php |
-| SEC003 | CWE-321 | js,py,go,php |
-| SEC004 | CWE-798 | js,py,go,php |
-| SEC005 | CWE-798 | js,py,go,php |
+| SEC001 | CWE-798 | js,py,go,php,rb |
+| SEC002 | CWE-798 | js,py,go,php,rb |
+| SEC003 | CWE-321 | js,py,go,php,rb |
+| SEC004 | CWE-798 | js,py,go,php,rb |
+| SEC005 | CWE-798 | js,py,go,php,rb |
 | SQLI001 | CWE-89 | js |
 | SQLI002 | CWE-89 | py |
 | SQLI003 | CWE-89 | go |

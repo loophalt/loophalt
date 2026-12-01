@@ -69,3 +69,11 @@ back = params[:back] # tainted
 redirect_to back, notice: "Welcome back" # REDIR001 (tainted var)
 redirect_to "/users/#{params[:id]}" # REDIR001 (interpolation)
 redirect_to root_path # safe: fixed route helper
+
+API_KEY = "sk-live-9f2k4m7q8w3e5r6t7y2u9i4o6p1" # SEC001 (constant)
+payment = { :client_secret => "cs-live-8d7f6g5h4j3k2l1m0n9b" } # SEC001 (hash rocket)
+DB_PASSWORD = "s3cr3t-p@ssw0rd-2024" # SEC002
+smtp = { password: "s3cr3t-p@ssw0rd-2024" } # SEC002 (symbol key)
+SIGNING_KEY = "-----BEGIN RSA PRIVATE KEY-----" # SEC003
+aws_key_id = "AKIA4KQ7Z3M8N2P5R6T9" # SEC004
+session_token = "Zx9kQ2mV7pL4tR8wB3nF6yH1cJ5dG0sA" # SEC005 (high entropy)

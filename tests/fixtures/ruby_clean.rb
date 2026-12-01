@@ -52,3 +52,8 @@ open("https://example.com/feed.xml") # safe: fixed URL (open-uri)
 URI.open('https://example.com/#{feed}') # safe: single quotes, no interpolation
 
 # Net::HTTP.get(params[:url]) in a comment must stay silent
+
+api_key = ENV.fetch('API_KEY') # safe: read from the environment
+client_secret = ENV.fetch("PAYMENTS_CLIENT_SECRET_NAME") # safe: ENV.fetch
+api_secret = "your-api-secret-goes-here" # safe: placeholder
+smtp = { password: "changeme" } # safe: placeholder
