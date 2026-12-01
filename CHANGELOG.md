@@ -10,6 +10,10 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   `response.headers[...] = ...` assignments whose value is tainted
   or interpolated from user input (fixes #298). A literal header
   value stays clean, as does a sink named only in a comment.
+  Follow-up: concatenation, shorthand (`#@var`) interpolation,
+  request-header copies, compound writes (`||=`, `+=`), and
+  multiline/heredoc values are flagged too; validated picks of
+  literals, percent literals, and sinks inside strings stay clean.
 - **JWT001 ported to Go** — flags `ParseUnverified` (always skips
   verification) and `jwt.Parse` / `ParseWithClaims` called with a
   `nil` key function (fixes #75). A real key function — variable,
