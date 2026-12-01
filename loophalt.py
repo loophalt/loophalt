@@ -435,11 +435,13 @@ TAINT_SOURCES = {
         r"\$_FILES\b",
         r"php://input\b",
     ],
-    # Ruby (Rails / Sinatra): request params, cookies, body, stdin
+    # Ruby (Rails / Sinatra): request params, cookies, body, headers, stdin.
+    # request.headers is attacker-controlled input too: copying one
+    # into a response header is CRLF001 (issue #298 follow-up).
     "rb": [
         r"\bparams\b",
         r"\bcookies\b",
-        r"request\.(body|params)\b",
+        r"request\.(body|params|headers)\b",
         r"\bSTDIN\b",
         r"\$stdin\.gets\b",
         r"(?<![\w.])gets\b",
@@ -2439,7 +2441,19 @@ def _rb_interp_flow(ctx, text, lineno):
     parts.append(text[pos:])
     text = "".join(parts)
     for expr in re.findall(r"#\{([^}]*)\}", text):
-        var, src = ctx.flow(expr, lineno)
+        # Mask string literals inside the expression: "#{ 'params' }"
+        # interpolates a constant word, not the params source.
+        var, src = ctx.flow(_rb_mask_string_contents(expr), lineno)
+        if var or src:
+            return var, src
+    # Shorthand interpolation: "#@path", "#@@count", "#$home" inside
+    # a double-quoted (or %Q / backtick) string interpolate the
+    # variable directly, with no #{...} wrapper. Only interpolating
+    # spans survive the blanking above, so '#@...' in a single-quoted
+    # literal or a comment never reaches here.
+    for m in re.finditer(r"(?<!\\)#(@@?[A-Za-z_]\w*|\$[A-Za-z_]\w*)",
+                         text):
+        var, src = ctx.flow(m.group(1), lineno)
         if var or src:
             return var, src
     return None, None
@@ -5901,6 +5915,203 @@ def rule_CORS002(ctx):
 # CRLF — HTTP header injection / response splitting
 # ---------------------------------------------------------------------------
 
+_RB_HEREDOC_OPEN = re.compile(
+    r"(?<![\w)\]}])<<(?P<indent>[-~]?)(?P<quote>['\"]?)"
+    r"(?P<marker>[A-Za-z_]\w*)(?P=quote)")
+
+_RB_SHORTHAND_INTERP = re.compile(
+    r"(?<!\\)#(@@?[A-Za-z_]\w*|\$[A-Za-z_]\w*)")
+
+
+def _rb_has_shorthand_interp(text):
+    """True if text holds live Ruby shorthand interpolation (#@var/#$var)."""
+    return _RB_SHORTHAND_INTERP.search(text) is not None
+
+
+def _rb_single_static_string(args):
+    """True if args is exactly one Ruby string/percent literal, static.
+
+    A double-quoted (or bare %() / backtick) literal with no live
+    #{...} or #@... interpolation is a fixed value, as is any
+    single-quoted / %q literal. Concatenation ("a" + x) is not one
+    literal, so it is not static — is_string_literal() is fooled by
+    it (it starts and ends with a quote).
+    """
+    a = args.strip().rstrip(";").strip()
+    spans = _rb_string_spans(a)
+    if len(spans) != 1:
+        return False
+    s, e, interp = spans[0]
+    if s != 0 or e != len(a):
+        return False
+    if not interp:
+        return True
+    inner = a[s:e]
+    return not _rb_has_live_interp(inner) \
+        and not _rb_has_shorthand_interp(inner)
+
+
+def _rb_static_scalar(expr):
+    """True if expr is a fixed Ruby value: static string, number,
+    nil/true/false, or a constant-result ternary (possibly parenthesised)."""
+    e = expr.strip()
+    if not e:
+        return False
+    if _rb_single_static_string(e):
+        return True
+    if re.fullmatch(r"[0-9][0-9_]*(\.[0-9_]+)?", e):
+        return True
+    if e in ("nil", "true", "false"):
+        return True
+    if e.startswith("(") and e.endswith(")"):
+        return _rb_static_scalar(e[1:-1])
+    return _rb_constant_result(e)
+
+
+def _rb_constant_result(args):
+    """True if args is a ternary picking between two fixed values.
+
+    `%w[inline attachment].include?(params[:mode]) ? 'inline'
+    : 'attachment'` always yields a literal, whatever the user sent,
+    so it stays silent — the validation, not the value, is tainted.
+    """
+    a = args.strip().rstrip(";").strip()
+    spans = _rb_string_spans(a)
+    in_span = [False] * len(a)
+    for s, e, _i in spans:
+        for p in range(s, e):
+            in_span[p] = True
+    depth = 0
+    q = None
+    for p, ch in enumerate(a):
+        if in_span[p]:
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "?" and depth == 0 and q is None:
+            # Method names end in '?' too (include?); a ternary '?'
+            # is followed by a value, not '(' or '.' or '::'.
+            nxt = a[p + 1:p + 2]
+            if nxt and nxt not in "(.:":
+                q = p
+        elif ch == ":" and depth == 0 and q is not None \
+                and a[p + 1:p + 2] != ":" and a[p - 1:p] != ":":
+            return _rb_static_scalar(a[q + 1:p]) \
+                and _rb_static_scalar(a[p + 1:])
+    return False
+
+
+def _rb_collect_rhs(code_lines, masked_lines, orig_lines, line_idx, col):
+    """Collect a Ruby assignment RHS starting at (line_idx, col).
+
+    code_lines/masked_lines are parallel (same line count and lengths):
+    code has comments stripped and heredoc bodies masked, masked also
+    blanks string contents but keeps live #{...} code. The RHS runs
+    across continuation lines and heredoc bodies until the expression
+    is complete. Returns (rhs_code, rhs_masked, end_idx).
+    """
+    parts_code = [code_lines[line_idx][col:]]
+    parts_masked = [masked_lines[line_idx][col:]]
+    idx = line_idx
+    while _rb_rhs_incomplete(parts_code, parts_masked, orig_lines,
+                             line_idx):
+        idx += 1
+        if idx >= len(code_lines):
+            break
+        parts_code.append(code_lines[idx])
+        parts_masked.append(masked_lines[idx])
+    return "\n".join(parts_code), "\n".join(parts_masked), idx
+
+
+def _rb_rhs_incomplete(parts_code, parts_masked, orig_lines, start_idx):
+    """True if a collected RHS still runs on (continuation/heredoc).
+
+    parts_code/parts_masked are the RHS lines collected so far, in
+    order, starting at start_idx (0-based) in orig_lines.
+    """
+    text_code = "\n".join(parts_code)
+    if not text_code.strip():
+        return True  # value starts on the next line
+    text_masked = "\n".join(parts_masked)
+    # An open heredoc keeps the value running until its terminator
+    # line (checked against the original lines: the terminator is
+    # blanked in the masked text).
+    pending = []
+    for off, line in enumerate(text_masked.split("\n")):
+        if pending:
+            marker, allow_indent = pending[0]
+            raw = orig_lines[start_idx + off].rstrip("\r\n")
+            term = raw.lstrip(" \t") if allow_indent else raw
+            if term == marker:
+                pending.pop(0)
+            continue
+        for m in _RB_HEREDOC_OPEN.finditer(line):
+            pending.append((m.group("marker"), bool(m.group("indent"))))
+    if pending:
+        return True
+    # Unbalanced brackets (counted on masked text, where string
+    # contents cannot fake one), or a trailing operator/comma, mean
+    # the expression continues on the next line.
+    depth = 0
+    for ch in text_masked:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+    if depth > 0:
+        return True
+    return text_code.strip()[-1] in ",+-*/%&|^?:.\\="
+
+
+def _crlf001_rb(ctx, why, fix):
+    """Ruby response-header assignments (CRLF001).
+
+    Works on masked text — string contents blanked, live #{...} code
+    kept — so a sink named inside a string or a comment is silent and
+    literal text can never taint. The RHS is collected across
+    continuation lines and heredoc bodies before taint is checked, and
+    compound writes (||=, &&=, +=) count as writes.
+    """
+    out = []
+    code = _rb_mask_regex_literals(
+        _rb_mask_heredoc_bodies("\n".join(ctx.lines)))
+    masked = _rb_mask_string_contents(code)
+    code_lines = code.split("\n")
+    masked_lines = masked.split("\n")
+    sink = re.compile(
+        r"(?<![\w.])(?:(?:response|self)\s*\.\s*)?headers\s*\[[^\]]*\]"
+        r"\s*(?:\|\|=|&&=|\+=|=(?![=>~]))")
+    # NOTE: no trailing \s* — in masked text a blanked string is all
+    # spaces, so trailing whitespace would swallow the RHS itself.
+    skip_until = 0
+    for i, mline in enumerate(masked_lines, 1):
+        if i <= skip_until:
+            continue
+        m = sink.search(mline)
+        if not m:
+            continue
+        rhs_code, rhs_masked, end_i = _rb_collect_rhs(
+            code_lines, masked_lines, ctx.lines, i - 1, m.end())
+        skip_until = end_i
+        if _rb_single_static_string(rhs_code) \
+                or _rb_constant_result(rhs_code):
+            continue  # fixed value, or a validated pick of fixed values
+        taint_var, taint_src = ctx.flow(rhs_masked, i)
+        if not (taint_var or taint_src):
+            # "#@path": shorthand interpolation is blanked with the
+            # string it sits in, so check the raw RHS for it.
+            taint_var, taint_src = _rb_interp_flow(ctx, rhs_code, i)
+        if taint_var or taint_src:
+            out.append(ctx.hit(
+                "CRLF001", "medium",
+                "HTTP header injection (value from user input)", i,
+                why, fix,
+                taint=_taint_note(taint_var, taint_src, "header")))
+    return out
+
+
 def rule_CRLF001(ctx):
     """User-influenced value written into a response header."""
     out = []
@@ -5911,6 +6122,8 @@ def rule_CRLF001(ctx):
     fix = ("Strip or reject CR and LF in any value placed in a header, "
            "and validate values against an allowlist where they have a "
            "known shape (ids, tokens, filenames).")
+    if ctx.lang == "rb":
+        return _crlf001_rb(ctx, why, fix)
     for i, line in enumerate(ctx.lines, 1):
         args = None
         if ctx.lang == "js":
@@ -5926,23 +6139,11 @@ def rule_CRLF001(ctx):
             if re.search(r"\bheader\s*\(", line) \
                     and "Location:" not in line:
                 args = call_args(line, r"\bheader")
-        elif ctx.lang == "rb":
-            code = _code_line(line, "rb")  # a sink named in a comment is silent
-            m = re.search(
-                r"(?<![\w.])(?:(?:response|self)\s*\.\s*)?headers\s*\[[^\]]*\]\s*=(?!=)\s*(.+)$",
-                code)
-            if m:
-                args = m.group(1)
         if args is None:
             continue
-        if is_string_literal(args.strip().rstrip(";")) and not (
-                ctx.lang == "rb" and _rb_interp_present(args)):
+        if is_string_literal(args.strip().rstrip(";")):
             continue  # static value (e.g. a fixed CSP header): safe
         taint_var, taint_src = ctx.flow(args, i)
-        if ctx.lang == "rb" and not (taint_var or taint_src):
-            # "#{params[:x]}": flow strips string literals, so taint
-            # inside an interpolation is checked on its own.
-            taint_var, taint_src = _rb_interp_flow(ctx, args, i)
         dynamic = (taint_var or taint_src
                    or re.search(r"\+\s*['\"]|['\"]\s*\+|\.\s*\$|\$\{|"
                                 r"%\s*\(|\bf['\"]", args))
