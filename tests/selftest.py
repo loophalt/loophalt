@@ -254,7 +254,7 @@ EXPECTED = {
     "go_vuln.go": {"SEC001", "SEC002", "SQLI003", "CMD003", "CRY003", "CRY004", "RAND003",
                    "TLS004", "TLS002", "REDOS001", "LOG001", "XSS005", "AUTH001",
                    "HDR001", "CRY005", "ERR001", "CORS001", "JWT002", "SSRF001",
-                   "PATH001", "PATH002"},
+                   "PATH001", "PATH002", "JWT001"},
     "go_bare_listen.go": {"HDR001", "SEC002"},
     "php_vuln.php": {"SEC001", "SEC002", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003",
                      "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",

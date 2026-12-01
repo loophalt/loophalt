@@ -134,6 +134,16 @@ var corsConfig = struct {
 	AllowedOrigins: []string{"*"}, // CORS001
 }
 
+// --- Issue #75: JWT001 Go port ---
+func parseTokenUnverified(t string) {
+	parser := jwt.NewParser()
+	_, _, _ = parser.ParseUnverified(t, jwt.MapClaims{}) // JWT001
+	_, _ = jwt.Parse(t, nil) // JWT001: nil key function = no verification
+	_, _ = jwt.ParseWithClaims(t, jwt.MapClaims{}, nil) // JWT001: nil key function
+	_, _ = jwt.ParseWithClaims( // JWT001: nil key function, multi-line call
+		t, jwt.MapClaims{}, nil)
+}
+
 // --- Issue #167: JWT002 Go port ---
 func parseToken(t string, claims jwt.Claims, keyFunc jwt.Keyfunc) {
 	_, _ = jwt.ParseWithClaims(t, claims, keyFunc, jwt.WithValidMethods([]string{"none"})) // JWT002

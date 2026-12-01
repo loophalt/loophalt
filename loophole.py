@@ -3618,6 +3618,50 @@ def rule_JWT001(ctx):
                     "Always use jwt.verify() (or equivalent) with an "
                     "explicit algorithms allowlist."))
                 break
+    if ctx.lang == "go":
+        out.extend(_jwt001_go(ctx))
+    return out
+
+
+def _jwt001_go(ctx):
+    """Go (golang-jwt/jwt): ParseUnverified never verifies, and
+    jwt.Parse / ParseWithClaims with a nil key function verify
+    nothing — the token's claims are trusted as-is."""
+    out = []
+    # Work on comment-stripped lines: a trailing // comment naming
+    # the call (or holding a comma) must neither flag nor shift the
+    # argument positions _iter_call_args reports.
+    code = [_code_line(l, "go") for l in ctx.lines]
+    for i, line in enumerate(code, 1):
+        if re.search(r"\bParseUnverified\s*\(", line):
+            out.append(ctx.hit(
+                "JWT001", "high", "JWT parsed without verification", i,
+                "ParseUnverified() skips signature verification "
+                "entirely. Trusting its claims for auth lets attackers "
+                "forge tokens for any user.",
+                "Use jwt.ParseWithClaims() with a key function that "
+                "checks the signing method, plus "
+                "WithValidMethods([\"HS256\"])."))
+    # jwt.Parse(token, keyFunc) / ParseWithClaims(token, claims, keyFunc):
+    # a nil key function means no verification at all. The key function
+    # is the 2nd arg of Parse and the 3rd of ParseWithClaims; calls may
+    # span lines, so collect the full argument list.
+    for func_pat, keyfunc_idx in ((r"\bParseWithClaims", 2),
+                                  (r"(?:\w+\.)?Parse", 1)):
+        for i, line in enumerate(code, 1):
+            for args in _iter_call_args(code, i, func_pat):
+                parts = _split_top_level_args(args)
+                if len(parts) > keyfunc_idx \
+                        and parts[keyfunc_idx].strip() == "nil":
+                    out.append(ctx.hit(
+                        "JWT001", "high",
+                        "JWT parsed without verification", i,
+                        "jwt.Parse() was passed a nil key function, so "
+                        "the signature is never checked. Trusting its "
+                        "claims for auth lets attackers forge tokens.",
+                        "Pass a real key function that checks the "
+                        "signing method, plus "
+                        "WithValidMethods([\"HS256\"])."))
     return out
 
 
@@ -6102,7 +6146,7 @@ RULES = [
     ("SSRF001", ("js", "py", "go", "php"), rule_SSRF001),
     ("AUTH001", ("js", "py", "go"), rule_AUTH001),
     ("CORS001", ("js", "py", "go", "php"), rule_CORS001),
-    ("JWT001", ("js", "py", "php"), rule_JWT001),
+    ("JWT001", ("js", "py", "php", "go"), rule_JWT001),
     ("TLS001", ("js", "py", "php"), rule_TLS001),
     ("DBG001", ("js", "py", "php"), rule_DBG001),
     ("ERR001", ("js", "py", "go", "php"), rule_ERR001),
