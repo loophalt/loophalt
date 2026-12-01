@@ -89,6 +89,17 @@ headers['X-Next'] = params[:next] # CRLF001 (direct source)
 response.headers['Location'] = "https://example.com/#{params[:path]}" # CRLF001 (interpolation)
 headers['X-Static'] = 'nosniff' # safe: literal
 response.headers['Content-Type'] = 'text/html' # safe: literal
+headers['X-Concat'] = "prefix" + params[:x] + "suffix" # CRLF001 (concatenation)
+@path = params[:path] # tainted
+headers['X-Path'] = "Hello #@path" # CRLF001 (shorthand interpolation)
+headers['X-Orig'] = request.headers['X-Forwarded-For'] # CRLF001 (request header copied)
+headers['X-Cond'] ||= params[:x] # CRLF001 (compound ||=)
+headers['X-Append'] += params[:x] # CRLF001 (compound +=)
+headers['X-Multi'] = # CRLF001 (value on the next line)
+  params[:x]
+headers['X-Note'] = <<~NOTE # CRLF001 (heredoc interpolation)
+  Hello #{params[:name]}
+NOTE
 
 require 'net/ftp'
 ftp = Net::FTP.new('ftp.example.com') # CLEAR001
