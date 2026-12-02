@@ -183,3 +183,9 @@ creds = { :password => "s3cret-P@ss-9876" } # SEC002 (hash-rocket form)
 pem = '-----BEGIN PRIVATE KEY-----' # SEC003
 aws_key = "AKIAIOSFODNN7EXAMPLE" # SEC004
 secret_token = "Xk9mQ2vZ7wLp4RtY8sDfGhJkMnBvCx" # SEC005
+
+opts = { "api_key" => "ak-live-7h6g5f4d3s2a1q0w9e" } # SEC001 (quoted-key hash rocket)
+config[:api_key] = "ak-live-5r4e3w2q1a0s9d8f7g" # SEC001 (bracket index)
+@api_key ||= "ak-live-3e4r5t6y7u8i9o0p1a" # SEC001 (or-assign)
+api_key = ENV["API_KEY"] || "Zx9kQ2mV7pL4tR8wB3nF6yH1cJ5dG0sA" # SEC005 (hardcoded fallback)
+config[:password] = "hunter2-hunter2" # SEC002 (bracket index)
