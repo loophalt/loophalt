@@ -3323,6 +3323,34 @@ def rule_CRY002(ctx):
     return findings
 
 
+def rule_CRY006(ctx):
+    """SHA-256/SHA-512 used with passwords (fixes #162)."""
+    pats = {
+        "js": [r"(?i)(\bsha256|\bsha512|createHash\s*\(\s*['\"](sha256|sha512)['\"]).{0,60}password|"
+               r"password.{0,60}(\bsha256|\bsha512|createHash\s*\(\s*['\"](sha256|sha512)['\"])"],
+        "py": [r"(?i)(hashlib\.sha256|hashlib\.sha512|\bsha256\s*\(|\bsha512\s*\().{0,60}password|"
+               r"password.{0,60}(hashlib\.sha256|hashlib\.sha512|\bsha256\s*\(|\bsha512\s*\()"],
+        "go": [r"(?i)(sha256\.New|sha256\.Sum256|sha512\.New|sha512\.Sum512).{0,60}password|"
+               r"password.{0,60}(sha256\.New|sha256\.Sum256|sha512\.New|sha512\.Sum512)"],
+        "php": [r"(?i)(hash\s*\(\s*['\"](sha256|sha512)['\"]).{0,60}password|"
+                r"password.{0,60}(hash\s*\(\s*['\"](sha256|sha512)['\"])"],
+    }
+    findings = regex_rule(
+        ctx, "CRY006", "high", "SHA-256/SHA-512 used for password hashing", pats,
+        "SHA-256/SHA-512 are fast, unsalted hashes — GPU-friendly, so "
+        "password hashes fall to brute force. (Same flaw as MD5/SHA-1, "
+        "just with a longer digest.)",
+        "Use bcrypt, scrypt or Argon2id (never fast hashes) for passwords.")
+    if ctx.lang == "rb":
+        for digest in ("SHA256", "SHA512"):
+            findings.extend(_rb_password_digest_findings(
+                ctx, "CRY006", digest, "SHA-256/SHA-512 used for password hashing",
+                "SHA-256/SHA-512 are fast, unsalted hashes — GPU-friendly, so "
+                "password hashes fall to brute force.",
+                "Use bcrypt, scrypt or Argon2id (never fast hashes) for passwords."))
+    return findings
+
+
 def rule_CRY003(ctx):
     """DES / 3DES / RC4 / deprecated ciphers."""
     pats = {
@@ -3585,6 +3613,51 @@ def rule_EVAL001(ctx):
                     f"Never {name}() dynamic input. Use JSON.parse, "
                     "ast.literal_eval, or a proper parser instead.",
                     taint=_taint_note(taint_var, taint_src, f"{name}()")))
+    return out
+
+
+def rule_EVAL006(ctx):
+    """Python dynamic import of a user-controlled module name (issue #366)."""
+    out = []
+    sinks = [
+        ("importlib.import_module", r"importlib\s*\.\s*import_module"),
+        ("__import__", r"(?<![\w.])__import__"),
+    ]
+    for i, line in enumerate(ctx.lines, 1):
+        for name, pat in sinks:
+            if not re.search(pat + r"\s*\(", line):
+                continue
+            args = call_args(line, pat)
+            if args is None:
+                continue
+            first = _first_arg(args)
+            if first is None:
+                continue
+            first = first.strip()
+            if not first:
+                continue
+            if is_string_literal(first) or is_single_string_literal(first):
+                continue
+            taint_var, taint_src = ctx.flow(first, i)
+            dynamic = (
+                re.match(r"""f['"]""", first) is not None
+                or re.search(r"""['"]\s*%\s*(\(|\w)""", first) is not None
+                or ".format(" in first
+                or re.search(r"""['"]\s*\+\s*|\+\s*['"]""", first) is not None
+                or first in ctx.formatted_at(i)
+            )
+            if not (dynamic or taint_var or taint_src):
+                continue
+            out.append(ctx.hit(
+                "EVAL006", "critical",
+                "Dynamic import of user-controlled module",
+                i,
+                "importlib.import_module() and __import__() load and execute "
+                "an arbitrary module — a user-controlled module name gives "
+                "arbitrary code execution.",
+                "Never import a user-controlled module name. Use an "
+                "allowlist of permitted modules and import only those.",
+                taint=_taint_note(taint_var, taint_src, name)))
     return out
 
 
@@ -4875,7 +4948,40 @@ def _is_app_entrypoint(ctx, start_pat):
 
 _CSRF_MARKERS = re.compile(
     r"(?i)(csurf|csrf|xsrf|flask_wtf|validate_on_submit|FlaskForm|"
-    r"csrf_exempt_check|authenticity_token)")
+    r"csrf_exempt_check|authenticity_token|SameSiteStrictMode|"
+    r"SameSite\s*=\s*Strict)")
+
+
+def _go_state_changing_registration(code):
+    """True when a comment-stripped Go line registers a handler that can
+    accept a state-changing request.
+
+    Counts gin/chi method registrations (.POST/.Post/…), chi
+    .Method("POST", …), and bare registrations with no method
+    restriction (http.HandleFunc, mux .HandleFunc/.Handle) — a bare
+    registration accepts POST as well as GET. A registration that is
+    explicitly restricted to a safe method stays silent: a Go 1.22
+    method pattern ("GET /ok") or a mux .Methods("GET") chain.
+    """
+    if re.search(r"\.(POST|PUT|PATCH|DELETE|Post|Put|Patch|Delete)\s*\(",
+                 code):
+        return True
+    m = re.search(
+        r"\.Method(?:Func)?\s*\(\s*\"(POST|PUT|PATCH|DELETE|GET|HEAD|"
+        r"OPTIONS)\"", code)
+    if m:
+        return m.group(1) in ("POST", "PUT", "PATCH", "DELETE")
+    if not re.search(r"\.(?:HandleFunc|Handle)\s*\(", code):
+        return False
+    m = re.search(r"\.Methods\s*\(([^)]*)\)", code)
+    if m:
+        return bool(re.search(r"\"(?:POST|PUT|PATCH|DELETE)\"", m.group(1)))
+    m = re.search(
+        r"\.(?:HandleFunc|Handle)\s*\(\s*\"(GET|POST|PUT|PATCH|DELETE|"
+        r"HEAD|OPTIONS)\b", code)
+    if m:
+        return m.group(1) in ("POST", "PUT", "PATCH", "DELETE")
+    return True
 
 
 def rule_CSRF001(ctx):
@@ -4937,6 +5043,31 @@ def rule_CSRF001(ctx):
                     "(Heuristic; only reported for app entrypoints.)",
                     "Enable Flask-WTF's CSRFProtect(app) or validate a "
                     "per-session CSRF token on every mutating route."))
+                break
+    elif ctx.lang == "go":
+        if not _is_app_entrypoint(
+                ctx, r"ListenAndServe(TLS)?\s*\(|ServeTLS\s*\(|"
+                r"http\.Server\s*\{"):
+            return out
+        for i, line in enumerate(ctx.lines, 1):
+            if _go_state_changing_registration(_code_line(line, "go")):
+                out.append(ctx.hit(
+                    "CSRF001", "medium",
+                    "State-changing routes, no CSRF protection (Go)",
+                    i,
+                    "This Go service registers state-changing handlers "
+                    "(POST/PUT/DELETE routes, or handlers with no "
+                    "method restriction) but no CSRF defence "
+                    "(gorilla/csrf, a CSRF token check, or "
+                    "SameSite=Strict session cookies) appears anywhere "
+                    "in the file — a malicious page can ride a "
+                    "logged-in victim's session. net/http has no "
+                    "built-in CSRF defence. (Heuristic; only reported "
+                    "for app entrypoints.)",
+                    "Add CSRF token middleware (e.g. gorilla/csrf's "
+                    "csrf.Protect) for cookie-authenticated routes, or "
+                    "use SameSite=Lax/Strict cookies plus origin "
+                    "checks."))
                 break
     return out
 
@@ -5029,6 +5160,9 @@ _REDOS_CONTEXT = {
                      r"\s*\("),
     "go": re.compile(r"regexp\.(Compile|MustCompile)\s*\("),
     "php": re.compile(r"preg_(match|replace|split|grep)\s*\("),
+    "rb": re.compile(r"Regexp\s*\.\s*(?:new|compile)\s*\(|%r\s*[\{\(\[]|"
+                     r"(?:=~|!~|===?|\bwhen\b|\breturn\b|[=(:,;{]|\.\s*"
+                     r"(?:match\??|gsub!?|sub!?|scan|split)\b)\s*\(?\s*/"),
 }
 
 
@@ -5086,17 +5220,109 @@ def _nested_quantifier(rx):
     return False
 
 
+def _rb_regex_candidates(line):
+    """Pattern text of the Ruby regex literals on a line: /.../ in a
+    position where a regex can start (mirroring the prefix test in
+    _rb_mask_regex_literals), plus the %r{...} / %r(...) / %r[...]
+    and %r<delim> forms. Regexp.new("...") arguments are already
+    covered by _string_literals."""
+    cands = []
+    pairs = {"{": "}", "(": ")", "[": "]", "<": ">"}
+    for m in re.finditer(r"%r\s*(\S)", line):
+        open_ch = m.group(1)
+        start = m.end()
+        if open_ch in pairs:
+            close_ch = pairs[open_ch]
+            depth = 1
+            j = start
+            while j < len(line) and depth:
+                if line[j] == "\\":
+                    j += 2
+                    continue
+                if line[j] == open_ch:
+                    depth += 1
+                elif line[j] == close_ch:
+                    depth -= 1
+                j += 1
+            if not depth:
+                cands.append(line[start:j - 1])
+        elif not open_ch.isalnum():
+            j = start
+            while j < len(line):
+                if line[j] == "\\":
+                    j += 2
+                    continue
+                if line[j] == open_ch:
+                    cands.append(line[start:j])
+                    break
+                j += 1
+    i = 0
+    in_str = None
+    while i < len(line):
+        ch = line[i]
+        if in_str:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch in "\"'`":
+            in_str = ch
+            i += 1
+            continue
+        if ch != "/":
+            i += 1
+            continue
+        prefix = line[:i].rstrip()
+        can_start = (
+            not prefix
+            or re.search(r"(?:=~|!~|=>|[=(:,;!&|?{\[])\s*$", prefix)
+            or re.search(r"\b(?:if|unless|while|until|when|return|yield|"
+                         r"then|not|and|or)\s*$", prefix)
+            or re.search(r"(?:^|\s)(?:match\??|gsub!?|sub!?|scan|split)"
+                         r"\s*$", prefix))
+        if not can_start:
+            i += 1
+            continue
+        j = i + 1
+        in_class = False
+        while j < len(line):
+            c = line[j]
+            if c == "\\":
+                j += 2
+                continue
+            if c == "[":
+                in_class = True
+            elif c == "]":
+                in_class = False
+            elif c == "/" and not in_class:
+                break
+            j += 1
+        if j < len(line):
+            cands.append(line[i + 1:j])
+            i = j + 1
+        else:
+            i += 1
+    return cands
+
+
 def rule_REDOS001(ctx):
     """Regex with nested quantifiers (ReDoS)."""
     out = []
     pat = _REDOS_CONTEXT[ctx.lang]
     for i, line in enumerate(ctx.lines, 1):
+        if ctx.lang == "rb":
+            line = _rb_code_line(line)
         if not pat.search(line):
             continue
         candidates = _string_literals(line)
         m = re.search(r"=+\s*/(.+?)/[gimsuy]*", line)
         if m:
             candidates.append(m.group(1))
+        if ctx.lang == "rb":
+            candidates.extend(_rb_regex_candidates(line))
         if any(_nested_quantifier(c) for c in candidates):
             out.append(ctx.hit(
                 "REDOS001", "medium",
@@ -6747,7 +6973,7 @@ def rule_DESER002(ctx):
 
 
 def rule_DESER003(ctx):
-    """Ruby Marshal.load / YAML.load on dynamic data."""
+    """Ruby Marshal.load / YAML.load / Oj.load on dynamic data."""
     out = []
     for i, line in enumerate(ctx.lines, 1):
         # Marshal.load / Marshal.restore: taint-aware, like the DESER001
@@ -6797,6 +7023,43 @@ def rule_DESER003(ctx):
                 "Use YAML.safe_load(), or pass permitted_classes "
                 "explicitly.",
                 taint=_taint_note(taint_var, taint_src, "YAML.load")))
+        # Oj.load / Oj.object_load in :auto / :object mode reconstructs
+        # arbitrary Ruby objects from JSON ^# class tags — the same hole
+        # as Marshal.load. :strict / :compat modes never instantiate
+        # objects, and Oj.strict_load is always safe, so those stay
+        # silent; a literal JSON string is inert.
+        for m, args in _rb_call_args(
+                ctx, i, r"\bOj\.(load|object_load|strict_load)"):
+            name = "Oj." + m.group(1)
+            if m.group(1) == "strict_load":
+                continue
+            if re.search(r"\bmode\s*:\s*:(strict|compat)\b", args):
+                continue  # JSON-compatible modes never revive objects
+            first = _first_arg(args)
+            if not _rb_interp_present(first) \
+                    and _is_constant_payload(first):
+                continue  # Oj.load on a constant string: inert
+            taint_var, taint_src = ctx.flow(first, i)
+            if taint_var or taint_src:
+                out.append(ctx.hit(
+                    "DESER003", "high",
+                    f"{name} on user-controlled input", i,
+                    f"{name} in :auto / :object mode reconstructs "
+                    "arbitrary Ruby objects from JSON ^# class tags — "
+                    "crafted JSON becomes object instantiation.",
+                    "Parse untrusted JSON with Oj.strict_load, or "
+                    "Oj.load with mode: :strict / :compat.",
+                    taint=_taint_note(taint_var, taint_src, name)))
+            else:
+                out.append(ctx.hit(
+                    "DESER003", "medium",
+                    f"{name} on dynamic data", i,
+                    f"{name} in :auto / :object mode reconstructs "
+                    "arbitrary Ruby objects from JSON ^# class tags — "
+                    "code execution if the data is ever attacker-"
+                    "controlled.",
+                    "Parse untrusted JSON with Oj.strict_load, or "
+                    "Oj.load with mode: :strict / :compat."))
     return out
 
 
@@ -7688,7 +7951,7 @@ def rule_EXTRACT001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 100 rules
+# Rule registry — 102 rules
 
 # ---------------------------------------------------------------------------
 
@@ -7721,12 +7984,14 @@ RULES = [
     ("RAND003", ("go",), rule_RAND003),
     ("CRY001", ("js", "py", "go", "php", "rb"), rule_CRY001),
     ("CRY002", ("js", "py", "go", "php", "rb"), rule_CRY002),
+    ("CRY006", ("js", "py", "go", "php", "rb"), rule_CRY006),
     ("CRY003", ("js", "py", "go", "php"), rule_CRY003),
     ("CRY004", ("js", "py", "go", "php"), rule_CRY004),
     ("EVAL001", ("js", "py", "go", "php"), rule_EVAL001),
     ("EVAL002", ("js",), rule_EVAL002),
     ("EVAL003", ("php",), rule_EVAL003),
     ("EVAL004", ("rb",), rule_EVAL004),
+    ("EVAL006", ("py",), rule_EVAL006),
     ("SSRF001", ("js", "py", "go", "php"), rule_SSRF001),
     ("AUTH001", ("js", "py", "go"), rule_AUTH001),
     ("CORS001", ("js", "py", "go", "php"), rule_CORS001),
@@ -7740,9 +8005,9 @@ RULES = [
     ("XXE001", ("py", "php"), rule_XXE001),
     ("REDIR001", ("js", "py", "go", "php", "rb"), rule_REDIR001),
     ("ZIP001", ("js", "py", "php"), rule_ZIP001),
-    ("CSRF001", ("js", "py"), rule_CSRF001),
+    ("CSRF001", ("js", "py", "go"), rule_CSRF001),
     ("UPL001", ("js", "py", "php", "go"), rule_UPL001),
-    ("REDOS001", ("js", "py", "go", "php"), rule_REDOS001),
+    ("REDOS001", ("js", "py", "go", "php", "rb"), rule_REDOS001),
     ("REDOS002", ("js", "py", "go"), rule_REDOS002),
     ("JWT002", ("js", "py", "php", "go", "rb"), rule_JWT002),
     ("TLS002", ("js", "py", "go", "php", "rb"), rule_TLS002),
@@ -7856,11 +8121,11 @@ RULE_CWE = {
     "RAND004": "CWE-338", "RAND005": "CWE-338",
     # Weak / broken crypto (CWE-327); hardcoded IV (CWE-329);
     # password hashing (CWE-916).
-    "CRY001": "CWE-916", "CRY002": "CWE-916", "CRY003": "CWE-327",
+    "CRY001": "CWE-916", "CRY002": "CWE-916", "CRY006": "CWE-916", "CRY003": "CWE-327",
     "CRY004": "CWE-329", "CRY005": "CWE-327",
     # Code / eval injection (CWE-95); PHP external variable
     # modification (CWE-473); template injection (CWE-1336).
-    "EVAL001": "CWE-95", "EVAL002": "CWE-95", "EVAL003": "CWE-473", "EVAL004": "CWE-95", "SSTI001": "CWE-1336",
+    "EVAL001": "CWE-95", "EVAL002": "CWE-95", "EVAL003": "CWE-473", "EVAL004": "CWE-95", "EVAL006": "CWE-706", "SSTI001": "CWE-1336",
     "SSRF001": "CWE-918",
     "AUTH001": "CWE-306",
     "CORS001": "CWE-942", "CORS002": "CWE-942",
@@ -7910,6 +8175,7 @@ _CWE_NAMES = {
     "CWE-707": "Improper Neutralization",
     "CWE-922": "Insecure Storage of Sensitive Information",
     "CWE-703": "Improper Check or Handling of Exceptional Conditions",
+    "CWE-706": "Use of Incorrectly-Resolved Name or Reference",
     "CWE-732": "Incorrect Permission Assignment for Critical Resource",
     "CWE-829": "Inclusion of Functionality from Untrusted Control "
                "Sphere",
@@ -8238,7 +8504,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 100 rules, fired or not) stays fast. Returns {} when the file
+    all 102 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META
@@ -8577,22 +8843,28 @@ def load_config(explicit_path, root):
               file=sys.stderr)
     elif isinstance(data.get("exclude"), list):
         cfg["exclude"] = [str(x) for x in data["exclude"]]
+    # Both disable and severity can name custom rules (issue #25).
+    cfg["custom_rules"] = _load_custom_rules(data, path)
+    known = {r for r, _, _ in RULES} | \
+        {r["id"] for r in cfg["custom_rules"]}
     if "disable" in data and not isinstance(data["disable"], list):
         print(f"loophalt: warning: config {path}: ignoring invalid "
               f"disable {data['disable']!r} (expected a list)",
               file=sys.stderr)
     elif isinstance(data.get("disable"), list):
-        cfg["disable"] = {str(x).upper() for x in data["disable"]}
-    # Load custom rules before the severity block: an override may
-    # target a custom id, and it is not an "unknown rule" (issue #25).
-    cfg["custom_rules"] = _load_custom_rules(data, path)
+        for rid in data["disable"]:
+            rule = str(rid).upper()
+            if rule in known:
+                cfg["disable"].add(rule)
+            else:
+                escaped = rule.encode("unicode_escape").decode("ascii")
+                print(f"loophalt: warning: config {path}: ignoring "
+                      f"unknown rule {escaped} in disable", file=sys.stderr)
     if "severity" in data and not isinstance(data["severity"], dict):
         print(f"loophalt: warning: config {path}: ignoring invalid "
               f"severity {data['severity']!r} (expected an object)",
               file=sys.stderr)
     elif isinstance(data.get("severity"), dict):
-        known = {r for r, _, _ in RULES} | \
-            {r["id"] for r in cfg["custom_rules"]}
         for rid, level in data["severity"].items():
             rule = str(rid).upper()
             norm = str(level).strip().lower()
@@ -10320,7 +10592,10 @@ def _materialize_history(root, cap=2000):
     """Write every unique blob from the repo's history (all refs)
     into a temp tree as <sha12>/<path>, so the normal scanner can run
     over history unchanged. Returns (tmpdir, {tmpfile: (path, sha)},
-    total_blobs). Raises ValueError when root is not a git repo."""
+    total_blobs). A file target selects its containing repository,
+    not just that file's history. Raises ValueError outside a git repo."""
+    if os.path.isfile(root):
+        root = os.path.dirname(os.path.abspath(root))
     def git(*a):
         proc = subprocess.run(["git", "-C", root] + list(a),
                               capture_output=True, text=True)
