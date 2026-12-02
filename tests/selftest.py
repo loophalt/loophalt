@@ -6303,6 +6303,65 @@ class TestVariableMediatedSqliXss(unittest.TestCase):
 
 
 
+class TestPrecompiledPatterns(unittest.TestCase):
+    """Issue #142: rule pattern tables are compiled once at import."""
+
+    def _module(self):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        return loophalt
+
+    def _all_patterns(self, table):
+        groups = table.values() if isinstance(table, dict) else [table]
+        for group in groups:
+            yield from group
+
+    def test_rule_pattern_tables_are_compiled(self):
+        mod = self._module()
+        tables = [(k, v) for k, v in vars(mod).items()
+                  if k.endswith("_PATS")]
+        self.assertTrue(tables, "no _*_PATS tables found")
+        for name, table in tables:
+            for pat in self._all_patterns(table):
+                self.assertIsInstance(pat, re.Pattern, name)
+
+    def test_shared_pattern_tables_are_compiled(self):
+        mod = self._module()
+        for table in (mod.ASSIGN_PATTERNS, mod._REDIR_SINKS):
+            for pat in self._all_patterns(table):
+                self.assertIsInstance(pat, re.Pattern)
+        for table in (mod._NOSQL_SINKS, mod._CORS_REFLECT,
+                      mod._CORS_CRED, mod._CORS_WILD, mod._LDAP_SINKS):
+            for pat in table.values():
+                self.assertIsInstance(pat, re.Pattern)
+
+    def test_regex_rule_compiled_and_string_patterns_agree(self):
+        mod = self._module()
+        src = ('api_key = "abcdefghijklmnop"\n'
+               'password = "hunter2"\n')
+        for lang in ("py", "js"):
+            ctx = mod.Ctx(f"t.{lang}", lang, src.splitlines())
+            for table in (mod._SEC001_PATS, mod._SEC002_PATS):
+                got_compiled = [(f.rule_id, f.line) for f in
+                                mod.regex_rule(ctx, "X", "high", "t",
+                                             table, "w", "f")]
+                string_table = {k: [p.pattern for p in v]
+                                for k, v in table.items()}
+                got_string = [(f.rule_id, f.line) for f in
+                              mod.regex_rule(ctx, "X", "high", "t",
+                                           string_table, "w", "f")]
+                self.assertEqual(got_compiled, got_string)
+                self.assertTrue(got_compiled, "expected findings")
+
+    def test_scan_is_deterministic(self):
+        mod = self._module()
+        path = os.path.join(FIX, "py_vuln.py")
+        first = [(f.rule_id, f.line) for f in mod.scan_file(path)]
+        second = [(f.rule_id, f.line) for f in mod.scan_file(path)]
+        self.assertEqual(first, second)
+        self.assertTrue(first, "expected findings on py_vuln.py")
+
+
 class TestSqliWrappedCall(unittest.TestCase):
     """Issue #262: SQLI001 must fire when a sink call wraps across lines."""
 
@@ -6346,7 +6405,6 @@ class TestSqliWrappedCall(unittest.TestCase):
                    '  "SELECT * FROM users WHERE id = ?", [id]\n'
                    ');\n')
         self.assertEqual(ids("js", safe_ph), [])
-
 
 
 if __name__ == "__main__":
