@@ -2051,10 +2051,13 @@ def rule_SEC001(ctx):
         "php": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
                 r"access[_-]?token|secret[_-]?key|client[_-]?secret)\s*=>?\s*"
                 r"['\"]([^'\"\s]{12,})['\"]"],
+        "rb": [r"(?i)(?<![A-Za-z0-9]):?(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
+               r"access[_-]?token|secret[_-]?key|client[_-]?secret)\s*(?:=>|[:=])\s*"
+               r"['\"]([^'\"\s]{12,})['\"]"],
     }
 
     def exclude(line):
-        if re.search(r"(?i)(process\.env|os\.environ|getenv|getenv\s*\()", line):
+        if re.search(r"(?i)(process\.env|os\.environ|getenv|ENV\[)", line):
             return True
         m = re.search(r"['\"]([^'\"]+)['\"]\s*$", line)
         return m is not None and not _secret_value_ok(m.group(1))
@@ -2076,10 +2079,11 @@ def rule_SEC002(ctx):
         "py": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*=\s*['\"]([^'\"\s]{4,})['\"]"],
         "go": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*[:=]\s*\"([^\"]{4,})\""],
         "php": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*=>?\s*['\"]([^'\"\s]{4,})['\"]"],
+        "rb": [r"(?i)(?<![A-Za-z0-9]):?(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*(?:=>|[:=])\s*['\"]([^'\"\s]{4,})['\"]"],
     }
 
     def exclude(line):
-        if re.search(r"(?i)(process\.env|os\.environ|getenv|getpass|prompt\s*\()", line):
+        if re.search(r"(?i)(process\.env|os\.environ|getenv|getpass|prompt\s*\(|ENV\[)", line):
             return True
         m = re.search(r"['\"]([^'\"]+)['\"]", line)
         return m is not None and not _secret_value_ok(m.group(1))
@@ -2096,7 +2100,7 @@ def rule_SEC002(ctx):
 def rule_SEC003(ctx):
     """Private key material committed to source."""
     pats = {lang: [r"-----BEGIN (?:RSA )?PRIVATE KEY-----"]
-            for lang in ("js", "py", "go", "php")}
+            for lang in ("js", "py", "go", "php", "rb")}
     return regex_rule(
         ctx, "SEC003", "critical", "Private key in source code", pats,
         "A committed private key is a fully compromised identity. Cloning "
@@ -2109,7 +2113,7 @@ def rule_SEC003(ctx):
 def rule_SEC004(ctx):
     """AWS access key ID."""
     pats = {lang: [r"\bAKIA[0-9A-Z]{16}\b"]
-            for lang in ("js", "py", "go", "php")}
+            for lang in ("js", "py", "go", "php", "rb")}
     return regex_rule(
         ctx, "SEC004", "high", "Hardcoded AWS access key ID", pats,
         "AWS keys in code get harvested by scanners within minutes of a "
@@ -2127,6 +2131,7 @@ def rule_SEC005(ctx):
         "py": re.compile(r"['\"]([^'\"\s]{20,})['\"]"),
         "go": re.compile(r"\"([^\"]{20,})\""),
         "php": re.compile(r"['\"]([^'\"\s]{20,})['\"]"),
+        "rb": re.compile(r"['\"]([^'\"\s]{20,})['\"]"),
     }
     # don't double-report lines already caught by SEC001/SEC002
     findings = []
@@ -2134,7 +2139,7 @@ def rule_SEC005(ctx):
     for i, line in enumerate(ctx.lines, 1):
         if not name_pat.search(line):
             continue
-        if re.search(r"(?i)(process\.env|os\.environ|getenv|getpass)", line):
+        if re.search(r"(?i)(process\.env|os\.environ|getenv|getpass|ENV\[)", line):
             continue
         m = lit.search(line)
         if not m:
@@ -7653,11 +7658,11 @@ def rule_EXTRACT001(ctx):
 
 RULES = [
     # id,       languages,        check function
-    ("SEC001", ("js", "py", "go", "php"), rule_SEC001),
-    ("SEC002", ("js", "py", "go", "php"), rule_SEC002),
-    ("SEC003", ("js", "py", "go", "php"), rule_SEC003),
-    ("SEC004", ("js", "py", "go", "php"), rule_SEC004),
-    ("SEC005", ("js", "py", "go", "php"), rule_SEC005),
+    ("SEC001", ("js", "py", "go", "php", "rb"), rule_SEC001),
+    ("SEC002", ("js", "py", "go", "php", "rb"), rule_SEC002),
+    ("SEC003", ("js", "py", "go", "php", "rb"), rule_SEC003),
+    ("SEC004", ("js", "py", "go", "php", "rb"), rule_SEC004),
+    ("SEC005", ("js", "py", "go", "php", "rb"), rule_SEC005),
     ("SQLI001", ("js",), _sqli_js),
     ("SQLI002", ("py",), _sqli_py),
     ("SQLI003", ("go",), _sqli_go),
