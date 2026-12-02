@@ -918,6 +918,44 @@ class TestFixtures(unittest.TestCase):
             "README severities drifted from --explain:\n"
             + "\n".join(mismatches))
 
+    def test_reference_rule_table_matches_rules(self):
+        """skills REFERENCE.md rule table matches `scan --rules` exactly
+        — IDs, CWE and language lists (issue #376), so the table cannot
+        drift from the scanner again."""
+        ref_path = os.path.join(
+            ROOT, "skills", "loophalt-security-scan", "REFERENCE.md")
+        with open(ref_path, encoding="utf-8") as fh:
+            reference = fh.read()
+        header = re.search(r"^## Rules \((\d+)\)$", reference, re.MULTILINE)
+        self.assertIsNotNone(header, "REFERENCE.md has no Rules header")
+        table = {m[0]: (m[1], m[2]) for m in re.findall(
+            r"^\| ([A-Z]+\d{3}) \| (CWE-\d+) \| ([^|]+) \|$",
+            reference, re.MULTILINE)}
+        self.assertEqual(len(table), int(header.group(1)),
+                         "REFERENCE.md header count differs from its "
+                         "rule rows")
+        proc = subprocess.run(
+            [sys.executable, SCANNER, "scan", "--rules", "."],
+            capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(proc.returncode, 0)
+        rules = {m[0]: (m[1], m[2]) for m in re.findall(
+            r"^([A-Z]+\d{3})\s+(CWE-\d+)\s+(\S+)\s*$",
+            proc.stdout, re.MULTILINE)}
+        self.assertEqual(sorted(table), sorted(rules),
+                         "REFERENCE.md rule table and --rules disagree "
+                         "on rule IDs")
+        mismatches = []
+        for rid in sorted(rules):
+            cwe, langs = table[rid][0], table[rid][1].strip()
+            if cwe != rules[rid][0] or langs != rules[rid][1]:
+                mismatches.append(
+                    f"{rid}: REFERENCE.md says {cwe} {langs}, "
+                    f"--rules says {rules[rid][0]} {rules[rid][1]}")
+        self.assertFalse(
+            mismatches,
+            "REFERENCE.md rule table drifted from --rules:\n"
+            + "\n".join(mismatches))
+
     def test_fix_dry_does_not_modify(self):
         target = os.path.join(FIX, "py_vuln.py")
         with open(target, "rb") as fh:
