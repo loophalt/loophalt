@@ -6,6 +6,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **DESER001 ported to Go (fixes #156)** — `gob.NewDecoder(...).Decode()` and `yaml.Unmarshal()` on tainted input now fire DESER001 (high). `json.Unmarshal` and literal payloads stay clean.
+
 - **DESER003 extended to Oj.load (fixes #310)** — `Oj.load` /
   `Oj.object_load` in `:auto` / `:object` mode on dynamic or
   tainted input now fire DESER003 (high on user-controlled input,

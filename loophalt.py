@@ -4643,6 +4643,71 @@ def rule_DESER001(ctx):
                         "attacker-controlled.",
                         "Use json_decode() for untrusted data, or pass "
                         "['allowed_classes' => false] to unserialize()."))
+    elif ctx.lang == "go":
+        # gob decoders are created on one line and decoded on another
+        # (dec := gob.NewDecoder(r); dec.Decode(&v)), so remember each
+        # creation's arguments for the later Decode call. Only a
+        # creation before the Decode line can feed it.
+        gob_decoders = []
+        for ln, line in enumerate(ctx.lines, 1):
+            m = re.search(
+                r"([A-Za-z_]\w*)\s*:?=\s*.*\bgob\.NewDecoder\s*\(", line)
+            if m:
+                creation_args = call_args(line, r"\bgob\.NewDecoder")
+                if creation_args is not None:
+                    gob_decoders.append((m.group(1), creation_args, ln))
+        for i, line in enumerate(ctx.lines, 1):
+            if re.search(r"\bgob\.NewDecoder\s*\(", line) \
+                    and re.search(r"\.Decode\s*\(", line):
+                # Chained form: gob.NewDecoder(r).Decode(&v) on one line.
+                args = call_args(line, r"\bgob\.NewDecoder")
+                if args is None:
+                    continue
+                taint_var, taint_src = ctx.flow(args, i)
+                if taint_var or taint_src:
+                    out.append(ctx.hit(
+                        "DESER001", "high",
+                        "Unsafe deserialization (gob.Decode on user-controlled input)", i,
+                        "Decoding attacker-controlled gob data is the Go analogue of unpickling — the sender names the types that get decoded.",
+                        "Never decode untrusted gob data. Use JSON, or sign the payload (HMAC) and verify before decoding.",
+                        taint=_taint_note(taint_var, taint_src, "gob.Decode")))
+                continue
+            m = re.search(r"([A-Za-z_]\w*)\.Decode\s*\(", line)
+            if m:
+                creation = None
+                for name, creation_args, ln in gob_decoders:
+                    if name == m.group(1) and ln < i:
+                        creation = creation_args
+                if creation is not None:
+                    taint_var, taint_src = ctx.flow(creation, i)
+                    if taint_var or taint_src:
+                        out.append(ctx.hit(
+                            "DESER001", "high",
+                            "Unsafe deserialization (gob.Decode on user-controlled input)", i,
+                            "Decoding attacker-controlled gob data is the Go analogue of unpickling — the sender names the types that get decoded.",
+                            "Never decode untrusted gob data. Use JSON, or sign the payload (HMAC) and verify before decoding.",
+                            taint=_taint_note(taint_var, taint_src, "gob.Decode")))
+                    continue
+            if re.search(r"\byaml\.Unmarshal\s*\(", line):
+                args = call_args(line, r"\byaml\.Unmarshal")
+                if args is None:
+                    continue
+                first = _first_arg(args)
+                if is_string_literal(first):
+                    continue
+                # []byte("...") / []byte(`...`) literal payload: inert.
+                if re.fullmatch(
+                        r"\[\]byte\(\s*(?:\"(?:\\.|[^\"\\])*\"|`[^`]*`)\s*\)",
+                        first.strip()):
+                    continue
+                taint_var, taint_src = ctx.flow(first, i)
+                if taint_var or taint_src:
+                    out.append(ctx.hit(
+                        "DESER001", "high",
+                        "Unsafe deserialization (yaml.Unmarshal on user-controlled input)", i,
+                        "yaml.Unmarshal on attacker-controlled YAML can instantiate unexpected types via tags.",
+                        "Never unmarshal untrusted YAML into a dynamic target. Use encoding/json, or a strict YAML decoder with known types.",
+                        taint=_taint_note(taint_var, taint_src, "yaml.Unmarshal")))
     elif ctx.lang == "js":
         pats = [r"\bserialize\.unserialize\s*\(",
                 r"require\s*\(\s*['\"]node-serialize['\"]\s*\)"]
@@ -7959,7 +8024,7 @@ RULES = [
     ("DBG001", ("js", "py", "go", "php"), rule_DBG001),
     ("ERR001", ("js", "py", "go", "php", "rb"), rule_ERR001),
     ("PROTO001", ("js",), rule_PROTO001),
-    ("DESER001", ("js", "py", "php"), rule_DESER001),
+    ("DESER001", ("js", "py", "php", "go"), rule_DESER001),
     ("NOSQL001", ("js", "py", "php"), rule_NOSQL001),
     ("XXE001", ("py", "php"), rule_XXE001),
     ("REDIR001", ("js", "py", "go", "php", "rb"), rule_REDIR001),
