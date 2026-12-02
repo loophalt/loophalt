@@ -77,3 +77,12 @@ $doc = new DOMDocument();
 $doc->load('users.xml');
 $xpath = new DOMXPath($doc);
 $safe = $xpath->query("//user[username='alice']/email");
+
+// --- Issue #371: create_function() with a literal code body (EVAL009-safe) ---
+$fn = create_function('$a', 'return $a * 2;'); // EVAL009-safe: literal body
+$fn2 = create_function('$a', 'return 1;'); // EVAL009-safe: literal body
+$litCode = 'return $a;';
+$fn3 = create_function('$a', $litCode); // EVAL009-safe: variable holding a literal
+// $fn4 = create_function('$a', $_GET['code']); // EVAL009-safe: commented out
+$obj->create_function('$a', $_GET['code']); // EVAL009-safe: method call, not the global function
+$s = "create_function('\$a', \$_GET['x'])"; // EVAL009-safe: sink named inside a string

@@ -3933,6 +3933,79 @@ def rule_EVAL003(ctx):
     return out
 
 
+# EVAL009 — PHP create_function() with a user-controlled code body
+# ---------------------------------------------------------------------------
+
+def rule_EVAL009(ctx):
+    """create_function() whose code-body argument is user-controlled (PHP).
+
+    create_function('$args', $code) compiles $code into a function at
+    runtime — eval() in disguise (deprecated in PHP 7.2, removed in
+    PHP 8.0, still present in legacy codebases). Only the second
+    argument is code: a dynamic first argument is just a parameter
+    list. A fully literal body stays silent (issue #371).
+    """
+    if ctx.lang != "php":
+        return []
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        # Every create_function( on this line, in order. A call named
+        # only inside a string or a comment stays silent, as does a
+        # method/static call ($obj->create_function(),
+        # Foo::create_function()): only the global function compiles
+        # code. _iter_call_args yields one argument list per match in
+        # the same order, so zip pairs each yield with its match.
+        matches = list(re.finditer(
+            r"(?<![\w>:])create_function\s*\(", line))
+        if not matches:
+            continue
+        for m, args in zip(
+                matches,
+                _iter_call_args(ctx.lines, i,
+                                r"(?<![\w>:])create_function")):
+            if _in_string(line, m.start(), "php"):
+                continue
+            if re.search(r"(->|::)\s*$", line[:m.start()]):
+                continue
+            parts = _split_top_level_args(args)
+            if len(parts) < 2:
+                continue
+            body = parts[1].strip()
+            if not body:
+                continue
+            if _is_constant_payload(body):
+                continue  # literal body: inert
+            # Taint as of this call only: assignments after it, and
+            # reassignments to trusted data before it, do not count.
+            tainted_here = _php_tainted_asof(ctx.lines, i)
+            taint_var, taint_src = _flow_in(body, tainted_here,
+                                            ctx.lang)
+            dynamic = (
+                # Concatenation: 'return ' . $x . ';' / $x . ';'
+                re.search(r"""['"]\s*\.\s*|\.\s*['"]|\.\s*\$|\$\w+\s*\.""",
+                          body) is not None
+                # Double-quoted interpolation: "return $x;"
+                or (body.startswith('"')
+                    and re.search(r"\$[A-Za-z_{]", body) is not None)
+                # Variable built by concatenation / interpolation above.
+                or any(word_in(body, v)
+                       for v in ctx.formatted_at(i)))
+            if taint_var or taint_src or dynamic:
+                out.append(ctx.hit(
+                    "EVAL009", "critical",
+                    "create_function() with user-controlled code",
+                    i,
+                    "create_function() compiles its second argument "
+                    "into a function at runtime — a user-controlled "
+                    "code body is arbitrary code execution, exactly "
+                    "like eval().",
+                    "Never build a function body from user input. Use "
+                    "a closure or a named function instead.",
+                    taint=_taint_note(taint_var, taint_src,
+                                      "create_function()")))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # SSRF — server-side request forgery
 # ---------------------------------------------------------------------------
@@ -7920,7 +7993,7 @@ def rule_EXTRACT001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 102 rules
+# Rule registry — 103 rules
 
 # ---------------------------------------------------------------------------
 
@@ -7959,6 +8032,7 @@ RULES = [
     ("EVAL001", ("js", "py", "go", "php"), rule_EVAL001),
     ("EVAL002", ("js",), rule_EVAL002),
     ("EVAL003", ("php",), rule_EVAL003),
+    ("EVAL009", ("php",), rule_EVAL009),
     ("EVAL004", ("rb",), rule_EVAL004),
     ("EVAL006", ("py",), rule_EVAL006),
     ("SSRF001", ("js", "py", "go", "php"), rule_SSRF001),
@@ -8094,7 +8168,7 @@ RULE_CWE = {
     "CRY004": "CWE-329", "CRY005": "CWE-327",
     # Code / eval injection (CWE-95); PHP external variable
     # modification (CWE-473); template injection (CWE-1336).
-    "EVAL001": "CWE-95", "EVAL002": "CWE-95", "EVAL003": "CWE-473", "EVAL004": "CWE-95", "EVAL006": "CWE-706", "SSTI001": "CWE-1336",
+    "EVAL001": "CWE-95", "EVAL002": "CWE-95", "EVAL003": "CWE-473", "EVAL004": "CWE-95", "EVAL006": "CWE-706", "EVAL009": "CWE-94", "SSTI001": "CWE-1336",
     "SSRF001": "CWE-918",
     "AUTH001": "CWE-306",
     "CORS001": "CWE-942", "CORS002": "CWE-942",
@@ -8473,7 +8547,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 102 rules, fired or not) stays fast. Returns {} when the file
+    all 103 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META
