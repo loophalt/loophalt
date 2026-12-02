@@ -6219,6 +6219,89 @@ class TestPriority(unittest.TestCase):
         self.assertEqual(d["priority_band"], "P2")
 
 
+class TestIssue156Deser001Go(unittest.TestCase):
+    """Issue #156: DESER001 ported to Go — gob.Decode and
+    yaml.Unmarshal on user-controlled input fire (high); json.Unmarshal
+    and literal payloads stay silent."""
+
+    def _deser_hits(self, body):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "deser_go.go")
+            with open(path, "w") as fh:
+                fh.write(body)
+            _code, data = scan_json(tmp)
+            return [f for f in data["findings"]
+                    if f["rule_id"] == "DESER001"]
+
+    def test_gob_and_yaml_tainted_and_clean(self):
+        cases = [
+            ("gob_two_step",
+             "package main\n\n"
+             "func handleGob(w http.ResponseWriter, r *http.Request) {\n"
+             "\tname := r.FormValue(\"name\")\n"
+             "\tvar p Profile\n"
+             "\tdec := gob.NewDecoder(bytes.NewBufferString(name))\n"
+             "\tdec.Decode(&p)\n"
+             "}\n",
+             1, "gob.Decode"),
+            ("gob_chained",
+             "package main\n\n"
+             "func handleGob(w http.ResponseWriter, r *http.Request) {\n"
+             "\tname := r.FormValue(\"name\")\n"
+             "\tvar p Profile\n"
+             "\tgob.NewDecoder(bytes.NewBufferString(name)).Decode(&p)\n"
+             "}\n",
+             1, "gob.Decode"),
+            ("yaml_tainted_var",
+             "package main\n\n"
+             "func handleYAML(w http.ResponseWriter, r *http.Request) {\n"
+             "\tbody := r.FormValue(\"cfg\")\n"
+             "\tvar out interface{}\n"
+             "\tyaml.Unmarshal([]byte(body), &out)\n"
+             "}\n",
+             1, "yaml.Unmarshal"),
+            ("yaml_direct_source",
+             "package main\n\n"
+             "func handleYAML(w http.ResponseWriter, r *http.Request) {\n"
+             "\tvar out interface{}\n"
+             "\tyaml.Unmarshal([]byte(r.FormValue(\"cfg\")), &out)\n"
+             "}\n",
+             1, "r.FormValue"),
+            ("json_control",
+             "package main\n\n"
+             "func handleJSON(w http.ResponseWriter, r *http.Request) {\n"
+             "\tbody := r.FormValue(\"cfg\")\n"
+             "\tvar out interface{}\n"
+             "\tjson.Unmarshal([]byte(body), &out)\n"
+             "}\n",
+             0, None),
+            ("yaml_literal",
+             "package main\n\n"
+             "func handleYAML() {\n"
+             "\tvar out interface{}\n"
+             "\tyaml.Unmarshal([]byte(\"a: 1\"), &out)\n"
+             "}\n",
+             0, None),
+            ("gob_clean_reader",
+             "package main\n\n"
+             "func handleGob() {\n"
+             "\tf, _ := os.Open(\"data.gob\")\n"
+             "\tvar p Profile\n"
+             "\tdec := gob.NewDecoder(f)\n"
+             "\tdec.Decode(&p)\n"
+             "}\n",
+             0, None),
+        ]
+        for name, body, expected_count, expected_taint in cases:
+            with self.subTest(name=name):
+                hits = self._deser_hits(body)
+                self.assertEqual(len(hits), expected_count, name)
+                if expected_count:
+                    self.assertEqual(hits[0]["severity"], "high", name)
+                    self.assertIn(expected_taint,
+                                  hits[0].get("taint_flow") or "", name)
+
+
 class TestVariableMediatedSqliXss(unittest.TestCase):
     """Issue #261: variable-mediated SQLI001-004 and XSS004 payloads."""
 
