@@ -6,6 +6,14 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **NOSQL001 ported to Go** — `collection.(Find|FindOne|UpdateOne|
+  UpdateMany|DeleteOne|DeleteMany|ReplaceOne|Aggregate|CountDocuments)`
+  on a `bson.M` filter built from request data now fires NOSQL001
+  (fixes #157). The sink only applies to files importing
+  `go.mongodb.org/mongo-driver`, so other `Find` methods stay silent,
+  and a literal filter stays clean. Go fixtures extended and covered
+  by selftest.
+
 - **DESER003 extended to Oj.load (fixes #310)** — `Oj.load` /
   `Oj.object_load` in `:auto` / `:object` mode on dynamic or
   tainted input now fire DESER003 (high on user-controlled input,

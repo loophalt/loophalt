@@ -4678,6 +4678,8 @@ _NOSQL_SINKS = {
     "php": r"->(find|findOne|findOneAndUpdate|findOneAndDelete|updateOne|"
            r"updateMany|deleteOne|deleteMany|replaceOne|aggregate|"
            r"countDocuments)\s*\(",
+    "go": r"\.(Find|FindOne|UpdateOne|UpdateMany|DeleteOne|DeleteMany|"
+          r"ReplaceOne|Aggregate|CountDocuments)\s*\(",
 }
 
 # PHP scalar casts of a superglobal read ((int)$_GET['x'], intval($_GET['x'])):
@@ -4700,6 +4702,11 @@ def rule_NOSQL001(ctx):
     # The PHP sink pattern is a bare method-name match, so it only applies
     # to files that use the MongoDB library (not e.g. Doctrine ORM repos).
     if ctx.lang == "php" and not any("MongoDB" in l for l in ctx.lines):
+        return out
+    # The Go sink pattern is a bare method-name match, so it only applies
+    # to files that use the MongoDB driver (not e.g. an ORM with a Find
+    # method of its own).
+    if ctx.lang == "go" and not any("mongo-driver" in l for l in ctx.lines):
         return out
     for i, line in enumerate(ctx.lines, 1):
         m = re.search(sink, line)
@@ -7970,7 +7977,7 @@ RULES = [
     ("ERR001", ("js", "py", "go", "php", "rb"), rule_ERR001),
     ("PROTO001", ("js",), rule_PROTO001),
     ("DESER001", ("js", "py", "php"), rule_DESER001),
-    ("NOSQL001", ("js", "py", "php"), rule_NOSQL001),
+    ("NOSQL001", ("js", "py", "php", "go"), rule_NOSQL001),
     ("XXE001", ("py", "php"), rule_XXE001),
     ("REDIR001", ("js", "py", "go", "php", "rb"), rule_REDIR001),
     ("ZIP001", ("js", "py", "php"), rule_ZIP001),

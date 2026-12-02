@@ -261,7 +261,7 @@ EXPECTED = {
                    "HDR001", "UPL001", "CRY005", "ERR001", "CORS001", "JWT002",
                    "SSRF001", "PATH001", "PATH002",
                    "CRY001", "CRY002", "SEC003", "SEC004", "REDIR001", "EVAL001", "JWT001",
-                   "DBG001", "PPROF001", "REDOS002", "CSRF001", "CRY006"},
+                   "DBG001", "PPROF001", "REDOS002", "CSRF001", "CRY006", "NOSQL001"},
     "go_bare_listen.go": {"HDR001", "SEC002"},
     "php_vuln.php": {"SEC001", "SEC002", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003",
                      "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",
@@ -4174,6 +4174,70 @@ class TestNosqlPhp(unittest.TestCase):
             "<?php\n"
             "$repo = $em->getRepository(User::class);\n"
             "$repo->find($_GET['id']);\n")
+        self.assertNotIn("NOSQL001", got)
+
+
+class TestNosqlGo(unittest.TestCase):
+    """NOSQL001 on Go: mongo-driver calls only, literal filters silent."""
+
+    def _nosql_ids(self, source):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "app.go")
+            with open(path, "w") as fh:
+                fh.write(source)
+            _, findings = scan(path)
+        return rule_ids(findings)
+
+    def _mongo_src(self, body):
+        return (
+            "package main\n"
+            "import (\n"
+            "\t\"context\"\n"
+            "\t\"net/http\"\n"
+            "\t\"go.mongodb.org/mongo-driver/bson\"\n"
+            "\t\"go.mongodb.org/mongo-driver/mongo\"\n"
+            ")\n"
+            "var users *mongo.Collection\n" + body)
+
+    def test_tainted_filter_variable_flagged(self):
+        got = self._nosql_ids(self._mongo_src(
+            "func login(w http.ResponseWriter, r *http.Request) {\n"
+            "\tusername := r.FormValue(\"username\")\n"
+            "\tpassword := r.FormValue(\"password\")\n"
+            "\tfilter := bson.M{\"username\": username, \"password\": password}\n"
+            "\tusers.FindOne(context.Background(), filter)\n"
+            "}\n"))
+        self.assertIn("NOSQL001", got,
+                      f"expected NOSQL001 (got {sorted(got)})")
+
+    def test_tainted_value_inline_flagged(self):
+        got = self._nosql_ids(self._mongo_src(
+            "func search(w http.ResponseWriter, r *http.Request) {\n"
+            "\tq := r.FormValue(\"q\")\n"
+            "\tusers.Find(context.Background(), bson.M{\"name\": q})\n"
+            "}\n"))
+        self.assertIn("NOSQL001", got,
+                      f"expected NOSQL001 (got {sorted(got)})")
+
+    def test_literal_filter_not_flagged(self):
+        got = self._nosql_ids(self._mongo_src(
+            "func lookup(w http.ResponseWriter, r *http.Request) {\n"
+            "\tusers.FindOne(context.Background(), "
+            "bson.M{\"_id\": \"507f1f77bcf86cd799439011\"})\n"
+            "}\n"))
+        self.assertNotIn("NOSQL001", got)
+
+    def test_non_mongo_find_not_flagged(self):
+        got = self._nosql_ids(
+            "package main\n"
+            "import (\"net/http\")\n"
+            "type Store struct{}\n"
+            "func (s *Store) Find(q string) {}\n"
+            "var users *Store\n"
+            "func search(w http.ResponseWriter, r *http.Request) {\n"
+            "\tq := r.FormValue(\"q\")\n"
+            "\tusers.Find(q)\n"
+            "}\n")
         self.assertNotIn("NOSQL001", got)
 
 

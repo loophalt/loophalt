@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -24,9 +25,12 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/csrf"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
 var db *sql.DB
+var users *mongo.Collection
 
 func fileChecksum(data []byte) [32]byte {
 	return sha256.Sum256(data) // safe: checksum of file data
@@ -228,4 +232,10 @@ func setSessionCookie(w http.ResponseWriter) {
 		Secure:   true,
 		HttpOnly: true,
 	}) // Issue #79-safe: strict same-site session cookie
+}
+
+// --- Issue #157-safe: NOSQL001 Go counterparts ---
+func mongoLookupSafe(w http.ResponseWriter, r *http.Request) {
+	// NOSQL001-safe: a literal filter carries no user input.
+	users.FindOne(context.Background(), bson.M{"_id": "507f1f77bcf86cd799439011"})
 }

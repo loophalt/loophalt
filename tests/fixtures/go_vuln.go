@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/des"
@@ -25,9 +26,12 @@ import (
 	texttemplate "text/template"
 
 	"github.com/golang-jwt/jwt/v5"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
 var db *sql.DB
+var users *mongo.Collection
 
 const apiKey = "sk-live-9f2k4m7q8w3e5r6t7y2u9i4o6p1" // SEC001
 const password = "s3cr3t-p@ssw0rd-2024" // SEC002
@@ -256,4 +260,17 @@ func formVulnRoutes(r *gin.Engine, mux *mux.Router) {
 	r.POST("/submit", submitForm) // Issue #79: gin POST, no defence
 	mux.HandleFunc("/update", submitForm) // Issue #79: mux, no method restriction
 	http.HandleFunc("POST /api/delete", submitForm) // Issue #79: Go 1.22 method pattern
+}
+
+// --- Issue #157: NOSQL001 Go port — mongo-driver queries from input ---
+func mongoLogin(w http.ResponseWriter, r *http.Request) {
+	username := r.FormValue("username") // tainted
+	password := r.FormValue("password") // tainted
+	filter := bson.M{"username": username, "password": password}
+	users.FindOne(context.Background(), filter) // NOSQL001: operator injection via tainted filter
+}
+
+func mongoSearch(w http.ResponseWriter, r *http.Request) {
+	q := r.FormValue("q") // tainted
+	users.Find(context.Background(), bson.M{"name": q}) // NOSQL001: tainted value inline in filter
 }
