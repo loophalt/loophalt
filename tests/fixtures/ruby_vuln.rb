@@ -37,6 +37,12 @@ obj3 = Marshal.load("fixed") # safe: constant
 doc = YAML.load(params[:yaml]) # DESER003 (YAML.load)
 doc2 = YAML.safe_load(params[:yaml]) # safe: safe_load
 doc3 = YAML.load(File.read('config.yml')) # DESER003 (YAML.load dynamic)
+json_body = File.read('data.json')
+obj4 = Oj.load(params[:data]) # DESER003 (tainted)
+obj5 = Oj.load(json_body, mode: :object) # DESER003 (object mode, dynamic data, medium)
+obj6 = Oj.load(json_body, mode: :strict) # safe: strict mode
+obj7 = Oj.load('{"a":1}') # safe: constant
+obj8 = Oj.strict_load(params[:data]) # safe: strict_load
 
 token = rand(1_000_000) # RAND005 (weak randomness for token)
 otp = rand(100000..999999) # RAND005 (OTP)
@@ -44,6 +50,8 @@ safe_token = SecureRandom.hex(32) # safe: SecureRandom
 
 Digest::MD5.hexdigest(password) # CRY001 (MD5 password hash)
 Digest::SHA1.hexdigest(password) # CRY002 (SHA-1 password hash)
+Digest::SHA256.hexdigest(password) # CRY006 (SHA-256 password hash)
+Digest::SHA512.hexdigest(password) # CRY006 (SHA-512 password hash)
 
 @user = User.new(params[:user]) # MASS001 (raw params)
 @account.update(params[:account]) # MASS001
@@ -189,3 +197,11 @@ config[:api_key] = "ak-live-5r4e3w2q1a0s9d8f7g" # SEC001 (bracket index)
 @api_key ||= "ak-live-3e4r5t6y7u8i9o0p1a" # SEC001 (or-assign)
 api_key = ENV["API_KEY"] || "Zx9kQ2mV7pL4tR8wB3nF6yH1cJ5dG0sA" # SEC005 (hardcoded fallback)
 config[:password] = "hunter2-hunter2" # SEC002 (bracket index)
+# Regexes whose repeated group itself repeats backtrack catastrophically
+# on near-miss input (ReDoS).
+evil_re = /(a+)+$/ # REDOS001 (regex literal)
+evil_re2 = %r{(\w*)*} # REDOS001 (%r literal)
+evil_re3 = Regexp.new("(a*)*") # REDOS001 (Regexp.new)
+input.match?(/(\d+)+/) # REDOS001 (match? call)
+simple_re = /(a|b)+$/ # safe: group repeats but holds no quantifier
+bounded_re = /\A\d{1,3}\z/ # safe: bounded pattern, no repeated group
