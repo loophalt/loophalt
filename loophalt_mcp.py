@@ -11,8 +11,10 @@ other coding agents) as three tools:
 Protocol: JSON-RPC 2.0 over stdio, newline-delimited messages, MCP
 protocol version 2024-11-05. Standard library only — the same
 zero-dependency promise as the scanner itself. The server shells out
-to the `loophalt.py` sitting next to this file and relays its JSON
-report; it implements no scanning logic of its own.
+to the scanner and relays its JSON report; it implements no scanning
+logic of its own. It finds the scanner as the `loophalt.py` shim next
+to this file in a checkout, else the installed `loophalt` console
+script, else the installed package (`python -m loophalt`).
 
 Run:  python3 loophalt_mcp.py        (then speak MCP on stdin/stdout)
 Configure a client with the path to this file, e.g. Claude Code:
@@ -23,12 +25,29 @@ Configure a client with the path to this file, e.g. Claude Code:
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCANNER = os.path.join(HERE, "loophalt.py")
+
+
+def _scanner_cmd():
+    """Command that runs the scanner from this server's layout.
+
+    Checkout: the `loophalt.py` shim sits next to this file.
+    Installed (wheel): the shim is not installed — the `loophalt`
+    package is — so prefer the `loophalt` console script when it is
+    on PATH, else run the installed package as a module.
+    """
+    if os.path.exists(SCANNER):
+        return [sys.executable, SCANNER]
+    exe = shutil.which("loophalt")
+    if exe:
+        return [exe]
+    return [sys.executable, "-m", "loophalt"]
 PROTOCOL = "2024-11-05"
 SERVER = {"name": "loophalt", "version": "1.3.0"}
 MAX_FINDINGS_IN_REPLY = 100
@@ -38,7 +57,7 @@ TOOLS = [
         "name": "scan",
         "description": (
             "Scan code for security vulnerabilities with Loophalt "
-            "(90 rules, taint tracking). Returns the findings with "
+            "(100 rules, taint tracking). Returns the findings with "
             "rule IDs, severities, locations and fixes."),
         "inputSchema": {
             "type": "object",
@@ -85,7 +104,7 @@ TOOLS = [
 
 
 def _run_scanner(args):
-    return subprocess.run([sys.executable, SCANNER] + args,
+    return subprocess.run(_scanner_cmd() + args,
                           capture_output=True, text=True, cwd=HERE)
 
 
