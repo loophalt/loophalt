@@ -6,6 +6,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **EVAL009 (fixes #371)** — PHP `create_function()` with a
+  user-controlled code body now fires EVAL009 (critical):
+  `create_function()` compiles its second argument into a function
+  at runtime, so a tainted or dynamically built body (direct
+  superglobal, tainted variable, concatenation, double-quoted
+  interpolation, multi-line call) is arbitrary code execution.
+  A fully literal body stays silent, as do method/static calls,
+  comments and sinks named inside strings. PHP fixtures extended
+  and covered by selftest.
+
 - **DESER003 extended to Oj.load (fixes #310)** — `Oj.load` /
   `Oj.object_load` in `:auto` / `:object` mode on dynamic or
   tainted input now fire DESER003 (high on user-controlled input,

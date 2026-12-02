@@ -126,3 +126,15 @@ $doc->load('users.xml');
 $xpath = new DOMXPath($doc);
 $user = $_GET['user']; // tainted
 $result = $xpath->query("//user[username='" . $user . "']/email"); // XPATH001 (concat) NOSONAR
+
+// --- Issue #371: create_function() with user-controlled code (EVAL009) ---
+$fn = create_function('$a', $_GET['code']); // EVAL009 (direct superglobal)
+$fn2 = create_function('$a', 'return ' . $_GET['expr'] . ';'); // EVAL009 (concat)
+$code = $_POST['code'];
+$fn3 = create_function('$a', $code); // EVAL009 (tainted var)
+$body = 'return ' . $_GET['x'] . ';';
+$fn4 = create_function('$a', $body); // EVAL009 (tainted var, built by concat)
+$fn5 = create_function('$a', "return $x;"); // EVAL009 (double-quoted interpolation)
+$fn6 = create_function( // EVAL009 (multiline tainted)
+    '$a', $_GET['multi']
+);

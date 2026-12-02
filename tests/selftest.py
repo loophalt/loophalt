@@ -264,7 +264,7 @@ EXPECTED = {
                    "DBG001", "PPROF001", "REDOS002", "CSRF001", "CRY006"},
     "go_bare_listen.go": {"HDR001", "SEC002"},
     "php_vuln.php": {"SEC001", "SEC002", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003",
-                     "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",
+                     "EVAL009", "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",
                      "DESER001", "XXE001", "REDIR001", "ZIP001", "UPL001",
                      "REDOS001", "TLS002", "CRY005", "LOG001", "LDAP001",
                      "RAND004", "JWT001", "JWT002", "NOSQL001", "ERR001", "CORS001", "DBG001",
@@ -468,6 +468,59 @@ class TestFixtures(unittest.TestCase):
         self.assertEqual(jwt_lines, {2, 4},
                          "only executable interpolations and command calls fire")
 
+    def test_php_eval009_each_vulnerable_call(self):
+        _code, findings = scan(os.path.join(FIX, "php_vuln.php"))
+        eval_lines = {f["line"] for f in findings
+                      if f["rule_id"] == "EVAL009"}
+        with open(os.path.join(FIX, "php_vuln.php"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// EVAL009 (" in line
+        }
+        self.assertTrue(expected_lines.issubset(eval_lines),
+                        f"EVAL009 missing from fixture lines {sorted(expected_lines - eval_lines)}")
+        self.assertGreaterEqual(len(eval_lines), 6,
+                                "PHP EVAL009 checks should catch each risky form")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "EVAL009"}, {"critical"})
+
+    def test_php_eval009(self):
+        """EVAL009 (issue #371): PHP create_function() fires on a
+        tainted code body (direct source, tainted variable, a variable
+        built by concatenation, double-quoted interpolation and a
+        multi-line call) and stays silent on literal bodies, a variable
+        holding a literal, comments, method calls, sinks named inside
+        a string and a call with no code argument."""
+        code = (
+            "$fn = create_function('$a', $_GET['code']);\n"              # 1 EVAL009 critical
+            "$fn2 = create_function('$a', 'return ' . $_GET['expr'] . ';');\n"  # 2 EVAL009 critical
+            "$code = $_POST['code'];\n"                                  # 3
+            "$fn3 = create_function('$a', $code);\n"                     # 4 EVAL009 critical
+            "$body = 'return ' . $_GET['x'] . ';';\n"                    # 5
+            "$fn4 = create_function('$a', $body);\n"                     # 6 EVAL009 critical
+            "$fn5 = create_function('$a', \"return $x;\");\n"           # 7 EVAL009 critical
+            "$fn6 = create_function(\n"                                 # 8 EVAL009 critical
+            "    '$a', $_GET['multi']\n"                                 # 9
+            ");\n"                                                       # 10
+            "$fn7 = create_function('$a', 'return $a * 2;');\n"         # 11 silent (literal)
+            "$lit = 'return $a;';\n"                                     # 12
+            "$fn8 = create_function('$a', $lit);\n"                     # 13 silent (literal var)
+            "// $fn9 = create_function('$a', $_GET['code']);\n"         # 14 silent (comment)
+            "$obj->create_function('$a', $_GET['code']);\n"              # 15 silent (method)
+            "$s = \"create_function('$a', $_GET['x'])\";\n"              # 16 silent (in string)
+            "$fn10 = create_function('$a');\n"                          # 17 silent (no code arg)
+        )
+        findings = self._scan_source(code, ".php")
+        eval_lines = {f["line"] for f in findings
+                      if f["rule_id"] == "EVAL009"}
+        self.assertEqual(eval_lines, {1, 2, 4, 6, 7, 8},
+                         "only user-controlled create_function() bodies fire")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "EVAL009"}, {"critical"})
+        self.assertEqual({f["line"] for f in findings}, eval_lines,
+                         "the snippet must produce no other findings")
+
     def test_ruby_crlf001_bot_review_cases(self):
         # Bot-review follow-up on PR #338: concatenation, shorthand
         # interpolation, request-header copies, compound writes,
@@ -628,8 +681,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 102, "SARIF should list all 102 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 102,
+        self.assertEqual(len(rules), 103, "SARIF should list all 103 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 103,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -857,12 +910,12 @@ class TestFixtures(unittest.TestCase):
                     validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 102 rules with full        descriptions and help links (issue #7)."""
+        """A clean scan (0 results) still lists all 103 rules with full        descriptions and help links (issue #7)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
         self.assertEqual(code, 0)
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
-        self.assertEqual(len(rules), 102)
+        self.assertEqual(len(rules), 103)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -1138,7 +1191,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("102 rules total", proc.stdout)
+        self.assertIn("103 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -1255,8 +1308,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 102,
-                         "--rules should list 102 rule IDs")
+        self.assertEqual(len(ids), 103,
+                         "--rules should list 103 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
