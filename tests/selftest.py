@@ -278,7 +278,8 @@ EXPECTED = {
                     "CMP001", "RAND004"},
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
     "ruby_vuln.rb": {"CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
-                     "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "CRLF001"},
+                     "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "CRLF001",
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005"},
 }
 
@@ -392,6 +393,25 @@ class TestFixtures(unittest.TestCase):
                         f"JWT002 missing from fixture lines {sorted(expected_lines - jwt_lines)}")
         self.assertGreaterEqual(len(jwt_lines), 5,
                                 "Ruby JWT checks should catch each risky form")
+
+    def test_ruby_sec001_sec005_each_vulnerable_line(self):
+        """SEC001–SEC005 (issue #281): Ruby secret assignments fire on
+        their marked fixture lines — plain assignment, CONSTANT,
+        hash-key (`key:`) and hash-rocket (`:key =>`) forms, a private
+        key, an AKIA key and a high-entropy secret-named value."""
+        _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
+        with open(os.path.join(FIX, "ruby_vuln.rb"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        for rule in ("SEC001", "SEC002", "SEC003", "SEC004", "SEC005"):
+            hits = {f["line"] for f in findings if f["rule_id"] == rule}
+            expected_lines = {
+                i for i, line in enumerate(lines, 1)
+                if "#" in line and rule in line.split("#", 1)[1]
+            }
+            self.assertTrue(
+                expected_lines.issubset(hits),
+                f"{rule} missing from fixture lines "
+                f"{sorted(expected_lines - hits)}")
 
     def test_ruby_path001_each_vulnerable_call(self):
         _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
