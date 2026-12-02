@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -240,17 +241,17 @@ EXPECTED = {
                    "PROTO001", "NOSQL001", "REDIR001", "JWT002", "UPL001",
                    "REDOS001", "REDOS002", "LOG001", "ZIP001", "TLS002", "CRY001", "CRY005",
                    "LDAP001", "CSRF001", "HDR001", "DESER001", "DBG001",
-                   "CRY002", "CRY003", "SEC003", "SEC004", "XPATH001"},
+                   "CRY002", "CRY003", "SEC003", "SEC004", "XPATH001", "CRY006"},
     "ts_vuln.ts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.mts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.cts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "py_vuln.py": {"SEC001", "SEC002", "SQLI002", "CMD002", "SSRF001", "TLS001",
-                   "PATH001", "EVAL001", "RAND002", "CRY001", "CRY002",
+                   "PATH001", "EVAL001", "EVAL006", "RAND002", "CRY001", "CRY002",
                    "AUTH001", "DBG001", "ERR001",
                    "DESER001", "NOSQL001", "XXE001", "REDIR001", "ZIP001",
                    "CSRF001", "UPL001", "REDOS001", "REDOS002", "JWT002", "TLS002",
                    "CRY005", "LOG001", "LDAP001", "HDR001", "XSS006",
-                   "CRY003", "CRY004", "XPATH001"},
+                   "CRY003", "CRY004", "XPATH001", "CRY006"},
     "py_suppress_next.py": {"EVAL001", "SEC001"},
     "mktemp_vuln.py": {"PATH003"},
     "tf_vuln.tf": {"TF001", "TF002", "TF003", "TF004"},
@@ -260,14 +261,14 @@ EXPECTED = {
                    "HDR001", "UPL001", "CRY005", "ERR001", "CORS001", "JWT002",
                    "SSRF001", "PATH001", "PATH002",
                    "CRY001", "CRY002", "SEC003", "SEC004", "REDIR001", "EVAL001", "JWT001",
-                   "DBG001", "PPROF001", "REDOS002"},
+                   "DBG001", "PPROF001", "REDOS002", "CSRF001", "CRY006"},
     "go_bare_listen.go": {"HDR001", "SEC002"},
     "php_vuln.php": {"SEC001", "SEC002", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003",
                      "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",
                      "DESER001", "XXE001", "REDIR001", "ZIP001", "UPL001",
                      "REDOS001", "TLS002", "CRY005", "LOG001", "LDAP001",
                      "RAND004", "JWT001", "JWT002", "NOSQL001", "ERR001", "CORS001", "DBG001",
-                     "CRY003", "CRY004", "SEC003", "SEC004", "PATH002", "XPATH001"},
+                     "CRY003", "CRY004", "SEC003", "SEC004", "PATH002", "XPATH001", "CRY006"},
     "mixed_vuln.py": {"SEC003", "SEC004", "SEC005", "PATH002", "CORS001",
                       "DBG001"},
     "v2_vuln.js": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
@@ -279,7 +280,7 @@ EXPECTED = {
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
     "ruby_vuln.rb": {"CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "CRLF001",
-                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005"},
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY006", "REDOS001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005"},
 }
 
@@ -678,8 +679,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 100, "SARIF should list all 100 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 100,
+        self.assertEqual(len(rules), 102, "SARIF should list all 102 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 102,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -713,10 +714,10 @@ class TestFixtures(unittest.TestCase):
         with workflow-command escaping, and exit code unchanged."""
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"))
         self.assertEqual(code, 1)
-        self.assertEqual(len(lines), 59)
+        self.assertEqual(len(lines), 63)
         errors = [l for l in lines if l.startswith("::error ")]
         warnings = [l for l in lines if l.startswith("::warning ")]
-        self.assertEqual(len(errors), 42)
+        self.assertEqual(len(errors), 46)
         self.assertEqual(len(warnings), 17)
         for line in lines:
             self.assertRegex(
@@ -733,7 +734,7 @@ class TestFixtures(unittest.TestCase):
             lines)
         # medium findings become ::warning, e.g. DBG001
         self.assertIn(
-            f"::warning file={fixture},line=85,title=DBG001::"
+            f"::warning file={fixture},line=93,title=DBG001::"
             "Debug mode enabled — app.run(debug=True)  # DBG001",
             lines)
         # no unescaped % may survive: every % starts %25, %0D or %0A
@@ -750,7 +751,7 @@ class TestFixtures(unittest.TestCase):
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"),
                                        "--severity", "high")
         self.assertEqual(code, 1)
-        self.assertEqual(len(lines), 42)
+        self.assertEqual(len(lines), 46)
         self.assertFalse(any(l.startswith("::warning ") for l in lines))
 
     def test_severity_filters_whole_run(self):
@@ -907,12 +908,12 @@ class TestFixtures(unittest.TestCase):
                     validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 100 rules with full        descriptions and help links (issue #7)."""
+        """A clean scan (0 results) still lists all 102 rules with full        descriptions and help links (issue #7)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
         self.assertEqual(code, 0)
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
-        self.assertEqual(len(rules), 100)
+        self.assertEqual(len(rules), 102)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -1188,7 +1189,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("100 rules total", proc.stdout)
+        self.assertIn("102 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -1305,8 +1306,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 100,
-                         "--rules should list 100 rule IDs")
+        self.assertEqual(len(ids), 102,
+                         "--rules should list 102 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -1402,7 +1403,8 @@ class TestFixtures(unittest.TestCase):
         must stay silent on a bare Express/Flask snippet or routes file
         that only creates the app and defines routes, and fire once the
         file looks like a served app entrypoint (the app is started, or
-        the file is named app/server/index/...)."""
+        the file is named app/server/index/...). The same gate applies
+        to the Go branch of CSRF001 (issue #79)."""
         sys.path.insert(0, ROOT)
         import loophalt
         js_bare = ("const express = require('express');\n"
@@ -1414,6 +1416,23 @@ class TestFixtures(unittest.TestCase):
                    "@app.route('/login', methods=['POST'])\n"
                    "def login():\n"
                    "    return 'ok'\n")
+        go_bare = ("package main\n"
+                   "import (\n"
+                   "\t\"fmt\"\n"
+                   "\t\"log\"\n"
+                   "\t\"net/http\"\n"
+                   ")\n"
+                   "func submitForm(w http.ResponseWriter, "
+                   "r *http.Request) {\n"
+                   "\tfmt.Fprint(w, \"saved\")\n"
+                   "}\n"
+                   "func main() {\n"
+                   "\thttp.HandleFunc(\"/submit\", submitForm)\n"
+                   "}\n")
+        go_started = go_bare.replace(
+            "\thttp.HandleFunc(\"/submit\", submitForm)\n",
+            "\thttp.HandleFunc(\"/submit\", submitForm)\n"
+            "\tlog.Fatal(http.ListenAndServe(\":8080\", nil))\n")
         # (suffix, source, entrypoint file name or None, rules expected)
         cases = [
             (".js", js_bare, None, set()),
@@ -1427,6 +1446,11 @@ class TestFixtures(unittest.TestCase):
             # subprocess.run() is not the app being served
             (".py", py_bare + "import subprocess\n"
              "subprocess.run(['true'])\n", None, set()),
+            # Go: a bare net/http registration fires HDR001 (any Go
+            # server setup does) but CSRF001 needs a served entrypoint
+            (".go", go_bare, None, {"HDR001"}),
+            (".go", go_started, None, {"HDR001", "CSRF001"}),
+            (".go", go_bare, "main.go", {"HDR001", "CSRF001"}),
         ]
         for suffix, source, name, want in cases:
             if name is None:
@@ -1450,6 +1474,94 @@ class TestFixtures(unittest.TestCase):
                 os.unlink(path)
                 if name is not None:
                     os.rmdir(os.path.dirname(path))
+
+    def test_csrf001_go(self):
+        """Issue #79: CSRF001 Go port — a served Go app that registers
+        state-changing handlers fires once, at the first registration;
+        gin/chi POST, chi .Method("PUT"/"DELETE"), mux HandleFunc, Go
+        1.22 "POST /..." patterns and bare registrations with no method
+        restriction all count, while GET-only routes, a token-middleware
+        marker, a strict same-site cookie marker, and a routes file
+        that is never served stay silent."""
+        served = ("package main\n\nimport (\n\t\"fmt\"\n\t\"log\"\n"
+                  "\t\"net/http\"\n\t\"os\"\n)\n\n"
+                  "func submitForm(w http.ResponseWriter, "
+                  "r *http.Request) {\n\tfmt.Fprint(w, \"saved\")\n}\n\n")
+        serve = ("\nfunc main() {\n"
+                 "\tlog.Fatal(http.ListenAndServe(\":8080\", nil))\n}\n")
+        # (source, text the single hit must land on, or None = silent)
+        cases = [
+            (served + "func routes(r *gin.Engine) {\n"
+             "\tr.POST(\"/submit\", submitForm)\n}\n" + serve,
+             "r.POST(\"/submit\", submitForm)"),
+            (served + "func routes(r chi.Router) {\n"
+             "\tr.Post(\"/submit\", submitForm)\n"
+             "\tr.Method(\"PUT\", \"/update\", submitForm)\n}\n" + serve,
+             "r.Post(\"/submit\", submitForm)"),
+            (served + "func routes(r chi.Router) {\n"
+             "\tr.Method(\"DELETE\", \"/remove\", submitForm)\n}\n" + serve,
+             "r.Method(\"DELETE\", \"/remove\", submitForm)"),
+            (served + "func routes(mux *mux.Router) {\n"
+             "\tmux.HandleFunc(\"/update\", submitForm)\n"
+             "\thttp.HandleFunc(\"POST /api/delete\", submitForm)\n}\n"
+             + serve,
+             "mux.HandleFunc(\"/update\", submitForm)"),
+            (served + "func routes() {\n"
+             "\thttp.Handle(\"/submit\", submitForm)\n}\n" + serve,
+             "http.Handle(\"/submit\", submitForm)"),
+            (served + "func routes(mux *mux.Router) {\n"
+             "\tmux.HandleFunc(\"/submit\", submitForm)"
+             ".Methods(\"GET\", \"POST\")\n}\n" + serve,
+             ".Methods(\"GET\", \"POST\")"),
+            # GET-only routes stay silent
+            (served + "func routes(r *gin.Engine, mux *mux.Router) {\n"
+             "\tr.GET(\"/info\", submitForm)\n"
+             "\tr.Get(\"/users\", submitForm)\n"
+             "\tr.Method(\"GET\", \"/info\", submitForm)\n"
+             "\thttp.HandleFunc(\"GET /ok\", submitForm)\n"
+             "\tmux.HandleFunc(\"/info\", submitForm).Methods(\"GET\")\n"
+             "}\n" + serve,
+             None),
+            # token middleware marker covers the whole file
+            (served + "func routes(r *gin.Engine) {\n"
+             "\ttokenMiddleware := csrf.Protect("
+             "[]byte(os.Getenv(\"CSRF_KEY\")))\n"
+             "\tr.Use(tokenMiddleware)\n"
+             "\tr.POST(\"/submit\", submitForm)\n}\n" + serve,
+             None),
+            # strict same-site session cookie marker covers the file
+            (served + "func setSession(w http.ResponseWriter) {\n"
+             "\thttp.SetCookie(w, &http.Cookie{Name: \"session\", "
+             "Value: \"abc\", SameSite: http.SameSiteStrictMode, "
+             "Secure: true, HttpOnly: true})\n}\n\n"
+             "func routes(r *gin.Engine) {\n"
+             "\tr.POST(\"/submit\", submitForm)\n}\n" + serve,
+             None),
+            # routes file that is never served: no entrypoint
+            ("package main\n\n"
+             "func routes(r *gin.Engine) {\n"
+             "\tr.POST(\"/submit\", submitForm)\n}\n",
+             None),
+        ]
+        for source, want in cases:
+            findings = self._scan_source(source, ".go")
+            hits = [f for f in findings if f["rule_id"] == "CSRF001"]
+            lines = source.splitlines()
+            if want is None:
+                self.assertEqual(
+                    hits, [],
+                    "CSRF001 must stay silent, got "
+                    f"{[(f['rule_id'], f['line']) for f in hits]}:\n{source}")
+            else:
+                self.assertEqual(
+                    len(hits), 1,
+                    "CSRF001 must fire exactly once, got "
+                    f"{[(f['rule_id'], f['line']) for f in hits]}:\n{source}")
+                hit_line = lines[hits[0]["line"] - 1]
+                self.assertIn(
+                    want, hit_line,
+                    "CSRF001 hit the wrong line "
+                    f"(want {want!r} on {hit_line!r}):\n{source}")
 
     def test_dedupe_identical_findings(self):
         """Issue #55: a rule double-emitting the same finding on one
@@ -2369,6 +2481,68 @@ class TestFixtures(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_cry006_fast_hash_password(self):
+        """CRY006 (fixes #162): SHA-256/SHA-512 for password hashing
+        fires high in every language, while SHA-256 on non-password
+        data (file checksum, HMAC, static string) stays silent."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        cases = {
+            ".py": ("import hashlib\n"
+                    "digest = hashlib.sha256(password.encode()).hexdigest()\n"
+                    "return hashlib.sha512(password.encode()).hexdigest() == stored\n",
+                    {("CRY006", 2), ("CRY006", 3)}),
+            ".js": ("const crypto = require('crypto');\n"
+                    "crypto.createHash(\"sha256\").update(password).digest(\"hex\")\n",
+                    {("CRY006", 2)}),
+            ".go": ("package main\n"
+                    "sum := sha256.Sum256([]byte(password))\n",
+                    {("CRY006", 2)}),
+            ".php": ("<?php\n"
+                     "$digest = hash(\"sha256\", $password);\n",
+                     {("CRY006", 2)}),
+            ".rb": ("Digest::SHA256.hexdigest(password)\n"
+                    "Digest::SHA512.hexdigest(password)\n",
+                    {("CRY006", 1), ("CRY006", 2)}),
+        }
+        for suffix, (src, expected) in cases.items():
+            with tempfile.NamedTemporaryFile(
+                    suffix=suffix, mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                findings = loophalt.scan_file(path)
+                got = {(f.rule_id, f.line) for f in findings
+                       if f.rule_id == "CRY006"}
+                self.assertEqual(
+                    got, expected,
+                    f"{suffix}: CRY006 mismatch (got {sorted(got)})")
+                self.assertTrue(
+                    all(f.severity == "high" for f in findings
+                        if f.rule_id == "CRY006"),
+                    f"{suffix}: CRY006 must be high severity")
+            finally:
+                os.unlink(path)
+        clean = {
+            ".py": "import hashlib\nreturn hashlib.sha256(data).hexdigest()\n",
+            ".js": "crypto.createHash('sha256').update(data).digest('hex')\n",
+            ".go": "package main\nsum := sha256.Sum256(data)\n",
+            ".php": "<?php\n$sig = hash_hmac('sha256', $data, $key);\n",
+            ".rb": "Digest::SHA256.hexdigest(\"static-pepper\")\n",
+        }
+        for suffix, src in clean.items():
+            with tempfile.NamedTemporaryFile(
+                    suffix=suffix, mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                findings = loophalt.scan_file(path)
+                self.assertNotIn(
+                    "CRY006", [f.rule_id for f in findings],
+                    f"{suffix}: CRY006 fired on non-password data")
+            finally:
+                os.unlink(path)
+
     def test_ruby_review_fixes(self):
         """Ruby review fixes (PR #187): Sourcery/CodeRabbit findings —
         command-style and multiline sinks, $stdin.gets, sigiled vars,
@@ -2433,6 +2607,64 @@ class TestFixtures(unittest.TestCase):
                 ["DESER003"])
         finally:
             os.unlink(path)
+
+    def test_ruby_deser003_oj_load(self):
+        """DESER003 (issue #310): Oj.load / Oj.object_load in :auto /
+        :object mode flag on dynamic or tainted input; :strict /
+        :compat modes, Oj.strict_load and a literal JSON string stay
+        silent."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "data = params[:data]\n"                            # 1
+            "json_body = File.read('data.json')\n"              # 2
+            "obj = Oj.load(data)\n"                             # 3 DESER003 high
+            "obj2 = Oj.load(json_body, mode: :object)\n"        # 4 DESER003 medium
+            "obj3 = Oj.load(json_body, mode: :auto)\n"          # 5 DESER003 medium
+            "obj4 = Oj.load(data, mode: :strict)\n"             # 6 silent
+            "obj5 = Oj.load(data, mode: :compat)\n"             # 7 silent
+            "obj6 = Oj.load('{\"a\":1}')\n"                   # 8 silent (literal)
+            "obj7 = Oj.strict_load(data)\n"                     # 9 silent
+            "obj8 = Oj.object_load(data)\n"                     # 10 DESER003 high
+            "obj9 = Oj.load(data, mode: :object)\n"             # 11 DESER003 high
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".rb", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophalt.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            self.assertEqual(by_key[("DESER003", 3)].severity, "high")
+            self.assertIn("data", by_key[("DESER003", 3)].taint)
+            self.assertIn("params", by_key[("DESER003", 3)].taint)
+            self.assertEqual(by_key[("DESER003", 4)].severity, "medium")
+            self.assertEqual(by_key[("DESER003", 5)].severity, "medium")
+            self.assertEqual(by_key[("DESER003", 10)].severity, "high")
+            self.assertEqual(by_key[("DESER003", 11)].severity, "high")
+            for ln in (6, 7, 8, 9):
+                self.assertNotIn(ln, {f.line for f in findings},
+                                 f"line {ln}: safe Oj counterpart flagged")
+        finally:
+            os.unlink(path)
+
+    def test_ruby_deser003_each_vulnerable_call(self):
+        _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
+        deser_lines = {f["line"] for f in findings
+                       if f["rule_id"] == "DESER003"}
+        with open(os.path.join(FIX, "ruby_vuln.rb"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "# DESER003" in line
+        }
+        self.assertTrue(expected_lines.issubset(deser_lines),
+                        f"DESER003 missing from fixture lines {sorted(expected_lines - deser_lines)}")
+        self.assertGreaterEqual(len(deser_lines), 6,
+                                "Ruby DESER003 checks should catch each risky form")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "DESER003"},
+                         {"high", "medium"})
 
     def test_mass001_rails_mass_assignment(self):
         """MASS001 (issue #214): model construction/update with raw
@@ -2944,6 +3176,42 @@ class TestFixtures(unittest.TestCase):
                 "config severity override did not apply")
             self.assertEqual(code, 0,
                              "only-medium findings should exit 0")
+
+    def test_config_disable_warns_for_unknown_rules(self):
+        """A typo in disable warns without hiding other findings; built-in
+        and custom ids are accepted, including lower-case spelling."""
+        custom = {
+            "id": "ACME001", "severity": "high", "languages": ["py"],
+            "pattern": r"acme_exec\s*\(", "title": "Banned helper",
+            "why": "Runs code.", "fix": "Use acme.run()."}
+        cases = [
+            (["NOPE999"], {"SEC001", "ACME001"}, ["NOPE999"]),
+            (["NOPE\n999"], {"SEC001", "ACME001"}, [r"NOPE\n999"]),
+            (["NOPE\r999"], {"SEC001", "ACME001"}, [r"NOPE\r999"]),
+            (["NOPE\x1b[2J999"], {"SEC001", "ACME001"}, [r"NOPE\x1b[2J999"]),
+            (["NOPE\u2028999"], {"SEC001", "ACME001"}, [r"NOPE\u2028999"]),
+            (["sec001"], {"ACME001"}, []),
+            (["acme001"], {"SEC001"}, []),
+            (["NOPE999", "SEC001", "ACME001"], set(), ["NOPE999"]),
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            app = os.path.join(d, "app.py")
+            cfg = os.path.join(d, ".loophalt.json")
+            with open(app, "w") as fh:
+                fh.write('API_KEY = "sk-live-abcdef1234567890"\n'
+                         'acme_exec("hello")\n')
+            for disabled, expected, warnings in cases:
+                with self.subTest(disable=disabled):
+                    with open(cfg, "w") as fh:
+                        json.dump({"disable": disabled,
+                                   "custom_rules": [custom]}, fh)
+                    proc, report = run_scan_full(app)
+                    self.assertIsNotNone(report)
+                    self.assertEqual(rule_ids(report["findings"]), expected)
+                    self.assertEqual(proc.returncode, 1 if expected else 0)
+                    self.assertEqual(proc.stderr.splitlines(), [
+                        f"loophalt: warning: config {cfg}: ignoring "
+                        f"unknown rule {rid} in disable" for rid in warnings])
 
     def test_custom_rules(self):
         """Issue #25: a `custom_rules` entry in .loophalt.json fires on
@@ -5155,6 +5423,68 @@ class TestScanTargetValidation(unittest.TestCase):
                             f"history finding is labelled path@sha: {f['path']}")
         finally:
             shutil.rmtree(base)
+
+    def test_history_scan_accepts_a_file_inside_the_repo(self):
+        """A file target audits the whole repository's committed history,
+        just as a directory target does, not the uncommitted file."""
+        if shutil.which("git") is None:
+            self.skipTest("git not available")
+        with tempfile.TemporaryDirectory() as base:
+            def git(*args):
+                subprocess.run(["git", "-C", base] + list(args),
+                               capture_output=True, text=True, check=True)
+            git("init", "-q", ".")
+            git("config", "user.email", "t@t.t")
+            git("config", "user.name", "t")
+            os.mkdir(os.path.join(base, "nested"))
+            app = os.path.join(base, "nested", "app.py")
+            secret = os.path.join(base, "secret.py")
+            with open(app, "w") as fh:
+                fh.write("x = 1\n")
+            with open(secret, "w") as fh:
+                fh.write('password = "oldsecret123"\n')  # loophalt:ignore SEC002
+            git("add", "nested/app.py", "secret.py")
+            git("commit", "-qm", "add files")
+            with open(secret, "w") as fh:
+                fh.write("x = 1\n")
+            git("add", "secret.py")
+            git("commit", "-qm", "remove secret")
+            # This new secret belongs only to the working tree and must
+            # not be included in any history scan.
+            with open(app, "w") as fh:
+                fh.write('password = "uncommittedsecret123"\n')  # loophalt:ignore SEC002
+            proc, expected = run_scan_full(base, "--history")
+            self.assertEqual(proc.returncode, 1)
+            self.assertEqual(len(expected["findings"]), 1)
+            finding = expected["findings"][0]
+            self.assertEqual(finding["rule_id"], "SEC002")
+            self.assertTrue(finding["path"].startswith("secret.py@"))
+            for target in (app, os.path.relpath(app, ROOT),
+                           os.path.dirname(app), secret):
+                with self.subTest(target=target):
+                    proc, report = run_scan_full(target, "--history")
+                    self.assertEqual(proc.returncode, 1, proc.stderr)
+                    self.assertIsNotNone(report)
+                    self.assertEqual(report["findings"], expected["findings"])
+
+    def test_history_file_outside_a_repo_fails_cleanly(self):
+        if shutil.which("git") is None:
+            self.skipTest("git not available")
+        with tempfile.TemporaryDirectory() as base:
+            app = os.path.join(base, "app.py")
+            with open(app, "w") as fh:
+                fh.write("x = 1\n")
+            # TMPDIR may be inside a checkout. Keep Git from discovering
+            # a repository above this fixture, including through symlinks.
+            with mock.patch.dict(os.environ, {
+                    "GIT_CEILING_DIRECTORIES": os.path.dirname(
+                        os.path.realpath(base))}):
+                proc, report = run_scan_full(app, "--history")
+            self.assertEqual(proc.returncode, 2)
+            self.assertIsNone(report)
+            self.assertIn("--history:", proc.stderr)
+            self.assertIn("not a git repository", proc.stderr.lower())
+            self.assertNotIn("Traceback", proc.stderr)
 
     def test_missing_path_exits_2_and_names_the_path(self):
         base = tempfile.mkdtemp()
