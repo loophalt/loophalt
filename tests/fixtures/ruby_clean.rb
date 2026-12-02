@@ -26,9 +26,13 @@ eval("1 + 1")
 
 data = JSON.parse(params[:payload])
 doc = YAML.safe_load(params[:yaml])
+oj_literal = Oj.load('{"a":1}') # safe: constant JSON string
+oj_strict = Oj.load(data, mode: :strict) # safe: strict mode never revives objects
+oj_compat = Oj.load(data, mode: :compat) # safe: compat mode never revives objects
+oj_strict_load = Oj.strict_load(data) # safe: strict_load never revives objects
 
 safe_token = SecureRandom.hex(32)
-Digest::SHA256.hexdigest(password) # safe: SHA-256 is not in CRY001's list
+Digest::SHA256.hexdigest("static-pepper") # safe: SHA-256 of a static string, not a password
 Digest::MD5.hexdigest(File.read('logo.png')) # safe: checksum of non-secret data
 otp = SecureRandom.random_number(1_000_000)
 
@@ -145,3 +149,7 @@ token = "example-token-1234567890"
 
 # A long ENV.fetch name is not a secret (SEC005 false positive, PR #350 review).
 secret_key = ENV.fetch("XK9fQ2mV7pL4tR8wB3nF6yH1cJ5dG0sA")
+# Regexes without nested quantifiers stay clean (REDOS001).
+PHONE_RE = /\A\d{3}-\d{4}\z/
+WORD_RE = %r{\A\w+\z}
+input.match?(/\A[a-z]+\z/) # safe: no repeated group at all
