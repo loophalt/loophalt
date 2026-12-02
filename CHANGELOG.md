@@ -6,6 +6,12 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **SEC001–SEC005 ported to Ruby** — hardcoded API keys, passwords,
+  private-key material, `AKIA…` AWS keys and high-entropy
+  secret-named strings are now flagged in `.rb` files, including
+  `CONSTANT`, hash-key (`key:`) and hash-rocket (`:key =>`) forms
+  (fixes #281). `ENV['…']` reads and placeholder values stay clean.
+
 - **TLS002 ported to Ruby** — flags `ssl_version = :TLSv1` / `:TLSv1_1` /
   `:SSLv3` / `:SSLv23` (and the `"TLSv1"` string form) on
   `OpenSSL::SSL::SSLContext` (fixes #287). Pinning TLS 1.2+ (`:TLSv1_2` /
