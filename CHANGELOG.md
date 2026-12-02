@@ -16,6 +16,13 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   or-assign (`@key ||=`); a hardcoded fallback after `ENV["K"] ||`
   is still flagged, and a long `ENV.fetch("NAME")` name no longer
   fires SEC005.
+- **DESER003 extended to Oj.load (fixes #310)** — `Oj.load` /
+  `Oj.object_load` in `:auto` / `:object` mode on dynamic or
+  tainted input now fire DESER003 (high on user-controlled input,
+  medium on dynamic data of unknown origin), matching the existing
+  `Marshal.load` handling. `Oj.load` with `mode: :strict` /
+  `mode: :compat`, `Oj.strict_load`, and a literal JSON string stay
+  clean. Ruby fixtures extended and covered by selftest.
 
 - **TLS002 ported to Ruby** — flags `ssl_version = :TLSv1` / `:TLSv1_1` /
   `:SSLv3` / `:SSLv23` (and the `"TLSv1"` string form) on
@@ -36,6 +43,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   `nil` key function (fixes #75). A real key function — variable,
   func literal, or signing-method check — stays clean; multiline
   calls, comments and string literals are handled.
+- **CSRF001 ported to Go** — state-changing `net/http` handlers with
+  no CSRF defence (gin/chi `POST`/`PUT`/`PATCH`/`DELETE` routes,
+  `mux`/`http` `HandleFunc`/`Handle` registrations with no method
+  restriction, and Go 1.22 `"POST /..."` method patterns) now fire
+  CSRF001 once, at the first registration (fixes #79). `gorilla/csrf`
+  (`csrf.Protect`) and `SameSite=Strict` session cookies stay clean,
+  as do GET-only routes and routes files that are never served; the
+  app-entrypoint gate from #265 applies. Go fixtures extended and
+  covered by selftest.
 - **PATH001 ported to Ruby (issue #206)** — `File.read` / `File.open` /
   `File.write` / `File.foreach`, `IO.read` and `send_file` now fire
   PATH001 (high) when the path argument is tainted or dynamically built
@@ -215,6 +231,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   with the same id-list semantics as the same-line form. The two forms
   stack, and an above-line comment reaches only the next line, so it
   never leaks onto findings two lines down.
+
+## Unreleased
+
+### New rules
+
+- **CRY006 (fixes #162)** — flags SHA-256/SHA-512 used for password
+  hashing (Python `hashlib.sha256`/`sha512`, JS
+  `createHash('sha256'|'sha512')`, Go `sha256.Sum256`/`sha512.Sum512`,
+  PHP `hash('sha256'|'sha512', …)`, Ruby `Digest::SHA256`/`SHA512`):
+  fast, unsalted hashes are the exact thing developers reach for after
+  "fixing" an MD5/SHA-1 finding. SHA-256 on non-password data (file
+  checksums, HMAC, cache keys) stays silent, as does `hash_hmac`.
 
 ## 1.3.0 — 2026-11-30
 
