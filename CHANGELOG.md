@@ -11,6 +11,11 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   secret-named strings are now flagged in `.rb` files, including
   `CONSTANT`, hash-key (`key:`) and hash-rocket (`:key =>`) forms
   (fixes #281). `ENV['…']` reads and placeholder values stay clean.
+  Maintainer review: also covers quoted-key hash rockets
+  (`"key" =>`), bracket-index assignment (`config[:key] =`) and
+  or-assign (`@key ||=`); a hardcoded fallback after `ENV["K"] ||`
+  is still flagged, and a long `ENV.fetch("NAME")` name no longer
+  fires SEC005.
 
 - **TLS002 ported to Ruby** — flags `ssl_version = :TLSv1` / `:TLSv1_1` /
   `:SSLv3` / `:SSLv23` (and the `"TLSv1"` string form) on
