@@ -2032,6 +2032,38 @@ def _secret_value_ok(value):
     return True
 
 
+# Ruby reads of an environment variable name: ENV["NAME"], ENV.fetch("NAME".
+# Only the variable name is removed before matching, so a hardcoded
+# fallback on the same line (ENV["K"] || "secret", ENV.fetch("K", "secret"))
+# is still checked.
+_RB_ENV_NAME = re.compile(
+    r"\bENV\s*\[\s*['\"][^'\"]*['\"]\s*\]|\bENV\.fetch\(\s*['\"][^'\"]*['\"]")
+
+
+def _rb_without_env_names(line):
+    return _RB_ENV_NAME.sub("ENV", line)
+
+
+def _rb_secret_value_ok(pattern, line):
+    """For a Ruby line, judge the value the pattern captured (its last
+    group), not whatever quoted text ends the line, so a placeholder
+    followed by a comment or a comma is still recognised."""
+    m = re.search(pattern, _rb_without_env_names(line))
+    return m is None or _secret_value_ok(m.group(m.lastindex))
+
+
+# Ruby secret assignments: `key = "..."`, `KEY = "..."`, `key ||= "..."`,
+# `key: "..."`, `:key => "..."`, `"key" => "..."` and `config[:key] = "..."`.
+_RB_SEC001 = (
+    r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
+    r"access[_-]?token|secret[_-]?key|client[_-]?secret)['\"]?\]?\s*"
+    r"(?:=>|\|\|=|=|:)\s*['\"]([^'\"\s]{12,})['\"]")
+
+_RB_SEC002 = (
+    r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])['\"]?\]?\s*"  # loophalt: skip=SEC005
+    r"(?:=>|\|\|=|=|:)\s*['\"]([^'\"\s]{4,})['\"]")
+
+
 # ---------------------------------------------------------------------------
 # SEC — hardcoded secrets
 # ---------------------------------------------------------------------------
@@ -2051,13 +2083,13 @@ def rule_SEC001(ctx):
         "php": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
                 r"access[_-]?token|secret[_-]?key|client[_-]?secret)\s*=>?\s*"
                 r"['\"]([^'\"\s]{12,})['\"]"],
-        "rb": [r"(?i)(?<![A-Za-z0-9]):?(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
-               r"access[_-]?token|secret[_-]?key|client[_-]?secret)\s*(?:=>|[:=])\s*"
-               r"['\"]([^'\"\s]{12,})['\"]"],
+        "rb": [_RB_SEC001],
     }
 
     def exclude(line):
-        if re.search(r"(?i)(process\.env|os\.environ|getenv|ENV\[)", line):
+        if ctx.lang == "rb":
+            return not _rb_secret_value_ok(_RB_SEC001, line)
+        if re.search(r"(?i)(process\.env|os\.environ|getenv)", line):
             return True
         m = re.search(r"['\"]([^'\"]+)['\"]\s*$", line)
         return m is not None and not _secret_value_ok(m.group(1))
@@ -2079,11 +2111,13 @@ def rule_SEC002(ctx):
         "py": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*=\s*['\"]([^'\"\s]{4,})['\"]"],
         "go": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*[:=]\s*\"([^\"]{4,})\""],
         "php": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*=>?\s*['\"]([^'\"\s]{4,})['\"]"],
-        "rb": [r"(?i)(?<![A-Za-z0-9]):?(passw(or)?d|passwd|pwd)(?![A-Za-z])\s*(?:=>|[:=])\s*['\"]([^'\"\s]{4,})['\"]"],
+        "rb": [_RB_SEC002],
     }
 
     def exclude(line):
-        if re.search(r"(?i)(process\.env|os\.environ|getenv|getpass|prompt\s*\(|ENV\[)", line):
+        if ctx.lang == "rb":
+            return not _rb_secret_value_ok(_RB_SEC002, line)
+        if re.search(r"(?i)(process\.env|os\.environ|getenv|getpass|prompt\s*\()", line):
             return True
         m = re.search(r"['\"]([^'\"]+)['\"]", line)
         return m is not None and not _secret_value_ok(m.group(1))
@@ -2139,8 +2173,10 @@ def rule_SEC005(ctx):
     for i, line in enumerate(ctx.lines, 1):
         if not name_pat.search(line):
             continue
-        if re.search(r"(?i)(process\.env|os\.environ|getenv|getpass|ENV\[)", line):
+        if re.search(r"(?i)(process\.env|os\.environ|getenv|getpass)", line):
             continue
+        if ctx.lang == "rb":
+            line = _rb_without_env_names(line)
         m = lit.search(line)
         if not m:
             continue
