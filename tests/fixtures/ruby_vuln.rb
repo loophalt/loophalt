@@ -182,6 +182,21 @@ ldap.search(filter: params[:filter]) # LDAP001 (direct source)
 ldap.search(base: 'dc=example,dc=com', filter: '(uid=alice)') # safe: static filter
 ldap.search(filter: Net::LDAP::Filter.eq('cn', params[:name])) # safe: library escaping
 
+# Hardcoded secrets in Ruby were never scanned until now.
+api_key = "wJ9fK2xQ8mZ4vT7sY1aB6cD3eF0gH5jK" # SEC001
+API_KEY = "xK7mN2pQ9rT4vW8yZ1aB3cD5eF6gH0j" # SEC001 (constant)
+config = { api_key: "mN3pQ8rT2vW5yZ7aB1cD4eF6gH9jK0l", password: "s3cr3tP@ssw0rd!" } # SEC001 (hash key) + SEC002
+password = "hunter2-secret" # SEC002
+creds = { :password => "s3cret-P@ss-9876" } # SEC002 (hash-rocket form)
+pem = '-----BEGIN PRIVATE KEY-----' # SEC003
+aws_key = "AKIAIOSFODNN7EXAMPLE" # SEC004
+secret_token = "Xk9mQ2vZ7wLp4RtY8sDfGhJkMnBvCx" # SEC005
+
+opts = { "api_key" => "ak-live-7h6g5f4d3s2a1q0w9e" } # SEC001 (quoted-key hash rocket)
+config[:api_key] = "ak-live-5r4e3w2q1a0s9d8f7g" # SEC001 (bracket index)
+@api_key ||= "ak-live-3e4r5t6y7u8i9o0p1a" # SEC001 (or-assign)
+api_key = ENV["API_KEY"] || "Zx9kQ2mV7pL4tR8wB3nF6yH1cJ5dG0sA" # SEC005 (hardcoded fallback)
+config[:password] = "hunter2-hunter2" # SEC002 (bracket index)
 # Regexes whose repeated group itself repeats backtrack catastrophically
 # on near-miss input (ReDoS).
 evil_re = /(a+)+$/ # REDOS001 (regex literal)

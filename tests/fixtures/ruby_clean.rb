@@ -138,6 +138,17 @@ ldap.search(base: 'dc=example,dc=com', filter: '(uid=alice)') # safe: static fil
 ldap.search(filter: Net::LDAP::Filter.eq('cn', params[:name])) # safe: library escaping
 ldap.search(filter: Net::LDAP::Filter.eq('uid', 'bob')) # safe: static library filter
 
+# Secrets read from the environment stay clean (SEC001–SEC005).
+api_key = ENV['API_KEY']
+password = ENV.fetch('DB_PASSWORD', 'changeme')
+config = { api_key: ENV['API_KEY'] }
+# Placeholder values stay silent (SEC001/SEC002/SEC005).
+api_key = "your-api-key-here"
+password = "changeme"
+token = "example-token-1234567890"
+
+# A long ENV.fetch name is not a secret (SEC005 false positive, PR #350 review).
+secret_key = ENV.fetch("XK9fQ2mV7pL4tR8wB3nF6yH1cJ5dG0sA")
 # Regexes without nested quantifiers stay clean (REDOS001).
 PHONE_RE = /\A\d{3}-\d{4}\z/
 WORD_RE = %r{\A\w+\z}

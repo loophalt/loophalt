@@ -279,7 +279,8 @@ EXPECTED = {
                     "CMP001", "RAND004"},
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
     "ruby_vuln.rb": {"CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
-                     "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "CRLF001", "CRY006", "REDOS001"},
+                     "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "CRLF001",
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY006", "REDOS001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005"},
 }
 
@@ -393,6 +394,56 @@ class TestFixtures(unittest.TestCase):
                         f"JWT002 missing from fixture lines {sorted(expected_lines - jwt_lines)}")
         self.assertGreaterEqual(len(jwt_lines), 5,
                                 "Ruby JWT checks should catch each risky form")
+
+    def test_ruby_sec001_sec005_each_vulnerable_line(self):
+        """SEC001–SEC005 (issue #281): Ruby secret assignments fire on
+        their marked fixture lines — plain assignment, CONSTANT,
+        hash-key (`key:`) and hash-rocket (`:key =>`) forms, a private
+        key, an AKIA key and a high-entropy secret-named value."""
+        _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
+        with open(os.path.join(FIX, "ruby_vuln.rb"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        for rule in ("SEC001", "SEC002", "SEC003", "SEC004", "SEC005"):
+            hits = {f["line"] for f in findings if f["rule_id"] == rule}
+            expected_lines = {
+                i for i, line in enumerate(lines, 1)
+                if "#" in line and rule in line.split("#", 1)[1]
+            }
+            self.assertTrue(
+                expected_lines.issubset(hits),
+                f"{rule} missing from fixture lines "
+                f"{sorted(expected_lines - hits)}")
+
+    def test_ruby_sec001_sec002_env_forms(self):
+        """SEC001/SEC002/SEC005 (issue #281, maintainer review on PR #350):
+        quoted-key hash rockets, bracket-index assignment and or-assign
+        fire; a hardcoded fallback after ENV[...] still fires SEC005;
+        a bare ENV read and a long ENV.fetch name stay clean."""
+        code = (
+            'API_KEY = "xK7mN2pQ9rT4vW8yZ1aB3cD5eF6gH0j"\n'                    # 1 SEC001
+            'opts = { :client_secret => "cs-live-8d7f6g5h4j3k2l1m0n9b" }\n'  # 2 SEC001
+            'opts = { "api_key" => "ak-live-7h6g5f4d3s2a1q0w9e" }\n'         # 3 SEC001
+            'config[:auth_token] = "tk-live-5r4e3w2q1a0s9d8f"\n'              # 4 SEC001
+            '@api_key ||= "ak-live-3e4r5t6y7u8i9o0p1a"\n'                      # 5 SEC001
+            'DB_PASSWORD = "Sup3r-S3cret-DB-Pass-99"\n'                        # 6 SEC002
+            'smtp = { password: "s3cr3t-p@ssw0rd-2024" }\n'                    # 7 SEC002
+            'config[:password] = "hunter2-hunter2"\n'                          # 8 SEC002
+            'api_key = ENV["API_KEY"] || "Zx9kQ2mV7pL4tR8wB3nF6yH1cJ5dG0sA"\n'  # 9 SEC005
+            'api_key = ENV["API_KEY"]\n'                                       # 10 clean
+            'secret_key = ENV.fetch("XK9fQ2mV7pL4tR8wB3nF6yH1cJ5dG0sA")\n'     # 11 clean
+            'api_secret = ENV.fetch("API_SECRET")\n'                            # 12 clean
+            'smtp = { password: "changeme", port: 25 }\n'                       # 13 clean
+        )
+        findings = self._scan_source(code, ".rb")
+        by_rule = {}
+        for f in findings:
+            by_rule.setdefault(f["rule_id"], []).append(f["line"])
+        self.assertEqual(sorted(by_rule.get("SEC001", [])), [1, 2, 3, 4, 5])
+        self.assertEqual(sorted(by_rule.get("SEC002", [])), [6, 7, 8])
+        self.assertIn(9, by_rule.get("SEC005", []))
+        flagged = {line for lines in by_rule.values() for line in lines}
+        self.assertFalse(flagged & {10, 11, 12, 13},
+                         f"clean lines flagged: {by_rule}")
 
     def test_ruby_path001_each_vulnerable_call(self):
         _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))

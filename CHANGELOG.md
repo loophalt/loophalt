@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **SEC001–SEC005 ported to Ruby** — hardcoded API keys, passwords,
+  private-key material, `AKIA…` AWS keys and high-entropy
+  secret-named strings are now flagged in `.rb` files, including
+  `CONSTANT`, hash-key (`key:`) and hash-rocket (`:key =>`) forms
+  (fixes #281). `ENV['…']` reads and placeholder values stay clean.
+  Maintainer review: also covers quoted-key hash rockets
+  (`"key" =>`), bracket-index assignment (`config[:key] =`) and
+  or-assign (`@key ||=`); a hardcoded fallback after `ENV["K"] ||`
+  is still flagged, and a long `ENV.fetch("NAME")` name no longer
+  fires SEC005. (Rebased onto upstream main e01206c; no behaviour
+  change — resolves the conflict with EVAL006 and REDOS001 Ruby.)
 - **DESER003 extended to Oj.load (fixes #310)** — `Oj.load` /
   `Oj.object_load` in `:auto` / `:object` mode on dynamic or
   tainted input now fire DESER003 (high on user-controlled input,
