@@ -142,3 +142,6 @@ config = { api_key: ENV['API_KEY'] }
 api_key = "your-api-key-here"
 password = "changeme"
 token = "example-token-1234567890"
+
+# A long ENV.fetch name is not a secret (SEC005 false positive, PR #350 review).
+secret_key = ENV.fetch("XK9fQ2mV7pL4tR8wB3nF6yH1cJ5dG0sA")
