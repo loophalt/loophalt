@@ -78,7 +78,7 @@ VERSION = "1.4.0"
 # v9: ERR001 now checks Ruby files, so previous caches need rescanning.
 # v10: C# support added five new rules, so previous caches need rescanning.
 # v11: DOS001 is a new rule, so previous caches need rescanning.
-CACHE_VERSION = 12
+CACHE_VERSION = 13
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -5570,7 +5570,74 @@ def rule_REDIR001(ctx):
 
 _ZIP_GUARD = re.compile(
     r"(commonpath|abspath|is_within|resolve\s*\(\s*\)|startsWith\s*\(|"
-    r"beginPath|canonical)")
+    r"beginPath|canonical|filepath\.Clean|HasPrefix\s*\()")
+
+
+def _zip001_go(ctx):
+    """Go (archive/zip, archive/tar): os.Create / os.OpenFile /
+    os.WriteFile whose path is built from a zip/tar member name
+    (f.Name, hdr.Name, or a variable assigned from one). A guarded
+    extraction (filepath.Clean + destination-prefix check) stays
+    silent — the file-level _ZIP_GUARD check covers it."""
+    raw = "\n".join(ctx.lines)
+    if "archive/zip" not in raw and "archive/tar" not in raw:
+        return []
+    blanked = _go_blank_multiline(raw)
+    code = [_strip_strings(_code_line(line, "go"))
+            for line in blanked.split("\n")]
+    text = "\n".join(code)
+    if _ZIP_GUARD.search(text):
+        return []
+    # Member loop variables: zip `for _, f := range zr.File`, tar
+    # `hdr, err := tr.Next()`.
+    members = set()
+    for m in re.finditer(
+            r"\bfor\s+(?:\w+\s*,\s*)?(\w+)\s*:?=\s*range\s+[\w.]+\.File\b",
+            text):
+        members.add(m.group(1))
+    for m in re.finditer(
+            r"\b(\w+)\s*,\s*\w+\s*:?=\s*\w+\.Next\s*\(", text):
+        members.add(m.group(1))
+    if not members:
+        return []
+    member_pat = re.compile(
+        r"\b(?:" + "|".join(map(re.escape, sorted(members))) + r")\.Name\b")
+    # Variables assigned from a member name, directly or via
+    # filepath.Join (e.g. name := f.Name).
+    tainted = set()
+    for m in re.finditer(r"\b(\w+)\s*:?=\s*([^\n]*)", text):
+        if m.group(1) != "_" and member_pat.search(m.group(2)):
+            tainted.add(m.group(1))
+    sink_pat = re.compile(r"\bos\.(?:Create|OpenFile|WriteFile)\s*\(")
+    out = []
+    for m in sink_pat.finditer(text):
+        args = _jwt_go_call_args(text, m.end() - 1)
+        if not args:
+            continue
+        first = args[0]
+        if member_pat.search(first):
+            hit = True
+        elif tainted and re.search(
+                r"\b(?:" + "|".join(map(re.escape, sorted(tainted)))
+                + r")\b", first):
+            hit = True
+        else:
+            hit = False
+        if hit:
+            line = text.count("\n", 0, m.start()) + 1
+            out.append(ctx.hit(
+                "ZIP001", "high",
+                "Archive extraction without path validation (Zip Slip)",
+                line,
+                "os.Create/os.OpenFile/os.WriteFile writes a zip/tar "
+                "member name verbatim — a crafted entry named "
+                "'../../evil' escapes the destination folder "
+                "(Zip Slip).",
+                "Validate each member: resolve its absolute target "
+                "path with filepath.Clean and require it to stay "
+                "inside the destination directory (strings.HasPrefix "
+                "check) before writing."))
+    return out
 
 
 def rule_ZIP001(ctx):
@@ -5578,6 +5645,8 @@ def rule_ZIP001(ctx):
     text = "\n".join(ctx.lines)
     guarded = _ZIP_GUARD.search(text) is not None
     out = []
+    if ctx.lang == "go":
+        return _zip001_go(ctx)
     if ctx.lang == "py":
         if guarded:
             return out
@@ -9177,7 +9246,7 @@ RULES = [
     ("NOSQL001", ("js", "py", "php"), rule_NOSQL001),
     ("XXE001", ("py", "php"), rule_XXE001),
     ("REDIR001", ("js", "py", "go", "php", "rb"), rule_REDIR001),
-    ("ZIP001", ("js", "py", "php"), rule_ZIP001),
+    ("ZIP001", ("js", "py", "php", "go"), rule_ZIP001),
     ("CSRF001", ("js", "py", "go"), rule_CSRF001),
     ("UPL001", ("js", "py", "php", "go"), rule_UPL001),
     ("REDOS001", ("js", "py", "go", "php", "rb", "rs"), rule_REDOS001),
