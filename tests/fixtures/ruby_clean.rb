@@ -165,3 +165,13 @@ secret_key = ENV.fetch("XK9fQ2mV7pL4tR8wB3nF6yH1cJ5dG0sA")
 PHONE_RE = /\A\d{3}-\d{4}\z/
 WORD_RE = %r{\A\w+\z}
 input.match?(/\A[a-z]+\z/) # safe: no repeated group at all
+# Constant-time comparison stays clean (CMP001), as does == on non-secrets.
+if ActiveSupport::SecurityUtils.secure_compare(token, params[:token])
+  render json: { ok: true }
+end
+if Rack::Utils.secure_compare(api_key, request.headers['X-Api-Key'])
+  render json: { ok: true }
+end
+if count == limit # safe: non-secret comparison
+  puts "done"
+end

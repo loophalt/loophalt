@@ -216,3 +216,10 @@ evil_re3 = Regexp.new("(a*)*") # REDOS001 (Regexp.new)
 input.match?(/(\d+)+/) # REDOS001 (match? call)
 simple_re = /(a|b)+$/ # safe: group repeats but holds no quantifier
 bounded_re = /\A\d{1,3}\z/ # safe: bounded pattern, no repeated group
+# Secrets compared with == leak timing info (CMP001).
+if token == params[:token] # CMP001 (secret compared with ==)
+  render json: { ok: true }
+end
+if api_key == request.headers['X-Api-Key'] # CMP001 (secret compared with ==)
+  render json: { ok: true }
+end

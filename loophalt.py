@@ -8733,7 +8733,8 @@ def rule_CMP001(ctx):
             "also invites type-juggling bypasses ('0e123' == '0').",
             "Compare in constant time: hmac.compare_digest (Python), "
             "crypto.timingSafeEqual (JS), hash_equals (PHP), "
-            "subtle.ConstantTimeCompare (Go)."))
+            "subtle.ConstantTimeCompare (Go), "
+            "ActiveSupport::SecurityUtils.secure_compare (Ruby)."))
     return out
 
 
@@ -10125,7 +10126,7 @@ RULES = [
     ("TLS005", ("cs",), rule_TLS005),
     ("CORS002", ("js", "py", "go", "php"), rule_CORS002),
     ("CRLF001", ("js", "py", "php", "rb"), rule_CRLF001),
-    ("CMP001", ("js", "py", "go", "php"), rule_CMP001),
+    ("CMP001", ("js", "py", "go", "php", "rb"), rule_CMP001),
     ("REDIR002", ("js",), rule_REDIR002),
     ("XXE002", ("js",), rule_XXE002),
     ("XSS005", ("js", "go"), rule_XSS005),
