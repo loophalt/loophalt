@@ -2,6 +2,8 @@
 package main
 
 import (
+	"archive/tar"
+	"archive/zip"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -252,4 +254,63 @@ func readBodyReassigned(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	body, _ := io.ReadAll(r.Body) // DOS001-safe: bounded above
 	_ = body
+}
+
+// --- Issue #158-safe: guarded archive extraction stays silent ---
+func extractZipGuarded(archive, dest string) error {
+	r, err := zip.OpenReader(archive)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	for _, f := range r.File {
+		path := filepath.Join(dest, f.Name)
+		if !strings.HasPrefix(filepath.Clean(path), filepath.Clean(dest)+string(os.PathSeparator)) {
+			return fmt.Errorf("illegal file path: %s", f.Name)
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		out, err := os.Create(path)
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+		if _, err := io.Copy(out, rc); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func extractTarGuarded(archive, dest string) error {
+	tf, err := os.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer tf.Close()
+	tr := tar.NewReader(tf)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(dest, hdr.Name)
+		if !strings.HasPrefix(filepath.Clean(path), filepath.Clean(dest)+string(os.PathSeparator)) {
+			return fmt.Errorf("illegal file path: %s", hdr.Name)
+		}
+		out, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0644)
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+		if _, err := io.Copy(out, tr); err != nil {
+			return err
+		}
+	}
+	return nil
 }
