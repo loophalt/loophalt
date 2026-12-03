@@ -305,7 +305,8 @@ EXPECTED = {
                    "HDR001", "UPL001", "CRY005", "ERR001", "CORS001", "JWT002",
                    "SSRF001", "PATH001", "PATH002",
                    "CRY001", "CRY002", "SEC003", "SEC004", "REDIR001", "EVAL001", "JWT001",
-                   "DBG001", "PPROF001", "REDOS002", "CSRF001", "CRY006", "DOS001", "TMO001"},
+                   "DBG001", "PPROF001", "REDOS002", "CSRF001", "CRY006", "DOS001", "TMO001",
+                   "ZIP001"},
     "go_bare_listen.go": {"HDR001", "SEC002", "TMO001"},
     "php_vuln.php": {"SEC001", "SEC002", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003",
                      "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",
@@ -1692,6 +1693,120 @@ class TestFixtures(unittest.TestCase):
                 self.assertIn(
                     want, hit_line,
                     "CSRF001 hit the wrong line "
+                    f"(want {want!r} on {hit_line!r}):\n{source}")
+
+    def test_zip001_go(self):
+        """Issue #158: ZIP001 Go port — os.Create / os.OpenFile /
+        os.WriteFile whose path is built from a zip/tar member name
+        (f.Name, hdr.Name, or a variable assigned from one) fires
+        once per sink when the file uses archive/zip or archive/tar;
+        a guarded extraction (filepath.Clean + destination-prefix
+        check), a fixed output path, a file with no archive import,
+        and a member name named only in a comment stay silent."""
+        head = ("package main\n\nimport (\n\t\"archive/tar\"\n"
+                "\t\"archive/zip\"\n\t\"fmt\"\n\t\"io\"\n\t\"os\"\n"
+                "\t\"path/filepath\"\n\t\"strings\"\n)\n\n")
+        # (source, text the single hit must land on, or None = silent)
+        cases = [
+            (head + "func extractZip(archive, dest string) {\n"
+             "\tzr, _ := zip.OpenReader(archive)\n"
+             "\tdefer zr.Close()\n"
+             "\tfor _, f := range zr.File {\n"
+             "\t\trc, _ := f.Open()\n"
+             "\t\tout, _ := os.Create(filepath.Join(dest, f.Name))\n"
+             "\t\tio.Copy(out, rc)\n\t}\n}\n",
+             "os.Create(filepath.Join(dest, f.Name))"),
+            (head + "func extractTar(archive, dest string) {\n"
+             "\ttf, _ := os.Open(archive)\n"
+             "\tdefer tf.Close()\n"
+             "\ttr := tar.NewReader(tf)\n"
+             "\tfor {\n"
+             "\t\thdr, err := tr.Next()\n"
+             "\t\tif err == io.EOF {\n\t\t\tbreak\n\t\t}\n"
+             "\t\tout, _ := os.OpenFile(filepath.Join(dest, hdr.Name), "
+             "os.O_CREATE|os.O_WRONLY, 0644)\n"
+             "\t\tio.Copy(out, tr)\n\t}\n}\n",
+             "os.OpenFile(filepath.Join(dest, hdr.Name)"),
+            (head + "func extractZipNamed(archive, dest string) {\n"
+             "\tzr, _ := zip.OpenReader(archive)\n"
+             "\tdefer zr.Close()\n"
+             "\tfor _, f := range zr.File {\n"
+             "\t\tname := f.Name\n"
+             "\t\trc, _ := f.Open()\n"
+             "\t\tdata, _ := io.ReadAll(rc)\n"
+             "\t\t_ = os.WriteFile(filepath.Join(dest, name), data, 0644)\n"
+             "\t}\n}\n",
+             "os.WriteFile(filepath.Join(dest, name)"),
+            # path built with fmt.Sprintf from a member name
+            (head + "func extractZipFmt(archive, dest string) {\n"
+             "\tzr, _ := zip.OpenReader(archive)\n"
+             "\tdefer zr.Close()\n"
+             "\tfor _, f := range zr.File {\n"
+             "\t\tout, _ := os.Create(fmt.Sprintf(\"%s/%s\", dest, f.Name))\n"
+             "\t\t_ = out\n\t}\n}\n",
+             "os.Create(fmt.Sprintf("),
+            # sink call split across lines still fires on its first line
+            (head + "func extractZipSplit(archive, dest string) {\n"
+             "\tzr, _ := zip.OpenReader(archive)\n"
+             "\tdefer zr.Close()\n"
+             "\tfor _, f := range zr.File {\n"
+             "\t\tout, _ := os.Create(\n"
+             "\t\t\tfilepath.Join(dest, f.Name))\n"
+             "\t\t_ = out\n\t}\n}\n",
+             "out, _ := os.Create("),
+            # guarded extraction: Clean + prefix check stays silent
+            (head + "func extractZipGuarded(archive, dest string) error {\n"
+             "\tr, err := zip.OpenReader(archive)\n"
+             "\tif err != nil {\n\t\treturn err\n\t}\n"
+             "\tdefer r.Close()\n"
+             "\tfor _, f := range r.File {\n"
+             "\t\tpath := filepath.Join(dest, f.Name)\n"
+             "\t\tif !strings.HasPrefix(filepath.Clean(path), "
+             "filepath.Clean(dest)+string(os.PathSeparator)) {\n"
+             "\t\t\treturn fmt.Errorf(\"illegal path\")\n\t\t}\n"
+             "\t\tout, err := os.Create(path)\n"
+             "\t\t_ = out\n\t\t_ = err\n\t}\n\treturn nil\n}\n",
+             None),
+            # fixed output path in a zip-using file stays silent
+            (head + "func extractZipFixed(archive, dest string) {\n"
+             "\tzr, _ := zip.OpenReader(archive)\n"
+             "\tdefer zr.Close()\n"
+             "\tfor _, f := range zr.File {\n"
+             "\t\t_ = f\n"
+             "\t\tout, _ := os.Create(filepath.Join(dest, \"fixed.txt\"))\n"
+             "\t\t_ = out\n\t}\n}\n",
+             None),
+            # no archive import: member-shaped code is not an extraction
+            ("package main\n\nimport (\n\t\"os\"\n"
+             "\t\"path/filepath\"\n)\n\n"
+             "func writeNamed(dest, name string) {\n"
+             "\t_ = os.Create(filepath.Join(dest, name))\n}\n",
+             None),
+            # member name named only in a comment stays silent
+            (head + "func extractZipComment(archive, dest string) {\n"
+             "\t// f.Name is validated by the caller before this runs\n"
+             "\tout, _ := os.Create(filepath.Join(dest, \"fixed.txt\"))\n"
+             "\t_ = out\n}\n",
+             None),
+        ]
+        for source, want in cases:
+            findings = self._scan_source(source, ".go")
+            hits = [f for f in findings if f["rule_id"] == "ZIP001"]
+            lines = source.splitlines()
+            if want is None:
+                self.assertEqual(
+                    hits, [],
+                    "ZIP001 must stay silent, got "
+                    f"{[(f['rule_id'], f['line']) for f in hits]}:\n{source}")
+            else:
+                self.assertEqual(
+                    len(hits), 1,
+                    "ZIP001 must fire exactly once, got "
+                    f"{[(f['rule_id'], f['line']) for f in hits]}:\n{source}")
+                hit_line = lines[hits[0]["line"] - 1]
+                self.assertIn(
+                    want, hit_line,
+                    "ZIP001 hit the wrong line "
                     f"(want {want!r} on {hit_line!r}):\n{source}")
 
     def test_dedupe_identical_findings(self):
@@ -5861,14 +5976,15 @@ class TestCache(unittest.TestCase):
         firing on non-entrypoint files (issue #265), and to 9 when
         ERR001 was ported to Ruby (issue #284), and to 10 when C#
         support landed (issue #42), and to 11 when DOS001 was added
-        (issue #368), and to 12 when Rust support landed (issue #43);
+        (issue #368), and to 12 when Rust support landed (issue #43),
+        and to 13 when ZIP001 was ported to Go (issue #158);
         the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 12,
-                         "CACHE_VERSION must be 12 after the issue #43 "
-                         "Rust support")
+        self.assertEqual(loophalt.CACHE_VERSION, 13,
+                         "CACHE_VERSION must be 13 after the issue #158 "
+                         "ZIP001 Go port")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.
