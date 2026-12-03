@@ -2,6 +2,8 @@
 package main
 
 import (
+	"archive/tar"
+	"archive/zip"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/des"
@@ -22,6 +24,7 @@ import (
 	_ "net/http/pprof"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	texttemplate "text/template"
 
@@ -285,4 +288,45 @@ func readBodyUnboundedReq(w http.ResponseWriter, req *http.Request) {
 func readBodyUnboundedIoutil(w http.ResponseWriter, r *http.Request) {
 	body, _ := ioutil.ReadAll(r.Body) // DOS001
 	_ = body
+}
+
+// --- Issue #158: ZIP001 Go port — archive extraction without validation ---
+func extractZip(archive, dest string) {
+	zr, _ := zip.OpenReader(archive)
+	defer zr.Close()
+	for _, f := range zr.File {
+		rc, _ := f.Open()
+		out, _ := os.Create(filepath.Join(dest, f.Name)) // ZIP001
+		io.Copy(out, rc)
+		out.Close()
+	}
+}
+
+func extractTar(archive, dest string) {
+	tf, _ := os.Open(archive)
+	defer tf.Close()
+	tr := tar.NewReader(tf)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			break
+		}
+		out, _ := os.OpenFile(filepath.Join(dest, hdr.Name), os.O_CREATE|os.O_WRONLY, 0644) // ZIP001
+		io.Copy(out, tr)
+		out.Close()
+	}
+}
+
+func extractZipNamed(archive, dest string) {
+	zr, _ := zip.OpenReader(archive)
+	defer zr.Close()
+	for _, f := range zr.File {
+		name := f.Name
+		rc, _ := f.Open()
+		data, _ := io.ReadAll(rc)
+		_ = os.WriteFile(filepath.Join(dest, name), data, 0644) // ZIP001
+	}
 }
