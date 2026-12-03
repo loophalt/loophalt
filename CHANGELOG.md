@@ -6,6 +6,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **ZIP001 ported to Go (fixes #158)** — `os.Create` / `os.OpenFile` /
+  `os.WriteFile` whose path is built from a zip/tar member name (`f.Name`,
+  `hdr.Name`, or a variable assigned from one) now fire ZIP001 (high,
+  CWE-22) when the file uses `archive/zip` or `archive/tar`, including
+  paths built with `filepath.Join` or `fmt.Sprintf` and sink calls split
+  across lines. A guarded extraction (`filepath.Clean` + destination-prefix
+  `strings.HasPrefix` check) stays silent, as do fixed output paths and
+  files with no archive import. Go fixtures extended and covered by
+  selftest; 111 rules total, `CACHE_VERSION` 13.
 - **C# support (fixes #42)** — `.cs` files are now detected and scanned:
   five new C# rules (SQLI006 `SqlCommand` / `CommandText` built from
   `$"…{…}"` interpolation, `+` concat or `string.Format`; CMD006
