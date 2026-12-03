@@ -58,6 +58,14 @@ Digest::SHA1.hexdigest(password) # CRY002 (SHA-1 password hash)
 Digest::SHA256.hexdigest(password) # CRY006 (SHA-256 password hash)
 Digest::SHA512.hexdigest(password) # CRY006 (SHA-512 password hash)
 
+cipher = OpenSSL::Cipher.new('aes-256-cbc')
+cipher.iv = "\0" * 16 # CRY005 (zero IV into CBC)
+cipher.iv = "\x00" * cipher.iv_len # CRY005 (zero IV, iv_len form)
+zero_iv = "\0" * 16
+cipher.iv = zero_iv # CRY005 (tracked zero IV variable)
+des_cipher = OpenSSL::Cipher.new('des-ede3-cbc') # CRY005 (DES cipher)
+OpenSSL::Cipher::DES.new # CRY005 (DES cipher class)
+
 @user = User.new(params[:user]) # MASS001 (raw params)
 @account.update(params[:account]) # MASS001
 User.create(params[:user]) # MASS001

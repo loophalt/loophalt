@@ -41,6 +41,12 @@ Digest::SHA256.hexdigest("static-pepper") # safe: SHA-256 of a static string, no
 Digest::MD5.hexdigest(File.read('logo.png')) # safe: checksum of non-secret data
 otp = SecureRandom.random_number(1_000_000)
 
+# A fresh random IV per message stays clean (CRY005).
+cipher = OpenSSL::Cipher.new('aes-256-cbc')
+cipher.iv = SecureRandom.random_bytes(16)
+random_iv = OpenSSL::Random.random_bytes(cipher.iv_len)
+cipher.iv = random_iv
+
 # verified JWT with a real key and a pinned algorithm is safe
 claims = JWT.decode(token, key, true, algorithm: 'HS256')
 example = "JWT.decode(token, nil, false, algorithm: 'none')"
