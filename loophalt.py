@@ -87,7 +87,10 @@ VERSION = "1.4.0"
 # too, nested sinks are reported, sink-shaped text in strings/comments
 # stays silent, and distinct same-line sinks keep separate findings —
 # so caches written before these changes are rescanned.
-CACHE_VERSION = 16
+# v16: %Q interpolated strings count as formatted strings (issue #202).
+# v17: JWT001 now checks Ruby files (issue #211), so previous caches
+# need rescanning.
+CACHE_VERSION = 17
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -5615,15 +5618,94 @@ def _jwt001_go(ctx):
     return out
 
 
+def _jwt001_rb(ctx):
+    """Ruby (jwt gem): JWT.decode with verification disabled — a `false`
+    third argument, or a nil key (nothing to verify the signature
+    with). A verified decode with a real key stays silent."""
+    code = _rb_mask_heredoc_bodies("\n".join(ctx.lines))
+    code = _rb_mask_regex_literals(code)
+    masked = _rb_mask_string_contents(code)
+    call = re.compile(r"\bJWT\s*\.\s*decode(?:\s*(\()|[ \t]+)")
+
+    def split_args(start, parenthesized):
+        args, arg_start = [], start
+        stack = []
+        pairs = {"(": ")", "[": "]", "{": "}"}
+        for pos in range(start, len(masked)):
+            ch = masked[pos]
+            if ch in pairs:
+                stack.append(pairs[ch])
+            elif ch in ")]}":
+                if parenthesized and ch == ")" and not stack:
+                    args.append(masked[arg_start:pos].strip())
+                    return args, pos
+                if stack and stack[-1] == ch:
+                    stack.pop()
+            elif ch == "," and not stack:
+                args.append(masked[arg_start:pos].strip())
+                arg_start = pos + 1
+            elif (not parenthesized and ch in "\n;" and not stack
+                  and not (ch == "\n"
+                           and masked[start:pos].rstrip().endswith(","))):
+                args.append(masked[arg_start:pos].strip())
+                return args, pos
+        if not parenthesized:
+            args.append(masked[arg_start:].strip())
+            return args, len(masked)
+        return [], len(masked)
+
+    out = []
+    for match in call.finditer(masked):
+        parenthesized = match.group(1) == "("
+        args, _end = split_args(match.end(), parenthesized)
+        if not args:
+            continue
+        if not parenthesized:
+            modifier = re.search(
+                r"\s+(?:if|unless|while|until|rescue)\b", args[-1])
+            if modifier:
+                depth = []
+                closing = {")": "(", "]": "[", "}": "{"}
+                for char in args[-1][:modifier.start()]:
+                    if char in "([{":
+                        depth.append(char)
+                    elif char in closing and depth and depth[-1] == closing[char]:
+                        depth.pop()
+                if not depth:
+                    args[-1] = args[-1][:modifier.start()].strip()
+        if len(args) >= 2 and args[1] == "nil":
+            why = ("JWT.decode() was called with a nil key, so there is "
+                   "nothing to verify the signature with — any forged "
+                   "token is accepted as genuine.")
+        elif len(args) >= 3 and args[2] == "false":
+            why = ("JWT.decode() was called with `false` as the verify "
+                   "argument, so the signature is never checked — anyone "
+                   "can forge claims (e.g. admin=true) and be trusted "
+                   "as that user.")
+        else:
+            continue
+        line = masked.count("\n", 0, match.start()) + 1
+        out.append(ctx.hit(
+            "JWT001", "high", "JWT decoded without verification", line,
+            why,
+            "Pass the verification key and `true`, and pin the allowed "
+            "algorithms (e.g. JWT.decode(token, key, true, "
+            "algorithm: 'HS256')). Never decode with verification off."))
+    return out
+
+
 def rule_JWT001(ctx):
     """JWT decoded without verification."""
     if ctx.lang == "go":
         return _jwt001_go(ctx)
+    if ctx.lang == "rb":
+        return _jwt001_rb(ctx)
     pats = {
         "js": [r"(?i)\bjwt\.decode\s*\("],
         "py": [r"(?i)\bjwt\.decode\s*\("],
         "go": [],
         "php": [r"(?i)JWT::decode\s*\("],
+        "rb": [],
     }
     out = []
     for i, line in enumerate(ctx.lines, 1):
@@ -10096,7 +10178,7 @@ RULES = [
     ("SSRF001", ("js", "py", "go", "php"), rule_SSRF001),
     ("AUTH001", ("js", "py", "go"), rule_AUTH001),
     ("CORS001", ("js", "py", "go", "php"), rule_CORS001),
-    ("JWT001", ("js", "py", "php", "go"), rule_JWT001),
+    ("JWT001", ("js", "py", "php", "go", "rb"), rule_JWT001),
     ("TLS001", ("js", "py", "php", "rb", "rs"), rule_TLS001),
     ("DBG001", ("js", "py", "go", "php"), rule_DBG001),
     ("ERR001", ("js", "py", "go", "php", "rb"), rule_ERR001),

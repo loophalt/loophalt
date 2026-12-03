@@ -6,6 +6,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **JWT001 ported to Ruby (fixes #211)** — `JWT.decode(token, nil, false)` / `JWT.decode(token, key, false)` (verification disabled) and `JWT.decode(token, nil, ...)` (nil key, nothing to verify with) now fire JWT001 (high, CWE-347). A verified decode with a real key and a pinned algorithm stays silent, as do calls in comments, strings and heredocs; multiline and command-style calls are handled. Ruby fixtures extended and covered by selftest; `scan --rules` lists JWT001 with `rb`. `CACHE_VERSION` is bumped 16 → 17 so caches written before this port are rescanned.
 - **NOSQL001 ported to Go (fixes #157)** — `collection.(Find|FindOne|
   FindOneAndUpdate|FindOneAndDelete|FindOneAndReplace|UpdateOne|
   UpdateMany|DeleteOne|DeleteMany|ReplaceOne|Aggregate|
