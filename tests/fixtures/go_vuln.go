@@ -344,3 +344,11 @@ func nosqlGoSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.FormValue("q") // tainted
 	users.Find(context.Background(), bson.M{"name": q}) // NOSQL001: inline tainted filter
 }
+
+// --- Issue #361: EXC001 Go port — empty err check swallows errors ---
+func readConfigSwallowed() {
+	data, err := os.ReadFile("config.txt")
+	if err != nil {
+	}
+	_ = data
+}

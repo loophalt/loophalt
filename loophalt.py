@@ -87,7 +87,8 @@ VERSION = "1.4.0"
 # too, nested sinks are reported, sink-shaped text in strings/comments
 # stays silent, and distinct same-line sinks keep separate findings —
 # so caches written before these changes are rescanned.
-CACHE_VERSION = 16
+# v17: EXC001 now checks Go files, so previous caches need rescanning.
+CACHE_VERSION = 17
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -9477,6 +9478,62 @@ _PHP_EMPTY_CATCH = re.compile(
     r"(?<=\})" + _PHP_TRIVIA + r"(?P<clause>catch)" + _PHP_TRIVIA
     + r"\([^()]*\)" + _PHP_TRIVIA
     + r"\{" + _PHP_TRIVIA + r"\}", re.IGNORECASE)
+# Go: `if err != nil {}` with an empty (or comment-only) body discards the
+# error. The opening brace must share the `if` line (Go semicolon
+# insertion), and the compared variable must be error-named (err, err2,
+# readErr, ...). Comments and strings are masked before this expression is
+# used, so trivia is whitespace only.
+_GO_EMPTY_ERR_CHECK = re.compile(
+    r"\b(?P<clause>if)\b[^\n{]*?\b\w*?[Ee]rr\w*\s*!=\s*nil\b"
+    r"[^\n{]*?\{\s*\}")
+
+
+def _go_mask_strings_and_comments(text):
+    """Replace Go comments and literals with spaces, preserving offsets."""
+    masked = list(text)
+    i = 0
+
+    def blank(start, end):
+        for pos in range(start, end):
+            if text[pos] not in "\r\n":
+                masked[pos] = " "
+
+    while i < len(text):
+        if text.startswith("//", i):
+            start = i
+            newline = text.find("\n", i + 2)
+            i = len(text) if newline < 0 else newline
+            blank(start, i)
+            continue
+        if text.startswith("/*", i):
+            start = i
+            close = text.find("*/", i + 2)
+            i = len(text) if close < 0 else close + 2
+            blank(start, i)
+            continue
+        if text[i] == "`":
+            start = i
+            close = text.find("`", i + 1)
+            i = len(text) if close < 0 else close + 1
+            blank(start, i)
+            continue
+        if text[i] in "\"'":
+            start = i
+            quote = text[i]
+            i += 1
+            while i < len(text):
+                if text[i] == "\\":
+                    i += 2
+                elif text[i] == quote:
+                    i += 1
+                    break
+                else:
+                    i += 1
+            i = min(i, len(text))
+            blank(start, i)
+            continue
+        i += 1
+    return "".join(masked)
 
 
 def _php_mask_strings_and_comments(text):
@@ -9546,10 +9603,12 @@ def rule_EXC001(ctx):
     """Exception silently swallowed: Python except: pass, JS empty catch."""
     out = []
     lines = ctx.lines
-    if ctx.lang in ("js", "php"):
+    if ctx.lang in ("js", "php", "go"):
         # Only an empty body (whitespace or comments) counts, so a catch
         # that logs, rethrows or handles the error stays silent. The
-        # finding goes on the line of the `catch` keyword.
+        # finding goes on the line of the `catch` keyword. Go has no
+        # exceptions; its equivalent is an empty `if err != nil {}` block,
+        # reported on the line of the `if`.
         text = "\n".join(lines)
         line_starts = [0]
         for pos, char in enumerate(text):
@@ -9557,20 +9616,36 @@ def rule_EXC001(ctx):
                 line_starts.append(pos + 1)
         if ctx.lang == "php":
             text = _php_mask_strings_and_comments(text)
-        pat = _JS_EMPTY_CATCH if ctx.lang == "js" else _PHP_EMPTY_CATCH
+        elif ctx.lang == "go":
+            text = _go_mask_strings_and_comments(text)
+        pat = {"js": _JS_EMPTY_CATCH, "php": _PHP_EMPTY_CATCH,
+               "go": _GO_EMPTY_ERR_CHECK}[ctx.lang]
         for m in pat.finditer(text):
             at = m.start("clause") if m.group("clause") else m.start("method")
-            out.append(ctx.hit(
-                "EXC001", "medium",
-                "Exception silently swallowed (empty catch)",
-                bisect.bisect_right(line_starts, at),
-                "An empty catch block (or a .catch() handler that does "
-                "nothing) hides bugs, failed writes and security errors "
-                "alike — the program continues as if the operation "
-                "succeeded, and a rejected promise vanishes without a "
-                "trace.",
-                "Handle the error, rethrow it, or at minimum log it with "
-                "enough context to debug later."))
+            if ctx.lang == "go":
+                out.append(ctx.hit(
+                    "EXC001", "medium",
+                    "Error silently swallowed (empty err check)",
+                    bisect.bisect_right(line_starts, at),
+                    "An empty `if err != nil {}` block discards the error "
+                    "and lets the program continue as if the operation "
+                    "succeeded — failed reads, writes and security checks "
+                    "alike vanish without a trace.",
+                    "Handle the error: return it (wrapped with context), "
+                    "log it, or recover explicitly — do not continue as "
+                    "if the operation succeeded."))
+            else:
+                out.append(ctx.hit(
+                    "EXC001", "medium",
+                    "Exception silently swallowed (empty catch)",
+                    bisect.bisect_right(line_starts, at),
+                    "An empty catch block (or a .catch() handler that does "
+                    "nothing) hides bugs, failed writes and security errors "
+                    "alike — the program continues as if the operation "
+                    "succeeded, and a rejected promise vanishes without a "
+                    "trace.",
+                    "Handle the error, rethrow it, or at minimum log it with "
+                    "enough context to debug later."))
         return out
     for i, line in enumerate(lines, 1):
         m = re.match(r"\s*except\b[^:]*:\s*(pass)?\s*$", line)
@@ -10141,7 +10216,7 @@ RULES = [
     ("SSH001", ("js", "py", "go", "php", "rb"), rule_SSH001),
     ("TIMEOUT001", ("py",), rule_TIMEOUT001),
     ("DOS001", ("go",), rule_DOS001),
-    ("EXC001", ("py", "js", "php"), rule_EXC001),
+    ("EXC001", ("py", "js", "php", "go"), rule_EXC001),
     ("ASSERT001", ("py",), rule_ASSERT001),
     ("CLEAR001", ("js", "py", "go", "php", "rb"), rule_CLEAR001),
     ("DOCK001", ("docker",), rule_DOCK001),

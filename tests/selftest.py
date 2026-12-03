@@ -306,7 +306,7 @@ EXPECTED = {
                    "SSRF001", "PATH001", "PATH002",
                    "CRY001", "CRY002", "SEC003", "SEC004", "REDIR001", "EVAL001", "JWT001",
                    "DBG001", "PPROF001", "REDOS002", "CSRF001", "CRY006", "DOS001", "TMO001",
-                   "ZIP001", "NOSQL001"},
+                   "ZIP001", "NOSQL001", "EXC001"},
     "go_bare_listen.go": {"HDR001", "SEC002", "TMO001"},
     "php_vuln.php": {"SEC001", "SEC002", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003",
                      "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",
@@ -6548,13 +6548,13 @@ class TestCache(unittest.TestCase):
         JS sink on a line too, nested sinks are reported, sink-shaped
         text in strings/comments stays silent, distinct same-line
         sinks keep separate findings), and to 16 when %Q interpolated
-        strings started counting as formatted strings (issue #202);
-        the version-3
-        rejection behaviour is unchanged."""
+        strings started counting as formatted strings (issue #202),
+        and to 17 when EXC001 was ported to Go (issue #361); the
+        version-3 rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 16,
-                         "CACHE_VERSION must be 16 after the %Q fix")
+        self.assertEqual(loophalt.CACHE_VERSION, 17,
+                         "CACHE_VERSION must be 17 after the Go EXC001 port")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.
@@ -8040,6 +8040,63 @@ class TestCWE(unittest.TestCase):
             # Model a cache written before EXC001 started scanning PHP: the
             # file key is still valid, but its cached findings omit EXC001.
             stored["cache_version"] = 6
+            for entry in stored["entries"].values():
+                entry["findings"] = [
+                    finding for finding in entry["findings"]
+                    if finding["rule_id"] != "EXC001"]
+            with open(cache, "w", encoding="utf-8") as fh:
+                json.dump(stored, fh)
+            _, data = scan_json(d, "--cache", cache)
+            self.assertEqual(data["summary"]["cached"], 0)
+            self.assertIn("EXC001", rule_ids(data["findings"]))
+
+    def test_exc001_go_lines(self):
+        """EXC001 for Go: only an empty (or comment-only) err-check body
+        is flagged, on the line of the `if`."""
+        code = (
+            "package main\n"                                     # 1
+            "func f() {\n"                                       # 2
+            "\tdata, err := os.ReadFile(\"a.txt\")\n"            # 3
+            "\tif err != nil {}\n"                               # 4 flag
+            "\tif err != nil {\n"                                # 5 flag
+            "\t\t// ignored on purpose\n"
+            "\t}\n"
+            "\tif err2 := g(); err2 != nil { /* nothing */ }\n"  # 8 flag
+            "\tif readErr != nil {}\n"                           # 9 flag
+            "\tif err != nil {\n"                                # 10 clean
+            "\t\tlog.Printf(\"failed: %v\", err)\n"
+            "\t\treturn\n"
+            "\t}\n"
+            "\tif err != nil { return err }\n"                   # 14 clean
+            "\tif err == nil {}\n"                               # 15 clean
+            "\tif ok != nil {}\n"                                # 16 clean
+            "\t// if err != nil {}\n"                            # 17 comment
+            "\ts := \"if err != nil {}\"\n"                      # 18 string
+            "\ts2 := `if err != nil {}`\n"                       # 19 raw string
+            "\tif err != nil { // }\n"                           # 20 clean
+            "\t\treturn err\n"
+            "\t}\n"
+            "\t_ = data\n"
+            "}\n"
+        )
+        findings = self._scan_source(code, ".go")
+        lines = sorted(f["line"] for f in findings if f["rule_id"] == "EXC001")
+        self.assertEqual(lines, [4, 5, 8, 9])
+
+    def test_go_exc001_cache_version_rescans_unchanged_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            source = os.path.join(d, "empty.go")
+            cache = os.path.join(d, "cache.json")
+            with open(source, "w", encoding="utf-8") as fh:
+                fh.write("package main\nfunc f() {\n"
+                         "\terr := g()\n\tif err != nil {}\n}\n")
+            scan_json(d, "--cache", cache)
+            with open(cache, encoding="utf-8") as fh:
+                stored = json.load(fh)
+            self.assertEqual(len(stored["entries"]), 1)
+            # Model a cache written before EXC001 started scanning Go: the
+            # file key is still valid, but its cached findings omit EXC001.
+            stored["cache_version"] = 16
             for entry in stored["entries"].values():
                 entry["findings"] = [
                     finding for finding in entry["findings"]
