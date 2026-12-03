@@ -61,6 +61,16 @@ def run_quoted():
     return "ok"
 
 
+@app.route('/run-allowlisted')
+def run_allowlisted():
+    # Allowlist-validated user value (issue #390): no CMD002.
+    user = request.args.get("cmd", "")
+    if user not in ("ls", "pwd"):
+        raise SystemExit("nope")
+    os.system(user)
+    return "ok"
+
+
 @app.route('/fetch')
 def fetch_url():
     r = requests.get("https://api.example.com/data", timeout=10)

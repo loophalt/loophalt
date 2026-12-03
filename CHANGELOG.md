@@ -201,6 +201,21 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Bug fixes
 
+- **CMD002 recognises allowlist validation (fixes #390)** — a Python
+  value validated against a literal-only allowlist before
+  `os.system()` / `os.popen()` / `subprocess` with `shell=True` no
+  longer fires CMD002, mirroring the Go allowlist handling for
+  CMD003 (issue #264): `if user not in ("ls", "pwd"): raise ...`
+  with an exiting rejection branch (raise / return / `sys.exit`),
+  or `if user in (...): ... else: <exit>`. The collection may be an
+  inline tuple/list/set/dict literal or a name bound to one; a
+  member that is a variable, a tainted value or an f-string does not
+  count, and neither does a guard without an exiting branch, a guard
+  after the sink, a guard for another variable, or a value rebound
+  between guard and sink. Python fixtures extended and covered by
+  selftest; `CACHE_VERSION` is bumped 16 → 17 so caches written
+  before this fix are rescanned.
+
 - **CMD002 reports every sink on a line (fixes #386)** — only the
   first `os.system()` / `os.popen()` / `subprocess` sink call on a
   line was reported, so `os.system(a); os.system(b)` produced one

@@ -6548,13 +6548,14 @@ class TestCache(unittest.TestCase):
         JS sink on a line too, nested sinks are reported, sink-shaped
         text in strings/comments stays silent, distinct same-line
         sinks keep separate findings), and to 16 when %Q interpolated
-        strings started counting as formatted strings (issue #202);
+        strings started counting as formatted strings (issue #202),
+        and to 17 when CMD002 learned allowlist guards (issue #390);
         the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 16,
-                         "CACHE_VERSION must be 16 after the %Q fix")
+        self.assertEqual(loophalt.CACHE_VERSION, 17,
+                         "CACHE_VERSION must be 17 after the #390 allowlist fix")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.
@@ -8482,6 +8483,190 @@ class TestIssue386Cmd002SecondSinkSameLine(unittest.TestCase):
             "import os, sys\nb = sys.argv[2]\n"
             "# os.system(b)\n")
         self.assertEqual(hits, [])
+
+
+class TestIssue390Cmd002Allowlist(unittest.TestCase):
+    """Issue #390: a Python variable proven to be one of a fixed set
+    of safe literals by an explicit membership guard must not fire
+    CMD002 — mirroring the Go allowlist handling for CMD003
+    (issue #264). The guard needs a literal-only collection and an
+    exiting rejection branch (raise / return / sys.exit); a guard
+    without an exit, a non-literal allowlist member, a reassignment
+    between guard and sink, or a guard for another variable does not
+    validate the sink."""
+
+    def _scan(self, body):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "t.py"), "w") as fh:
+                fh.write(body)
+            _code, data = scan_json(tmp)
+            return [f for f in data["findings"]
+                    if f["rule_id"] == "CMD002"]
+
+    def test_issue_example_is_silent(self):
+        hits = self._scan(
+            "import os, sys\nuser = sys.argv[1]\n"
+            'if user not in ("ls", "pwd"):\n'
+            '    raise SystemExit("nope")\n'
+            "os.system(user)\n")
+        self.assertEqual(hits, [])
+
+    def test_guard_shapes_are_silent(self):
+        cases = [
+            ("named",  # allowlist bound to a name before the guard
+             "import os, sys\nALLOWED = (\"ls\", \"pwd\")\n"
+             "user = sys.argv[1]\n"
+             "if user not in ALLOWED:\n"
+             '    raise SystemExit("nope")\n'
+             "os.system(user)\n"),
+            ("list_return",  # list literal + early return in a function
+             "import os, sys\ndef run():\n"
+             "    user = sys.argv[1]\n"
+             "    if user not in [\"ls\", \"pwd\"]:\n"
+             "        return\n"
+             "    os.system(user)\n"),
+            ("sys_exit",  # sys.exit() exits the rejection branch
+             "import os, sys\nuser = sys.argv[1]\n"
+             "if user not in (\"ls\", \"pwd\"):\n"
+             "    sys.exit(\"bad\")\n"
+             "os.system(user)\n"),
+            ("one_line",  # negated guard + raise on one line
+             "import os, sys\nuser = sys.argv[1]\n"
+             "if user not in (\"ls\", \"pwd\"): raise SystemExit(\"nope\")\n"
+             "os.system(user)\n"),
+            ("positive_else_in_body",  # sink in the validated branch
+             "import os, sys\nuser = sys.argv[1]\n"
+             "if user in (\"ls\", \"pwd\"):\n"
+             "    os.system(user)\n"
+             "else:\n"
+             "    raise SystemExit(\"nope\")\n"),
+            ("positive_else_after",  # sink after the whole statement
+             "import os, sys\nuser = sys.argv[1]\n"
+             "if user in (\"ls\", \"pwd\"):\n"
+             "    print(\"ok\")\n"
+             "else:\n"
+             "    raise SystemExit(\"nope\")\n"
+             "os.system(user)\n"),
+            ("else_branch",  # sink in the else of a negated guard
+             "import os, sys\nuser = sys.argv[1]\n"
+             "if user not in (\"ls\", \"pwd\"):\n"
+             "    raise SystemExit(\"nope\")\n"
+             "else:\n"
+             "    os.system(user)\n"),
+            ("subprocess",  # shell=True form shares the guard
+             "import subprocess, sys\nuser = sys.argv[1]\n"
+             "if user not in (\"ls\", \"pwd\"):\n"
+             "    raise ValueError(\"bad\")\n"
+             "subprocess.run(\"ls \" + user, shell=True)\n"),
+            ("composite",  # literal prefix + allowlisted value
+             "import os, sys\nuser = sys.argv[1]\n"
+             "if user not in (\"ls\", \"pwd\"):\n"
+             "    raise SystemExit(\"nope\")\n"
+             "os.system(\"ls \" + user)\n"),
+        ]
+        for name, body in cases:
+            with self.subTest(name=name):
+                self.assertEqual(self._scan(body), [], name)
+
+    def test_unvalidated_shapes_still_fire(self):
+        cases = [
+            ("plain",
+             "import os, sys\nuser = sys.argv[1]\nos.system(user)\n",
+             "sys.argv[1] -> system"),
+            ("one_line_positive",  # guard without an exiting else
+             "import os, sys\nuser = sys.argv[1]\n"
+             "if user in (\"ls\", \"pwd\"): os.system(user)\n",
+             "sys.argv[1] -> system"),
+            ("positive_no_else",  # sink in the branch, no else at all
+             "import os, sys\nuser = sys.argv[1]\n"
+             "if user in (\"ls\", \"pwd\"):\n"
+             "    os.system(user)\n",
+             "sys.argv[1] -> system"),
+            ("tainted_member",  # allowlist member is itself tainted
+             "import os, sys\nuser = sys.argv[1]\n"
+             "if user not in (sys.argv[2], \"ls\"):\n"
+             "    raise SystemExit(\"nope\")\n"
+             "os.system(user)\n",
+             "sys.argv[1] -> system"),
+            ("variable_member",  # allowlist member is a variable
+             "import os, sys\nuser = sys.argv[1]\nother = sys.argv[2]\n"
+             "if user not in (other, \"ls\"):\n"
+             "    raise SystemExit(\"nope\")\n"
+             "os.system(user)\n",
+             "sys.argv[1] -> system"),
+            ("late_guard",  # guard after the sink does not count
+             "import os, sys\nuser = sys.argv[1]\nos.system(user)\n"
+             "if user not in (\"ls\", \"pwd\"):\n"
+             "    raise SystemExit(\"nope\")\n",
+             "sys.argv[1] -> system"),
+            ("reassigned",  # rebound between guard and sink
+             "import os, sys\nuser = sys.argv[1]\n"
+             "if user not in (\"ls\", \"pwd\"):\n"
+             "    raise SystemExit(\"nope\")\n"
+             "user = sys.argv[2]\n"
+             "os.system(user)\n",
+             "sys.argv[2] -> system"),
+            ("wrong_var",  # guard validates another variable
+             "import os, sys\nuser = sys.argv[1]\nother = sys.argv[2]\n"
+             "if other not in (\"ls\", \"pwd\"):\n"
+             "    raise SystemExit(\"nope\")\n"
+             "os.system(user)\n",
+             "sys.argv[1] -> system"),
+            ("no_exit",  # rejection branch only logs
+             "import os, sys\nuser = sys.argv[1]\n"
+             "if user not in (\"ls\", \"pwd\"):\n"
+             "    print(\"bad\")\n"
+             "os.system(user)\n",
+             "sys.argv[1] -> system"),
+            ("mixed_args",  # one guarded + one unguarded tainted arg
+             "import os, sys\nuser = sys.argv[1]\nother = sys.argv[2]\n"
+             "if user not in (\"ls\", \"pwd\"):\n"
+             "    raise SystemExit(\"nope\")\n"
+             "os.system(user + \" \" + other)\n",
+             "sys.argv[1] -> system"),
+            ("comment_guard",  # guard named only in a comment
+             "import os, sys\nuser = sys.argv[1]\n"
+             "# if user not in (\"ls\", \"pwd\"): raise SystemExit(\"nope\")\n"
+             "os.system(user)\n",
+             "sys.argv[1] -> system"),
+            ("direct_source",  # no variable to guard
+             "import os, sys\nos.system(sys.argv[1])\n",
+             "sys.argv -> system"),
+            ("other_function",  # guard lives in another function
+             "import os, sys\nuser = sys.argv[1]\n"
+             "def guard():\n"
+             "    if user not in (\"ls\", \"pwd\"):\n"
+             "        raise SystemExit(\"nope\")\n"
+             "def run():\n"
+             "    os.system(user)\n",
+             "sys.argv[1] -> system"),
+            ("sink_in_reject_branch",  # sink runs before the raise
+             "import os, sys\nuser = sys.argv[1]\n"
+             "if user not in (\"ls\", \"pwd\"):\n"
+             "    os.system(user)\n"
+             "    raise SystemExit(\"nope\")\n",
+             "sys.argv[1] -> system"),
+            ("nested_exit_only",  # raise nested in an inner if
+             "import os, sys\nuser = sys.argv[1]\n"
+             "if user not in (\"ls\", \"pwd\"):\n"
+             "    if True:\n"
+             "        raise SystemExit(\"nope\")\n"
+             "os.system(user)\n",
+             "sys.argv[1] -> system"),
+            ("fstring_member",  # interpolated allowlist member
+             "import os, sys\nx = \"ls\"\nuser = sys.argv[1]\n"
+             "if user not in (\"ls\", f\"{x}\"):\n"
+             "    raise SystemExit(\"nope\")\n"
+             "os.system(user)\n",
+             "sys.argv[1] -> system"),
+        ]
+        for name, body, expected_taint in cases:
+            with self.subTest(name=name):
+                hits = self._scan(body)
+                self.assertEqual(len(hits), 1, name)
+                self.assertEqual(hits[0].get("taint_flow"),
+                                 expected_taint, name)
+                self.assertEqual(hits[0]["severity"], "critical", name)
 
 
 class TestIssue386Cmd001SecondSinkSameLine(unittest.TestCase):

@@ -87,7 +87,7 @@ VERSION = "1.4.0"
 # too, nested sinks are reported, sink-shaped text in strings/comments
 # stays silent, and distinct same-line sinks keep separate findings —
 # so caches written before these changes are rescanned.
-CACHE_VERSION = 16
+CACHE_VERSION = 17
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -3728,6 +3728,224 @@ def _py_var_shell_safe(ctx, var, upto):
     return _py_args_literal_only(cleaned)
 
 
+_PY_ALLOW_EXIT_RE = re.compile(
+    r"^(raise|return)\b|^sys\.exit\s*\(|^os\._exit\s*\(|^exit\s*\(|^quit\s*\(")
+
+
+def _py_collection_literal_only(text):
+    """True when text is a collection of string/number literals only.
+
+    A tuple/list/set/dict literal whose members are all string or
+    number literals (issue #390): after blanking string literals and
+    numbers, only collection punctuation may remain. Any identifier,
+    call or interpolation left over — a variable member, a tainted
+    member, an f-string — means the collection is not a fixed
+    allowlist.
+    """
+    code = re.sub(r"\"(?:\\.|[^\"\\])*\"", '""', text)
+    code = re.sub(r"'(?:\\.|[^'\\])*'", "''", code)
+    code = re.sub(r"\b\d+(?:\.\d+)?\b", "", code)
+    code = re.sub(r"\b(True|False|None)\b", "", code)
+    code = re.sub(r"[\s,()\[\]{}:\"']", "", code)
+    return code == ""
+
+
+def _py_collection_ok(ctx, collection, upto):
+    """True when `collection` (the right side of an `in` / `not in`
+    guard, before line `upto`) is a literal-only collection: either
+    an inline tuple/list/set/dict literal, or a name whose last
+    assignment before the guard binds such a literal (issue #390)."""
+    text = collection.strip()
+    if text[:1] in "([{":
+        return _py_collection_literal_only(text)
+    if not re.fullmatch(r"[A-Za-z_]\w*", text):
+        return False
+    rhs = None
+    for line in ctx.lines[:upto - 1]:
+        cut = _py_comment_at(line)
+        code = line[:cut] if cut is not None else line
+        m = re.match(r"\s*" + re.escape(text) + r"\s*=\s*(.+?)\s*$", code)
+        if m:
+            rhs = m.group(1)
+    return rhs is not None and _py_collection_literal_only(rhs)
+
+
+def _py_block_exits(lines, start, guard_indent, rest=""):
+    """(exits, end) for the block starting at lines[start] (0-based).
+
+    exits is True when the block exits at its top level — a `raise`,
+    `return`, `sys.exit()` / `os._exit()` / `exit()` / `quit()` as a
+    statement at the block's first indent. A raise nested inside an
+    inner if/for may not run, so it does not count. `rest` is a
+    one-line body on the guard line itself (`if ...: raise X`), whose
+    block is just that line. end is the 0-based index of the block's
+    last line (issue #390).
+    """
+    if rest.strip():
+        return _PY_ALLOW_EXIT_RE.match(rest.strip()) is not None, start - 1
+    body_indent = None
+    exits = False
+    end = start - 1
+    for j in range(start, len(lines)):
+        raw = lines[j]
+        cut = _py_comment_at(raw)
+        code = raw[:cut] if cut is not None else raw
+        if not code.strip():
+            continue
+        ind = _indent(raw)
+        if ind <= guard_indent:
+            break
+        if body_indent is None:
+            body_indent = ind
+        if ind == body_indent and _PY_ALLOW_EXIT_RE.match(code.strip()):
+            exits = True
+        end = j
+    return exits, end
+
+
+def _py_exiting_else_end(lines, start, guard_indent):
+    """0-based index of the last line of an if/elif/else chain when
+    the chain starting at lines[start] ends in an `else:` whose body
+    exits at its top level; else None (issue #390)."""
+    j = start
+    while j < len(lines):
+        raw = lines[j]
+        cut = _py_comment_at(raw)
+        code = raw[:cut] if cut is not None else raw
+        if not code.strip():
+            j += 1
+            continue
+        if _indent(raw) != guard_indent:
+            return None
+        m = re.match(r"else\s*:\s*(.*)$", code.strip())
+        if m:
+            exits, end = _py_block_exits(lines, j + 1, guard_indent, m.group(1))
+            return end if exits else None
+        m = re.match(r"elif\b.*:\s*(.*)$", code.strip())
+        if m:
+            _exits, end = _py_block_exits(lines, j + 1, guard_indent, m.group(1))
+            j = end + 1
+            continue
+        return None
+    return None
+
+
+def _py_guard_covers(ctx, var, guard_idx, region_end, sink_idx, guard_indent):
+    """True when a sink at lines[sink_idx] is covered by a guard at
+    lines[guard_idx] whose validated region ends at region_end
+    (0-based, inclusive): the sink lies after the region, at an
+    indent the guard dominates, with no line between guard and sink
+    dedenting below the guard, no function/class boundary the sink
+    sits inside, and no rebinding of the variable in between
+    (issue #390)."""
+    if sink_idx <= region_end:
+        return False
+    if _indent(ctx.lines[sink_idx]) < guard_indent:
+        return False
+    sink_indent = _indent(ctx.lines[sink_idx])
+    for j in range(guard_idx + 1, sink_idx):
+        raw = ctx.lines[j]
+        cut = _py_comment_at(raw)
+        code = raw[:cut] if cut is not None else raw
+        if not code.strip():
+            continue
+        if _indent(raw) < guard_indent:
+            return False
+        if (re.match(r"\s*(def|class)\b", code)
+                and _indent(raw) < sink_indent):
+            return False  # sink sits inside a function defined later
+        if re.match(r"\s*" + re.escape(var) +
+                    r"\s*(?:[+\-*/%&|^@]|//|\*\*)?=(?!=)", code):
+            return False  # rebound: the guard no longer constrains it
+        if re.match(r"\s*" + re.escape(var) + r"\s*,", code):
+            return False  # tuple unpacking rebinds the variable
+        if re.match(r"\s*for\s+" + re.escape(var) + r"\b", code):
+            return False  # loop variable rebinds it
+        if re.search(r"\bas\s+" + re.escape(var) + r"\b", code):
+            return False  # `with ... as var` / `import ... as var`
+    return True
+
+
+def _py_allowlisted(ctx, var, lineno):
+    """True when variable `var` was validated against a literal-only
+    allowlist before the sink at line `lineno` (1-based), so the
+    value reaching the sink is provably one of the literals
+    (issue #390).
+
+    Two guard shapes count, mirroring the Go allowlist handling for
+    CMD003 (issue #264):
+
+    - ``if var not in (...): <exit>`` — the rejection branch exits
+      (raise / return / sys.exit / os._exit / exit / quit), so any
+      sink after the guard only sees allowlisted values.
+    - ``if var in (...): ... else: <exit>`` — the else branch exits,
+      so sinks inside the `if` body (on a later line) and sinks after
+      the whole statement only see allowlisted values.
+
+    The collection must be a literal-only tuple/list/set/dict, or a
+    name bound to one before the guard; a member that is a variable
+    or a tainted value does not count. The guard must dominate the
+    sink (no dedent below the guard between them), sit in the same
+    function, and the variable must not be rebound between guard and
+    sink. A guard without an exiting branch — including the one-line
+    ``if var in (...): <sink>`` — does not count.
+    """
+    lines = ctx.lines
+    sink_idx = lineno - 1
+    for g in range(sink_idx):
+        raw = lines[g]
+        cut = _py_comment_at(raw)
+        code = raw[:cut] if cut is not None else raw
+        m = re.match(r"\s*if\s+" + re.escape(var) +
+                     r"\s+(not\s+in|in)\s+(.+)\s*:\s*(.*)$", code)
+        if not m:
+            continue
+        if not _py_collection_ok(ctx, m.group(2).strip(), g + 1):
+            continue
+        gi = _indent(raw)
+        exits, body_end = _py_block_exits(lines, g + 1, gi, m.group(3))
+        if m.group(1).startswith("not"):
+            if not exits:
+                continue
+            if _py_guard_covers(ctx, var, g, body_end, sink_idx, gi):
+                return True
+        else:
+            else_end = _py_exiting_else_end(lines, body_end + 1, gi)
+            if else_end is None:
+                continue
+            # Sink inside the validated branch, on a later line than
+            # the guard: the one-line `if var in (...): <sink>` is on
+            # the guard line itself, so it still fires.
+            if (g < sink_idx <= body_end
+                    and _indent(lines[sink_idx]) > gi
+                    and _py_guard_covers(ctx, var, g, sink_idx - 1,
+                                         sink_idx, gi)):
+                return True
+            if _py_guard_covers(ctx, var, g, else_end, sink_idx, gi):
+                return True
+    return False
+
+
+def _py_cmd_args_allowlisted(ctx, args, asof, lineno):
+    """True when every tainted value reaching a CMD002 sink was
+    validated against a literal-only allowlist before the sink
+    (issue #390). A direct source in the arguments — no variable to
+    guard — never counts, and a bare untainted variable counts only
+    when the guard names it."""
+    _flow_var, direct = _flow_in(args, {}, "py")
+    if direct is not None:
+        return False  # direct source: os.system(sys.argv[1])
+    stripped = re.sub(r"\"(?:\\.|[^\"\\])*\"", '""', args)
+    stripped = re.sub(r"'(?:\\.|[^'\\])*'", "''", stripped)
+    tainted = {n for n in re.findall(r"[A-Za-z_]\w*", stripped)
+               if n in asof}
+    if tainted:
+        return all(_py_allowlisted(ctx, n, lineno) for n in tainted)
+    first = _first_arg(args).strip()
+    bare = re.fullmatch(r"([A-Za-z_]\w*)", first)
+    return bool(bare) and _py_allowlisted(ctx, bare.group(1), lineno)
+
+
 def rule_CMD002(ctx):
     """Python os.system / shell=True with dynamic command."""
     out = []
@@ -3755,6 +3973,8 @@ def rule_CMD002(ctx):
                 args = clean_args
                 asof = ctx.taint_asof(i)
                 dyn, taint_var = _cmd_dynamic(args, asof)
+                if dyn and _py_cmd_args_allowlisted(ctx, args, asof, i):
+                    continue  # allowlist-validated value (issue #390)
                 if dyn:
                     if taint_var:
                         taint = (f"{ctx.tainted[taint_var] if taint_var in ctx.tainted else asof[taint_var]}"
