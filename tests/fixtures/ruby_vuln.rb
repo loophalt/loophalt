@@ -144,9 +144,9 @@ resp = HTTParty.get(url, verify: false) # TLS003
 Faraday.get(url) { |req| req.options.ssl = { verify: false } } # TLS003
 Faraday.new(url: url, ssl: { verify_mode: OpenSSL::SSL::VERIFY_NONE }) # TLS003
 body = URI.open(url, ssl_verify_mode: OpenSSL::SSL::VERIFY_NONE).read # TLS003
-jwt_claims = JWT.decode(token, nil, false) # JWT002 (signature verification disabled)
-jwt_none = JWT.decode(token, nil, true, algorithm: 'none') # JWT002 ('none' algorithm)
-JWT.decode(token.to_s.strip, key, false)
+jwt_claims = JWT.decode(token, nil, false) # JWT002 (signature verification disabled); JWT001 (verification disabled)
+jwt_none = JWT.decode(token, nil, true, algorithm: 'none') # JWT002 ('none' algorithm); JWT001 (nil key)
+JWT.decode(token.to_s.strip, key, false) # JWT001 (verification disabled)
 JWT.decode(token, key, true,
   algorithms: %w[HS256 none])
 JWT.encode(payload, nil, 'none')

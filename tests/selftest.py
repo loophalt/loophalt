@@ -324,7 +324,7 @@ EXPECTED = {
                     "CMP001", "RAND004"},
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
     "ruby_vuln.rb": {"CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
-                     "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
+                     "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
                      "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY006", "REDOS001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005"},
     "cs_vuln.cs": {"CMD006", "SQLI006", "XSS008", "DESER004", "TLS005",
@@ -446,6 +446,51 @@ class TestFixtures(unittest.TestCase):
                         f"JWT002 missing from fixture lines {sorted(expected_lines - jwt_lines)}")
         self.assertGreaterEqual(len(jwt_lines), 5,
                                 "Ruby JWT checks should catch each risky form")
+
+    def test_ruby_jwt001_each_vulnerable_call(self):
+        _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
+        jwt_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "JWT001"}
+        with open(os.path.join(FIX, "ruby_vuln.rb"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "JWT001 (" in line
+        }
+        self.assertEqual(jwt_lines, expected_lines,
+                         "JWT001 must fire exactly on its marked fixture "
+                         "lines (and stay silent on the verified multiline "
+                         "decode and the encode call)")
+
+    def test_issue211_jwt001_ruby(self):
+        """Issue #211: JWT001 ported to Ruby — JWT.decode with a `false`
+        verify argument or a nil key fires (high); a verified decode
+        with a real key and a pinned algorithm stays silent, as do a
+        one-argument call, comment-only and string-only mentions, and
+        JWT.encode (out of scope). Command-style calls and live
+        interpolation fire."""
+        code = (
+            "JWT.decode(token, nil, false)\n"                        # 1 JWT001
+            "JWT.decode(token, key, false)\n"                       # 2 JWT001
+            "JWT.decode(token, nil, true, algorithm: 'HS256')\n"    # 3 JWT001
+            "JWT.decode(token, nil)\n"                              # 4 JWT001
+            "JWT.decode(token, key, true, algorithm: 'HS256')\n"    # 5 silent
+            "JWT.decode(token)\n"                                   # 6 silent
+            "JWT.decode token, nil, false\n"                       # 7 JWT001
+            "# JWT.decode(token, nil, false)\n"                    # 8 silent
+            "example = \"JWT.decode(token, nil, false)\"\n"         # 9 silent
+            "JWT.decode(token, key, true,\n"                        # 10 silent
+            "  algorithms: %w[HS256 none])\n"                       # 11
+            "active = \"#{JWT.decode(token, nil, false)}\"\n"       # 12 JWT001
+            "JWT.encode(payload, nil, 'none')\n"                    # 13 silent
+        )
+        findings = self._scan_source(code, ".rb")
+        jwt_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "JWT001"}
+        self.assertEqual(jwt_lines, {1, 2, 3, 4, 7, 12},
+                         "only unverified Ruby JWT decodes should fire")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "JWT001"}, {"high"})
 
     def test_ruby_sec001_sec005_each_vulnerable_line(self):
         """SEC001–SEC005 (issue #281): Ruby secret assignments fire on
@@ -6548,13 +6593,14 @@ class TestCache(unittest.TestCase):
         JS sink on a line too, nested sinks are reported, sink-shaped
         text in strings/comments stays silent, distinct same-line
         sinks keep separate findings), and to 16 when %Q interpolated
-        strings started counting as formatted strings (issue #202);
+        strings started counting as formatted strings (issue #202),
+        and to 17 when JWT001 was ported to Ruby (issue #211);
         the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 16,
-                         "CACHE_VERSION must be 16 after the %Q fix")
+        self.assertEqual(loophalt.CACHE_VERSION, 17,
+                         "CACHE_VERSION must be 17 after the JWT001 Ruby port")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.
