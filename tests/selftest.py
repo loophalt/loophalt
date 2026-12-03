@@ -5666,8 +5666,13 @@ class TestFixtures(unittest.TestCase):
                                  "severity mapping is wrong")
                 self.assertTrue(vuln["name"].strip())
                 self.assertTrue(vuln["message"].strip())
-                # id is the stable hash of rule|path|snippet
-                key = "|".join((f["rule_id"], f["path"], f["snippet"]))
+                # id is the stable hash of rule|root-relative path|
+                # snippet (issue #380): the scan root is the target
+                # file, so its directory is the root and the id path
+                # is the bare filename
+                key = "|".join((f["rule_id"],
+                                os.path.basename(f["path"]),
+                                f["snippet"]))
                 self.assertEqual(
                     vuln["id"],
                     hashlib.sha256(key.encode("utf-8")).hexdigest())
@@ -5686,6 +5691,24 @@ class TestFixtures(unittest.TestCase):
         self.assertEqual(clean_report["vulnerabilities"], [])
         self.assertEqual(clean_report["scan"]["type"], "sast")
         self.assertEqual(clean_report["scan"]["status"], "success")
+
+    def test_gitlab_ids_stable_across_path_spellings(self):
+        """Issue #380: the same file scanned as a relative path, an
+        absolute path and a ./-prefixed path must get identical
+        vulnerability ids — ids hash the root-relative path, not the
+        path spelling the scan was invoked with."""
+        target = os.path.join(FIX, "py_vuln.py")
+        _, rel_report = scan_gitlab(os.path.join(
+            "tests", "fixtures", "py_vuln.py"))
+        _, abs_report = scan_gitlab(target)
+        _, dot_report = scan_gitlab(os.path.join(
+            ".", "tests", "fixtures", "py_vuln.py"))
+        ids = lambda r: sorted(v["id"]
+                               for v in r["vulnerabilities"])
+        self.assertEqual(ids(rel_report), ids(abs_report),
+                         "relative vs absolute spelling ids differ")
+        self.assertEqual(ids(rel_report), ids(dot_report),
+                         "relative vs ./-prefixed spelling ids differ")
 
     def test_gitlab_duplicate_findings_get_unique_ids(self):
         """The same construct flagged on two lines shares a baseline
@@ -5709,8 +5732,11 @@ class TestFixtures(unittest.TestCase):
                 [2, 4])
             # per-line mapping: the first occurrence (line 2) keeps
             # the plain baseline hash, the duplicate (line 4) hashes
-            # the key plus its occurrence rank
-            key = "|".join(("EVAL001", target, "eval(x)"))
+            # the key plus its occurrence rank. The scan root is the
+            # target file, so the id path is root-relative (issue
+            # #380): the bare filename.
+            key = "|".join(("EVAL001", os.path.basename(target),
+                            "eval(x)"))
             by_line = {v["location"]["start_line"]: v["id"]
                        for v in vulns}
             self.assertEqual(
