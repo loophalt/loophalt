@@ -16,7 +16,7 @@ This project is tested with BrowserStack.
 **Loophalt** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
 crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#
-and Dockerfiles, plus Terraform and Kubernetes manifests**. 111 rules, taint tracking, SARIF output — one Python file,
+and Dockerfiles, plus Terraform and Kubernetes manifests**. 112 rules, taint tracking, SARIF output — one Python file,
 no dependencies, no network calls.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
@@ -399,7 +399,7 @@ Loophalt found 3 issue(s): 1 critical, 2 high, 0 medium
   (no shell). Never concatenate input into a command string.
 ```
 
-## Rules (111)
+## Rules (112)
 
 The catalogue is also available as JSON — the same fields
 `scan --explain` shows — so docs and tooling need not maintain the
@@ -454,6 +454,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-eval003"></a>EVAL003 | high | PHP `extract()` / `parse_str()` on request data (variable overwrite) |
 | <a name="rule-eval004"></a>EVAL004 | critical | Ruby `eval`/`instance_eval` with dynamic input |
 | <a name="rule-eval006"></a>EVAL006 | critical | Python dynamic import (`importlib.import_module` / `__import__`) of a user-controlled module name |
+| <a name="rule-eval009"></a>EVAL009 | critical | PHP `create_function()` with user-controlled code (eval in disguise) |
 | <a name="rule-disp001"></a>DISP001 | high | Ruby dynamic dispatch — `send`/`public_send`/`__send__` with a user-controlled method name, or `.constantize` on a user-controlled class name (literal and allowlisted names stay silent) |
 | <a name="rule-ssrf001"></a>SSRF001 | high | HTTP request URL built from user input |
 | <a name="rule-auth001"></a>AUTH001 | medium | Sensitive route without visible auth (heuristic) |

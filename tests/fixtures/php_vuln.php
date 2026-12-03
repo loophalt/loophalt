@@ -134,3 +134,9 @@ preg_match($_GET['pat'], $s); // REDOS002 (direct source)
 preg_match('/^' . $re . '$/', $s); // REDOS002 (concatenated)
 preg_replace("/^$re$/", '', $s); // REDOS002 (interpolated)
 preg_grep($_POST['rx'], $arr); // REDOS002 (preg_grep, tainted)
+
+// --- Issue #371: create_function() with user-controlled code (EVAL009) ---
+$fn = create_function('$a', $_GET['code']); // EVAL009 (direct superglobal)
+$fn2 = create_function('$a', 'return ' . $_GET['expr'] . ';'); // EVAL009 (concatenated)
+$body = $_POST['body']; // tainted
+$fn3 = create_function('$a', $body); // EVAL009 (tainted var)

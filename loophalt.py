@@ -4772,6 +4772,63 @@ def rule_EVAL003(ctx):
 
 
 # ---------------------------------------------------------------------------
+# EVAL009 — PHP create_function() with user-controlled code (issue #371)
+# ---------------------------------------------------------------------------
+
+def rule_EVAL009(ctx):
+    """create_function() compiling user-controlled code (PHP)."""
+    if ctx.lang != "php":
+        return []
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        # Skip method/static calls ($obj->create_function(),
+        # Foo::create_function()): only the global function compiles
+        # code at runtime.
+        if re.search(r"(->|::)\s*create_function\s*\(", line):  # loophalt: skip=REDOS002
+            continue
+        # Every create_function() call starting on this line, with its
+        # full argument list even when the call spans lines.
+        for args in _iter_call_args(ctx.lines, i,
+                                   r"(?<![\w>:])create_function"):
+            parts = _split_top_level_args(args)
+            if len(parts) < 2:
+                continue
+            # The second argument is the code body; the first (the
+            # parameter list) is inert.
+            second = parts[1].strip()
+            if not second:
+                continue
+            if _is_constant_payload(second):
+                continue  # literal body — smelly but not exploitable
+            # Taint as of this call only: assignments after it, and
+            # reassignments to trusted data before it, do not count.
+            tainted_here = _php_tainted_asof(ctx.lines, i)
+            taint_var, taint_src = _flow_in(second, tainted_here,
+                                            ctx.lang)
+            dynamic = (
+                # concatenation: '...' . $x / $x . '...' / $a . $b
+                re.search(r"""['"]\s*\.\s*|\.\s*['"]|\.\s*\$""", second)
+                is not None
+                # double-quoted interpolation: "...$x..." / "...{$x}..."
+                or re.search(r'"[^"]*\$[A-Za-z_{]', second) is not None
+            )
+            if not (dynamic or taint_var or taint_src):
+                continue
+            out.append(ctx.hit(
+                "EVAL009", "critical",
+                "create_function() with user-controlled code",
+                i,
+                "create_function() compiles its second argument into a "
+                "function at runtime — it is eval() in disguise. A "
+                "user-controlled body gives arbitrary code execution.",
+                "Never pass user-controlled code to create_function(). "
+                "Use a closure or a named function instead.",
+                taint=_taint_note(taint_var, taint_src,
+                                 "create_function()")))
+    return out
+
+
+# ---------------------------------------------------------------------------
 # SSRF — server-side request forgery
 # ---------------------------------------------------------------------------
 
@@ -9224,7 +9281,7 @@ def rule_EXTRACT001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 111 rules
+# Rule registry — 112 rules
 
 # ---------------------------------------------------------------------------
 
@@ -9269,6 +9326,7 @@ RULES = [
     ("EVAL003", ("php",), rule_EVAL003),
     ("EVAL004", ("rb",), rule_EVAL004),
     ("EVAL006", ("py",), rule_EVAL006),
+    ("EVAL009", ("php",), rule_EVAL009),
     ("SSRF001", ("js", "py", "go", "php"), rule_SSRF001),
     ("AUTH001", ("js", "py", "go"), rule_AUTH001),
     ("CORS001", ("js", "py", "go", "php"), rule_CORS001),
@@ -9412,7 +9470,7 @@ RULE_CWE = {
     "CRY004": "CWE-329", "CRY005": "CWE-327",
     # Code / eval injection (CWE-95); PHP external variable
     # modification (CWE-473); template injection (CWE-1336).
-    "EVAL001": "CWE-95", "EVAL002": "CWE-95", "EVAL003": "CWE-473", "EVAL004": "CWE-95", "EVAL006": "CWE-706", "SSTI001": "CWE-1336",
+    "EVAL001": "CWE-95", "EVAL002": "CWE-95", "EVAL003": "CWE-473", "EVAL004": "CWE-95", "EVAL006": "CWE-706", "EVAL009": "CWE-94", "SSTI001": "CWE-1336",
     "SSRF001": "CWE-918",
     "AUTH001": "CWE-306",
     "CORS001": "CWE-942", "CORS002": "CWE-942",
@@ -9792,7 +9850,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 111 rules, fired or not) stays fast. Returns {} when the file
+    all 112 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META

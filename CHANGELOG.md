@@ -6,6 +6,14 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **New rule EVAL009: PHP create_function() with user-controlled code (fixes #371)** —
+  `create_function('$args', $code)` compiles `$code` into a function at
+  runtime — `eval()` in disguise. A tainted or dynamically built code
+  body (superglobal, tainted variable, concatenation / interpolation)
+  now fires EVAL009 (critical, CWE-94); a fully literal body stays
+  silent. PHP fixtures extended and covered by selftest; 112 rules
+  total.
+
 - **C# support (fixes #42)** — `.cs` files are now detected and scanned:
   five new C# rules (SQLI006 `SqlCommand` / `CommandText` built from
   `$"…{…}"` interpolation, `+` concat or `string.Format`; CMD006

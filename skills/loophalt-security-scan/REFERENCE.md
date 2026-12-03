@@ -60,6 +60,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | EVAL002 | CWE-95 | js |
 | EVAL003 | CWE-473 | php |
 | EVAL004 | CWE-95 | rb |
+| EVAL009 | CWE-94 | php |
 | SSRF001 | CWE-918 | js,py,go,php |
 | AUTH001 | CWE-306 | js,py,go |
 | CORS001 | CWE-942 | js,py,go,php |

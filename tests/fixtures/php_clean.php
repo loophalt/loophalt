@@ -82,3 +82,6 @@ $safe = $xpath->query("//user[username='alice']/email");
 $re = $_GET['re'] ?? '';
 preg_match('/^abc$/', $s); // REDOS002-safe (literal)
 preg_match('/^' . preg_quote($re, '/') . '$/', $s); // REDOS002-safe (escaped)
+
+// --- Issue #371: create_function() with a literal body stays clean (EVAL009-safe) ---
+$fn = create_function('$a', 'return $a * 2;'); // EVAL009-safe (literal body)
