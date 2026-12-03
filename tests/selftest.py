@@ -5977,13 +5977,14 @@ class TestCache(unittest.TestCase):
         ERR001 was ported to Ruby (issue #284), and to 10 when C#
         support landed (issue #42), and to 11 when DOS001 was added
         (issue #368), and to 12 when Rust support landed (issue #43),
-        and to 13 when ZIP001 was ported to Go (issue #158);
+        and to 13 when CMD002 learned shlex.quote() (issue #385),
+        and to 14 when ZIP001 was ported to Go (issue #158);
         the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 13,
-                         "CACHE_VERSION must be 13 after the issue #158 "
+        self.assertEqual(loophalt.CACHE_VERSION, 14,
+                         "CACHE_VERSION must be 14 after the issue #158 "
                          "ZIP001 Go port")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
@@ -7711,6 +7712,62 @@ class TestIssue392Cmd002DirectSource(unittest.TestCase):
             self.assertEqual(
                 [f for f in data["findings"] if f["rule_id"] == "CMD002"],
                 [])
+
+
+class TestIssue385Cmd002ShlexQuote(unittest.TestCase):
+    """Issue #385: shlex.quote() sanitises a shell argument, so CMD002
+    must stay silent when the sink argument is (or is built solely
+    from) shlex.quote()-wrapped values — mirroring the
+    escapeshellarg() handling for PHP (issue #263). Partial
+    sanitisation must still fire, naming the unsanitised part."""
+
+    def test_quoted_is_silent(self):
+        cases = [
+            ("quoted.py",
+             "import os, sys, shlex\nuser = sys.argv[1]\n"
+             "os.system(shlex.quote(user))\n"),
+            ("quoted_run.py",
+             "import subprocess, sys, shlex\nuser = sys.argv[1]\n"
+             'subprocess.run("ls " + shlex.quote(user), shell=True)\n'),
+            ("quoted_var.py",
+             "import os, sys, shlex\nuser = sys.argv[1]\n"
+             'cmd = "ls " + shlex.quote(user)\nos.system(cmd)\n'),
+        ]
+        for name, body in cases:
+            with self.subTest(name=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    with open(os.path.join(tmp, name), "w") as fh:
+                        fh.write(body)
+                    _code, data = scan_json(tmp)
+                    self.assertEqual(
+                        [f for f in data["findings"]
+                         if f["rule_id"] == "CMD002"],
+                        [], name)
+
+    def test_partial_and_unsanitised_still_fire(self):
+        cases = [
+            ("partial.py",
+             "import os, sys, shlex\nuser = sys.argv[1]\n"
+             "other = sys.argv[2]\n"
+             'os.system(shlex.quote(user) + " " + other)\n',
+             "sys.argv[2] -> system"),
+            ("plain.py",
+             "import os, sys\nuser = sys.argv[1]\nos.system(user)\n",
+             "sys.argv[1] -> system"),
+        ]
+        for name, body, expected_taint in cases:
+            with self.subTest(name=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    with open(os.path.join(tmp, name), "w") as fh:
+                        fh.write(body)
+                    _code, data = scan_json(tmp)
+                    hits = [f for f in data["findings"]
+                            if f["rule_id"] == "CMD002"]
+                    self.assertEqual(len(hits), 1, name)
+                    self.assertEqual(hits[0]["severity"], "critical")
+                    self.assertEqual(hits[0].get("taint_flow"),
+                                     expected_taint)
+                    self.assertEqual(hits[0].get("priority_band"), "P1")
 
 
 class TestIssue384Cmd003DirectSource(unittest.TestCase):
