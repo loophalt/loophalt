@@ -7421,10 +7421,98 @@ def _rule_CRY005_go(ctx):
     return findings
 
 
+# Ruby zero-IV shapes: a double-quoted NUL string repeated
+# (`"\0" * 16`, `"\x00" * cipher.iv_len`) assigned to a variable, or
+# handed straight to `cipher.iv =`; DES cipher construction
+# (`OpenSSL::Cipher.new('des-...')`, `OpenSSL::Cipher::DES.new`).
+# A random IV (SecureRandom / OpenSSL::Random) stays silent.
+_CRY005_RB_ZERO_STR = r'"\\(?:0|x00)"'
+_CRY005_RB_ZERO_IV_ASSIGN = re.compile(
+    r"^\s*([@$]{0,2}[A-Za-z_]\w*)\s*=(?!=)\s*"
+    + _CRY005_RB_ZERO_STR + r"\s*\*")
+_CRY005_RB_RAND_FILL = re.compile(
+    r"^\s*([@$]{0,2}[A-Za-z_]\w*)\s*=(?!=)\s*"
+    r"(?:SecureRandom\.(?:random_bytes|bytes)"
+    r"|OpenSSL::Random\.random_bytes)\s*\(")
+_CRY005_RB_IV_ASSIGN = re.compile(r"\.iv\s*=(?!=)\s*(.+)$")
+_CRY005_RB_INLINE_ZERO_IV = re.compile(
+    r"^\s*\(?\s*" + _CRY005_RB_ZERO_STR + r"\s*\*")
+_CRY005_RB_RAND_CALL = re.compile(
+    r"(?:SecureRandom\.(?:random_bytes|bytes)"
+    r"|OpenSSL::Random\.random_bytes)\s*\(")
+_CRY005_RB_DES_CALL = re.compile(
+    r"OpenSSL::Cipher\s*\.\s*new\s*\(\s*['\"]des"
+    r"|OpenSSL::Cipher::DES\b", re.IGNORECASE)
+
+
+def _rule_CRY005_rb(ctx):
+    """Ruby: zero IV into CBC, or DES cipher use (CRY003's DES is also
+    flagged here so the port's DES coverage is explicit — the two rules
+    keep distinct messages)."""
+    why = ("ECB encrypts identical plaintext blocks identically (the famous "
+           "ECB penguin), and a zero or fixed IV destroys CBC/GCM "
+           "confidentiality the same way a hardcoded one does.")
+    fix = ("Generate a fresh random IV per message with "
+           "SecureRandom.random_bytes (or OpenSSL::Random.random_bytes), "
+           "or use AES-GCM (OpenSSL::Cipher.new('aes-256-gcm')) which "
+           "handles nonces for you. Never encrypt with DES.")
+    code = [_code_line(line, "rb") for line in ctx.lines]
+    # String spans over the comment-stripped source, so a pattern quoted
+    # in an example string (e.g. 'cipher.iv = "\0" * 16') stays silent —
+    # the same guard TLS001 uses. Offsets line up because _code_line
+    # keeps one output line per input line.
+    source = "\n".join(code)
+    spans = _rb_string_spans(source)
+    offsets = []
+    pos = 0
+    for line in code:
+        offsets.append(pos)
+        pos += len(line) + 1
+
+    def _in_string(offset):
+        return any(s <= offset < e for s, e, _ in spans)
+
+    zero_iv_vars = set()
+    filled_vars = set()
+    for idx, line in enumerate(code):
+        m = _CRY005_RB_ZERO_IV_ASSIGN.search(line)
+        if m and not _in_string(offsets[idx] + m.start()):
+            zero_iv_vars.add(m.group(1))
+        m = _CRY005_RB_RAND_FILL.search(line)
+        if m and not _in_string(offsets[idx] + m.start()):
+            filled_vars.add(m.group(1))
+    unsafe_iv = zero_iv_vars - filled_vars
+    findings = []
+    for i, line in enumerate(code, 1):
+        m = _CRY005_RB_DES_CALL.search(line)
+        if m and not _in_string(offsets[i - 1] + m.start()):
+            findings.append(ctx.hit(
+                "CRY005", "medium", "ECB mode or zero/static IV", i, why, fix))
+            continue
+        m = _CRY005_RB_IV_ASSIGN.search(line)
+        if not m or _in_string(offsets[i - 1] + m.start()):
+            continue
+        rhs = m.group(1)
+        if _CRY005_RB_RAND_CALL.search(rhs):
+            continue
+        if _CRY005_RB_INLINE_ZERO_IV.match(rhs):
+            findings.append(ctx.hit(
+                "CRY005", "medium", "ECB mode or zero/static IV", i, why, fix))
+            continue
+        vm = re.fullmatch(r"\(?\s*([@$]{0,2}[A-Za-z_]\w*)\s*\)?",
+                          rhs.strip())
+        if vm and vm.group(1) in unsafe_iv:
+            findings.append(ctx.hit(
+                "CRY005", "medium", "ECB mode or zero/static IV", i, why, fix))
+    return findings
+
+
 def rule_CRY005(ctx):
     """ECB mode, or a zero/derived-static IV feeding a cipher."""
     if ctx.lang == "go":
         return _rule_CRY005_go(ctx)
+    if ctx.lang == "rb":
+        return _rule_CRY005_rb(ctx)
     pats = {
         "js": [r"(?i)createCipheriv\s*\(\s*['\"][^'\"]*-ecb['\"]",
                r"createCipheriv\s*\([^;)]*Buffer\.alloc\s*\(",
@@ -10112,7 +10200,7 @@ RULES = [
     ("REDOS002", ("js", "py", "go", "php"), rule_REDOS002),
     ("JWT002", ("js", "py", "php", "go", "rb"), rule_JWT002),
     ("TLS002", ("js", "py", "go", "php", "rb"), rule_TLS002),
-    ("CRY005", ("js", "py", "php", "go"), rule_CRY005),
+    ("CRY005", ("js", "py", "php", "go", "rb"), rule_CRY005),
     ("LOG001", ("js", "py", "go", "php"), rule_LOG001),
     ("LDAP001", ("js", "py", "php", "rb"), rule_LDAP001),
     ("HDR001", ("js", "py", "go"), rule_HDR001),
