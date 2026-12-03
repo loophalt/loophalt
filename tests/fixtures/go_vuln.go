@@ -344,3 +344,31 @@ func nosqlGoSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.FormValue("q") // tainted
 	users.Find(context.Background(), bson.M{"name": q}) // NOSQL001: inline tainted filter
 }
+
+// --- Issue #361: EXC001 Go port — empty `if err != nil {}` swallows errors ---
+func readFileSwallowed() {
+	data, err := os.ReadFile("a.txt")
+	if err != nil { // EXC001
+	}
+	_ = data
+}
+
+func readFileSwallowedComment() {
+	data, err := os.ReadFile("a.txt")
+	if err != nil { // EXC001
+		// ignored on purpose
+	}
+	_ = data
+}
+
+func readFileSwallowedInit() {
+	if _, err := os.ReadFile("a.txt"); err != nil { // EXC001
+	}
+}
+
+func readFileSwallowedNamed() {
+	data, readErr := os.ReadFile("a.txt")
+	if readErr != nil { // EXC001
+	}
+	_ = data
+}

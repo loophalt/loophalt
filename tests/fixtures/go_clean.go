@@ -330,3 +330,21 @@ func mongoSafeFilter(w http.ResponseWriter, r *http.Request) {
 	filter = bson.M{"username": "fixed"}
 	users.FindOne(context.Background(), filter)
 }
+
+// --- Issue #361: EXC001 Go port — handled errors stay silent ---
+func readFileHandled() {
+	data, err := os.ReadFile("a.txt")
+	if err != nil {
+		log.Printf("read failed: %v", err)
+		return
+	}
+	_ = data
+}
+
+func readFileHandledBareReturn() {
+	data, err := os.ReadFile("a.txt")
+	if err != nil {
+		return
+	}
+	_ = data
+}

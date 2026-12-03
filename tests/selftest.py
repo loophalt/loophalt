@@ -306,7 +306,7 @@ EXPECTED = {
                    "SSRF001", "PATH001", "PATH002",
                    "CRY001", "CRY002", "SEC003", "SEC004", "REDIR001", "EVAL001", "JWT001",
                    "DBG001", "PPROF001", "REDOS002", "CSRF001", "CRY006", "DOS001", "TMO001",
-                   "ZIP001", "NOSQL001"},
+                   "ZIP001", "NOSQL001", "EXC001"},
     "go_bare_listen.go": {"HDR001", "SEC002", "TMO001"},
     "php_vuln.php": {"SEC001", "SEC002", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003",
                      "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",
@@ -6548,13 +6548,14 @@ class TestCache(unittest.TestCase):
         JS sink on a line too, nested sinks are reported, sink-shaped
         text in strings/comments stays silent, distinct same-line
         sinks keep separate findings), and to 16 when %Q interpolated
-        strings started counting as formatted strings (issue #202);
+        strings started counting as formatted strings (issue #202),
+        and to 17 when EXC001 was ported to Go (issue #361);
         the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 16,
-                         "CACHE_VERSION must be 16 after the %Q fix")
+        self.assertEqual(loophalt.CACHE_VERSION, 17,
+                         "CACHE_VERSION must be 17 after the EXC001 Go port")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.
@@ -8026,6 +8027,39 @@ class TestCWE(unittest.TestCase):
         findings = self._scan_source(code, ".php")
         lines = sorted(f["line"] for f in findings if f["rule_id"] == "EXC001")
         self.assertEqual(lines, [2, 3, 10, 11, 12, 13, 14, 15])
+
+    def test_exc001_go_lines(self):
+        """EXC001 for Go: only an empty (or comment-only)
+        `if err != nil {}` is flagged, on the line of the `if`."""
+        code = (
+            "data, err := os.ReadFile(\"a.txt\")\n"               # 1
+            "if err != nil {}\n"                                # 2 flag
+            "if err != nil {\n"                                 # 3 flag
+            "  // ignored on purpose\n"
+            "}\n"
+            "if err2 != nil {}\n"                               # 6 flag
+            "if _, err := os.ReadFile(\"a.txt\"); err != nil {}\n"  # 7 flag
+            "if readErr != nil {\n"                             # 8 flag
+            "  /* nothing */\n"
+            "}\n"
+            "if err != nil {\n"                                 # 11 clean
+            "  log.Printf(\"read failed: %v\", err)\n"
+            "  return\n"
+            "}\n"
+            "if err != nil {\n"                                 # 15 clean
+            "  return err\n"
+            "}\n"
+            "if err == nil {\n"                                 # 18 clean
+            "  _ = data\n"
+            "}\n"
+            "// if err != nil {}\n"                             # 21 clean: comment
+            "s := \"if err != nil {}\"\n"                       # 22 clean: string
+            "if other != nil {}\n"                              # 23 clean: not an error
+            "if err != nil { _ = err }\n"                       # 24 clean: body not empty
+        )
+        findings = self._scan_source(code, ".go")
+        lines = sorted(f["line"] for f in findings if f["rule_id"] == "EXC001")
+        self.assertEqual(lines, [2, 3, 6, 7, 8])
 
     def test_php_exc001_cache_version_rescans_unchanged_files(self):
         with tempfile.TemporaryDirectory() as d:
