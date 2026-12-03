@@ -216,3 +216,17 @@ evil_re3 = Regexp.new("(a*)*") # REDOS001 (Regexp.new)
 input.match?(/(\d+)+/) # REDOS001 (match? call)
 simple_re = /(a|b)+$/ # safe: group repeats but holds no quantifier
 bounded_re = /\A\d{1,3}\z/ # safe: bounded pattern, no repeated group
+
+# Nokogiri XPath injection (XPATH001): expressions built from user input.
+require "nokogiri"
+xml_doc = Nokogiri::XML(File.read("users.xml"))
+xq = params[:q]
+results = xml_doc.xpath("//user[name='#{xq}']") # XPATH001 (interpolation)
+results2 = xml_doc.xpath("//user[name='" + xq + "']") # XPATH001 (concatenation)
+results3 = xml_doc.xpath("//user[name='#{params[:q]}']") # XPATH001 (direct source)
+results4 = xml_doc.xpath(xq) # XPATH001 (tainted var)
+results5 = xml_doc.search("//user[name='#{xq}']") # XPATH001 (search)
+results6 = xml_doc.at_xpath("//user[name='#{xq}']") # XPATH001 (at_xpath)
+results7 = xml_doc.at("//user[name='#{xq}']") # XPATH001 (at)
+results8 = Nokogiri::XML(File.read("users.xml")).xpath("//user[name='#{xq}']") # XPATH001 (inline doc)
+static_results = xml_doc.xpath("//user[@role='admin']") # safe: static expression

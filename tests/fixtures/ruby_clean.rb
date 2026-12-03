@@ -165,3 +165,9 @@ secret_key = ENV.fetch("XK9fQ2mV7pL4tR8wB3nF6yH1cJ5dG0sA")
 PHONE_RE = /\A\d{3}-\d{4}\z/
 WORD_RE = %r{\A\w+\z}
 input.match?(/\A[a-z]+\z/) # safe: no repeated group at all
+
+# Nokogiri with static XPath expressions stays clean (XPATH001).
+require "nokogiri"
+xml_doc = Nokogiri::XML(File.read("users.xml"))
+static_results = xml_doc.xpath("//user[@role='admin']")
+static_search = xml_doc.search("//user[@role='admin']")

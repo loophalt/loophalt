@@ -6,6 +6,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **XPATH001 ported to Ruby (fixes #357)** — `.xpath()` / `.search()` /
+  `.at_xpath()` / `.at()` on a Nokogiri document (a variable assigned
+  from `Nokogiri::XML` / `Nokogiri::HTML`, or a call chained straight
+  off a Nokogiri constructor) now fire XPATH001 (high, CWE-643) when
+  the expression is user-controlled (tainted variable, direct
+  `params[...]` source, `#{...}` interpolation, or string
+  concatenation). A static literal expression stays silent, as do
+  `.search()` calls on non-Nokogiri receivers (e.g. `Net::LDAP`) and
+  sinks named only in comments. Ruby fixtures extended and covered by
+  selftest; `scan --rules` lists XPATH001 with `rb`.
 - **DISP001 ported to PHP (fixes #360)** — `call_user_func()` /
   `call_user_func_array()` with a tainted callable (variable, direct
   superglobal, concatenation with user input, or an array callable

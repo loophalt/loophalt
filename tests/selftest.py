@@ -326,7 +326,7 @@ EXPECTED = {
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
     "ruby_vuln.rb": {"CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
-                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY006", "REDOS001"},
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY006", "REDOS001", "XPATH001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005"},
     "cs_vuln.cs": {"CMD006", "SQLI006", "XSS008", "DESER004", "TLS005",
                    "SEC001", "SEC002", "CRY001", "CRY002", "CRY003", "CRY006"},
@@ -4170,6 +4170,49 @@ class TestFixtures(unittest.TestCase):
         self.assertEqual({f["severity"] for f in findings
                           if f["rule_id"] == "DESER003"},
                          {"high", "medium"})
+
+    def test_ruby_xpath001_each_vulnerable_call(self):
+        _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
+        xpath_lines = {f["line"] for f in findings
+                       if f["rule_id"] == "XPATH001"}
+        with open(os.path.join(FIX, "ruby_vuln.rb"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "# XPATH001" in line
+        }
+        self.assertEqual(expected_lines, xpath_lines,
+                         f"XPATH001 lines mismatch: expected "
+                         f"{sorted(expected_lines)}, got "
+                         f"{sorted(xpath_lines)}")
+
+    def test_ruby_xpath_flagged_only_when_dynamic(self):
+        """XPATH001 (issue #357): Nokogiri .xpath()/.search()/.at_xpath()/
+        .at() with a user-controlled expression flags; a static
+        expression, a .search() on a non-Nokogiri receiver and a sink
+        named in a comment stay silent."""
+        rb_sample = (
+            "require 'nokogiri'\n"                                  # 1
+            "\n"                                                    # 2
+            "xml_doc = Nokogiri::XML(File.read('users.xml'))\n"    # 3
+            "q = params[:q]\n"                                      # 4
+            "results = xml_doc.xpath(\"//user[name='#{q}']\")\n"    # 5
+            "results2 = xml_doc.xpath(\"//user[name='\" + q + \"']\")\n"  # 6
+            "results3 = xml_doc.xpath(q)\n"                         # 7
+            "results4 = xml_doc.search(\"//user[name='#{q}']\")\n"  # 8
+            "results5 = xml_doc.at_xpath(\"//user[name='#{q}']\")\n"  # 9
+            "results6 = xml_doc.at(\"//user[name='#{q}']\")\n"      # 10
+            "results7 = Nokogiri::XML(File.read('users.xml')).xpath(\"//user[name='#{q}']\")\n"  # 11
+            "static_results = xml_doc.xpath(\"//user[@role='admin']\")\n"  # 12 silent
+            "ldap.search(filter: \"(uid=\" + params[:user] + \")\")\n"  # 13 silent for XPATH001
+            "# xml_doc.xpath(\"//user[name='#{q}']\")\n"              # 14 silent (comment)
+        )
+        findings = self._scan_source(rb_sample, ".rb")
+        rb_lines = sorted(f["line"] for f in findings
+                          if f["rule_id"] == "XPATH001")
+        self.assertEqual(rb_lines, [5, 6, 7, 8, 9, 10, 11],
+                         f"Ruby XPath sinks must fire on lines 5-11 only, "
+                         f"got lines {rb_lines}")
 
     def test_mass001_rails_mass_assignment(self):
         """MASS001 (issue #214): model construction/update with raw
