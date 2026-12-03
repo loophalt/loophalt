@@ -14,7 +14,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   across lines. A guarded extraction (`filepath.Clean` + destination-prefix
   `strings.HasPrefix` check) stays silent, as do fixed output paths and
   files with no archive import. Go fixtures extended and covered by
-  selftest; 111 rules total, `CACHE_VERSION` 13.
+  selftest; 111 rules total, `CACHE_VERSION` 14.
 - **C# support (fixes #42)** — `.cs` files are now detected and scanned:
   five new C# rules (SQLI006 `SqlCommand` / `CommandText` built from
   `$"…{…}"` interpolation, `+` concat or `string.Format`; CMD006
@@ -164,6 +164,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   literals, assignments and declarations are judged by position.
 
 ### Bug fixes
+
+- **CMD002 honours shlex.quote() (fixes #385)** — `os.system()` /
+  `os.popen()` / `subprocess` with `shell=True` no longer flag a
+  command built solely from `shlex.quote()`-wrapped values, e.g.
+  `os.system(shlex.quote(user))` or `subprocess.run("ls " +
+  shlex.quote(user), shell=True)`, mirroring the `escapeshellarg()`
+  handling for PHP (issue #263). Partial sanitisation still fires
+  and names the unsanitised part (`os.system(shlex.quote(user) +
+  " " + other)` reports `sys.argv[2] -> system`), as does a
+  variable built only from literals and `shlex.quote()` calls
+  (`cmd = "ls " + shlex.quote(user)`). `CACHE_VERSION` is bumped
+  12 → 13 so caches written before this fix are rescanned.
 
 - **HDR001/CSRF001 only fire on app entrypoints (fixes #265)** —
   the two app-config heuristics assessed the whole Express/Flask
