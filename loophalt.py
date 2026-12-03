@@ -78,7 +78,7 @@ VERSION = "1.4.0"
 # v9: ERR001 now checks Ruby files, so previous caches need rescanning.
 # v10: C# support added five new rules, so previous caches need rescanning.
 # v11: DOS001 is a new rule, so previous caches need rescanning.
-CACHE_VERSION = 13
+CACHE_VERSION = 14
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -3239,6 +3239,97 @@ def rule_CMD001(ctx):
     return out
 
 
+def _strip_py_shell_sanitizers(expr):
+    """Remove shlex.quote(...) calls from an expression.
+
+    shlex.quote() quotes a value so it cannot break out of its shell
+    argument, so whatever it wraps is safe for the CMD rule family
+    (issue #385) — mirroring _strip_php_shell_sanitizers() for
+    escapeshellarg()/escapeshellcmd() (issue #263). Matches only
+    outside string literals; parentheses are balanced and quoted
+    strings are skipped, so a `)` inside a string literal does not
+    end the call.
+    """
+    pat = re.compile(r"\bshlex\.quote\s*\(")
+    out = []
+    i = 0
+    n = len(expr)
+    while i < n:
+        # Find the next match outside string literals.
+        j = i
+        in_str = None
+        m = None
+        while j < n:
+            ch = expr[j]
+            if in_str:
+                if ch == "\\":
+                    j += 1
+                elif ch == in_str:
+                    in_str = None
+            elif ch in "\"'":
+                in_str = ch
+            else:
+                m = pat.match(expr, j)
+                if m:
+                    break
+            j += 1
+        if not m:
+            out.append(expr[i:])
+            break
+        out.append(expr[i:m.start()])
+        depth = 0
+        in_str = None
+        k = m.end() - 1
+        while k < n:
+            ch = expr[k]
+            if in_str:
+                if ch == "\\":
+                    k += 1
+                elif ch == in_str:
+                    in_str = None
+            elif ch in "\"'":
+                in_str = ch
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        i = k + 1
+    return "".join(out)
+
+
+def _py_args_literal_only(expr):
+    """True when an expression holds only string literals, numbers and
+    the shell=True keyword — i.e. nothing dynamic remains once the
+    shlex.quote() calls were stripped (issue #385)."""
+    code = re.sub(r'"(?:\\.|[^"\\])*"', '""', expr)
+    code = re.sub(r"'(?:\\.|[^'\\])*'", "''", code)
+    code = re.sub(r"\b\d+(?:\.\d+)?\b", "", code)
+    code = re.sub(r"\b(shell|True|False|None)\b", "", code)
+    code = re.sub(r"[\s+,=()\"']", "", code)
+    return code == ""
+
+
+def _py_var_shell_safe(ctx, var, upto):
+    """True when a Python variable's last assignment before line `upto`
+    builds its value only from string literals, numbers and
+    shlex.quote() calls — e.g.
+    cmd = "ls " + shlex.quote(user)
+    Mirrors _php_var_shell_safe() for escapeshellarg() (issue #263).
+    """
+    rhs = None
+    for line in ctx.lines[:upto - 1]:
+        m = re.match(r"\s*" + re.escape(var) + r"\s*=\s*(.+?)\s*$", line)
+        if m:
+            rhs = m.group(1)
+    if rhs is None:
+        return False
+    cleaned = _strip_py_shell_sanitizers(rhs)
+    return _py_args_literal_only(cleaned)
+
+
 def rule_CMD002(ctx):
     """Python os.system / shell=True with dynamic command."""
     out = []
@@ -3251,6 +3342,19 @@ def rule_CMD002(ctx):
             if "subprocess" in func and not re.search(
                     r"shell\s*=\s*True", args):
                 continue  # list-form subprocess without shell: safe
+            # shlex.quote() sanitises what it wraps, so strip those
+            # calls before judging the arguments (issue #385),
+            # mirroring the escapeshellarg() handling in rule_CMD004
+            # (issue #263). Judge taint on the cleaned arguments so a
+            # partially sanitised command still names the tainted part.
+            clean_args = _strip_py_shell_sanitizers(args)
+            if clean_args != args and _py_args_literal_only(clean_args):
+                continue  # fully sanitised: nothing dynamic left
+            first = _first_arg(clean_args).strip()
+            bare = re.fullmatch(r"([A-Za-z_]\w*)", first)
+            if bare and _py_var_shell_safe(ctx, bare.group(1), i):
+                continue  # built only from literals + shlex.quote()
+            args = clean_args
             asof = ctx.taint_asof(i)
             dyn, taint_var = _cmd_dynamic(args, asof)
             if dyn:
