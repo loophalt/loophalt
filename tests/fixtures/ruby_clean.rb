@@ -39,6 +39,9 @@ oj_strict_load = Oj.strict_load(data) # safe: strict_load never revives objects
 safe_token = SecureRandom.hex(32)
 Digest::SHA256.hexdigest("static-pepper") # safe: SHA-256 of a static string, not a password
 Digest::MD5.hexdigest(File.read('logo.png')) # safe: checksum of non-secret data
+# AES-256-GCM stays clean (CRY003 only flags DES/3DES/RC4).
+cipher = OpenSSL::Cipher.new('aes-256-gcm')
+cipher2 = OpenSSL::Cipher::AES256.new
 otp = SecureRandom.random_number(1_000_000)
 
 # verified JWT with a real key and a pinned algorithm is safe

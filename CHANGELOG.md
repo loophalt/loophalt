@@ -51,6 +51,12 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   queries, literal commands, `HtmlEncode`d output and validating TLS
   callbacks stay clean. C# fixtures added and covered by selftest;
   107 rules total, `CACHE_VERSION` 10.
+- **CRY003 ported to Ruby (fixes #288)** — `OpenSSL::Cipher.new('des-ede3-cbc' | 'rc4' | 'des')`
+  and `OpenSSL::Cipher::DES.new` / `OpenSSL::Cipher::RC4.new` now
+  fire CRY003 (medium, CWE-327). AES-256-GCM
+  (`OpenSSL::Cipher.new('aes-256-gcm')`, `OpenSSL::Cipher::AES256.new`)
+  stays clean. Ruby fixtures extended and covered by selftest;
+  112 rules total, `CACHE_VERSION` 17.
 - **New rule DOS001: unbounded request-body read in Go (fixes #368)** —
   `io.ReadAll` / `ioutil.ReadAll` on `r.Body` / `req.Body` /
   `c.Request.Body` now fire DOS001 (medium, CWE-400): one oversized

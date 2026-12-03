@@ -87,7 +87,10 @@ VERSION = "1.4.0"
 # too, nested sinks are reported, sink-shaped text in strings/comments
 # stays silent, and distinct same-line sinks keep separate findings —
 # so caches written before these changes are rescanned.
-CACHE_VERSION = 16
+# v16: %Q interpolated strings count as formatted strings (issue #202).
+# v17: CRY003 was ported to Ruby (issue #288), so previously clean
+# Ruby files using DES/3DES/RC4 are now flagged and caches need rescanning.
+CACHE_VERSION = 17
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -4564,6 +4567,8 @@ def rule_CRY003(ctx):
         "cs": [r"\bDES\.Create\s*\(", r"\bTripleDES\.Create\s*\(",
                r"\bDESCryptoServiceProvider\b",
                r"\bTripleDESCryptoServiceProvider\b"],
+        "rb": [r"OpenSSL::Cipher\s*\.\s*new\s*\(\s*['\"](?i:des(?:-ede3?)?(?:-(?:cbc|ecb|cfb|ofb|ctr))?|rc4|arc4)['\"]",  # loophalt: skip=CRY003
+               r"\bOpenSSL::Cipher::(?:DES|RC4)\b"],  # loophalt: skip=CRY003
     }
     return regex_rule(
         ctx, "CRY003", "medium", "Weak cipher (DES/3DES/RC4)", pats,
@@ -10085,7 +10090,7 @@ RULES = [
     ("CRY001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY001),
     ("CRY002", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY002),
     ("CRY006", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY006),
-    ("CRY003", ("js", "py", "go", "php", "cs"), rule_CRY003),
+    ("CRY003", ("js", "py", "go", "php", "cs", "rb"), rule_CRY003),
     ("CRY004", ("js", "py", "go", "php"), rule_CRY004),
     ("EVAL001", ("js", "py", "go", "php"), rule_EVAL001),
     ("EVAL002", ("js",), rule_EVAL002),

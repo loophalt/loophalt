@@ -323,7 +323,7 @@ EXPECTED = {
     "v2_vuln.php": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
                     "CMP001", "RAND004"},
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
-    "ruby_vuln.rb": {"CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
+    "ruby_vuln.rb": {"CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "CRY003", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
                      "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY006", "REDOS001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005"},
@@ -1706,6 +1706,53 @@ class TestFixtures(unittest.TestCase):
             if want:
                 self.assertEqual(found[0].severity, "medium",
                                  "DOS001 must be medium")
+
+    def test_issue288_cry003_ruby(self):
+        """Issue #288: CRY003 ported to Ruby — OpenSSL::Cipher.new
+        with a DES/3DES/RC4 cipher name and OpenSSL::Cipher::DES /
+        ::RC4 class construction fire, while AES-256-GCM (by name or
+        ::AES256 class) stays silent. The ruby fixtures pin the same
+        shapes. (Like the other CRY003 languages, the regex matches
+        raw lines, so a comment naming a weak cipher is out of scope
+        here — issue #224 covered sink rules, not regex rules.)"""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        src = (
+            "cipher = OpenSSL::Cipher.new('des-ede3-cbc')\n"   # 1 CRY003
+            "cipher2 = OpenSSL::Cipher.new('rc4')\n"           # 2 CRY003
+            "cipher3 = OpenSSL::Cipher.new(\"des\")\n"           # 3 CRY003
+            "cipher4 = OpenSSL::Cipher::DES.new\n"             # 4 CRY003
+            "cipher5 = OpenSSL::Cipher::RC4.new\n"             # 5 CRY003
+            "cipher6 = OpenSSL::Cipher.new('aes-256-gcm')\n"   # 6 silent
+            "cipher7 = OpenSSL::Cipher::AES256.new\n"          # 7 silent
+        )
+        findings = self._scan_source(src, ".rb")
+        by_rule = {}
+        for f in findings:
+            by_rule.setdefault(f["rule_id"], []).append(f["line"])
+        self.assertEqual(sorted(by_rule.get("CRY003", [])), [1, 2, 3, 4, 5])
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "CRY003"}, {"medium"})
+        flagged = {line for lines in by_rule.values() for line in lines}
+        self.assertFalse(flagged & {6, 7},
+                         f"clean lines flagged: {by_rule}")
+        # Each # CRY003-marked line in the Ruby fixtures must fire.
+        _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
+        cry_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "CRY003"}
+        with open(os.path.join(FIX, "ruby_vuln.rb"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "# CRY003" in line
+        }
+        self.assertTrue(expected_lines.issubset(cry_lines),
+                        f"CRY003 missing from fixture lines "
+                        f"{sorted(expected_lines - cry_lines)}")
+        self.assertGreaterEqual(len(cry_lines), 4,
+                                "Ruby CRY003 checks should catch each form")
 
     def test_csrf001_go(self):
         """Issue #79: CSRF001 Go port — a served Go app that registers
@@ -6548,13 +6595,14 @@ class TestCache(unittest.TestCase):
         JS sink on a line too, nested sinks are reported, sink-shaped
         text in strings/comments stays silent, distinct same-line
         sinks keep separate findings), and to 16 when %Q interpolated
-        strings started counting as formatted strings (issue #202);
+        strings started counting as formatted strings (issue #202),
+        and to 17 when CRY003 was ported to Ruby (issue #288);
         the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 16,
-                         "CACHE_VERSION must be 16 after the %Q fix")
+        self.assertEqual(loophalt.CACHE_VERSION, 17,
+                         "CACHE_VERSION must be 17 after the CRY003 Ruby port")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.
