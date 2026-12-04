@@ -213,3 +213,8 @@ escape(params[:name]).html_safe
 raw(%q{<b>hi</b>})
 # raw(params[:x]) in a comment must stay silent
 xss_example = "raw(params[:x])"
+
+# An explicit CORS origin allowlist stays clean (CORS001).
+headers['Access-Control-Allow-Origin'] = 'https://app.example.com'
+response.headers['Access-Control-Allow-Origin'] = 'https://app.example.com'
+origins 'https://app.example.com', 'https://api.example.com'

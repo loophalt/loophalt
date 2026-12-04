@@ -6,6 +6,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **CORS001 ported to Ruby (fixes #282)** — `headers['Access-Control-Allow-Origin'] = '*'` / `response.headers[...] = '*'` and rack-cors `origins '*'` now fire CORS001 (medium, CWE-942). An explicit origin allowlist stays silent, as does a reflected `request.headers['Origin']` (CORS002 territory, issue #283). Ruby fixtures extended and covered by selftest; `scan --rules` lists CORS001 with `rb`. `CACHE_VERSION` is bumped 21 → 22 so caches written before this port are rescanned.
+
 - **XPATH001 ported to Ruby (fixes #357)** — Nokogiri
   `.xpath()` / `.search()` / `.at_xpath()` / `.at()` with a user-controlled
   expression (tainted variable, direct source, `#{...}` interpolation, or

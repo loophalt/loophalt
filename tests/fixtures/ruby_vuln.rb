@@ -288,3 +288,11 @@ bio.html_safe # XSS007 (tainted var)
 # Rails output escaping bypassed (XSS007).
 render html: user.bio.html_safe # XSS007
 raw_bio = raw(user.bio) # XSS007
+
+# Wildcard CORS origin (CORS001).
+headers['Access-Control-Allow-Origin'] = '*' # CORS001 (Rails header)
+response.headers['Access-Control-Allow-Origin'] = '*' # CORS001 (response header)
+headers["Access-Control-Allow-Origin"] = "*" # CORS001 (double quotes)
+# rack-cors config with a wildcard origin (CORS001).
+origins '*' # CORS001 (rack-cors)
+origins "*" # CORS001 (rack-cors, double quotes)

@@ -328,7 +328,7 @@ EXPECTED = {
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
     "ruby_vuln.rb": {"CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
-                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY006", "REDOS001", "ZIP001", "LOG001", "SSRF001", "XPATH001", "XSS007"},
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY006", "REDOS001", "ZIP001", "LOG001", "SSRF001", "XPATH001", "XSS007", "CORS001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007"},
     "cs_vuln.cs": {"CMD006", "SQLI006", "XSS008", "DESER004", "TLS005",
                    "SEC001", "SEC002", "CRY001", "CRY002", "CRY003", "CRY006"},
@@ -353,7 +353,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-04 against current main (277 of 302 supported pairs).
+# 2026-12-04 against current main (278 of 303 supported pairs).
 # EXEMPT_MATRIX lists the 25 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -367,6 +367,7 @@ PINNED_MATRIX = {
     ("CMD007", "rs"), ("CMP001", "go"), ("CMP001", "js"), ("CMP001", "php"),
     ("CMP001", "py"), ("COOKIE001", "js"), ("COOKIE001", "php"), ("COOKIE001", "py"),
     ("CORS001", "go"), ("CORS001", "js"), ("CORS001", "php"), ("CORS001", "py"),
+    ("CORS001", "rb"),
     ("CORS002", "go"), ("CORS002", "js"), ("CORS002", "php"), ("CORS002", "py"),
     ("CRLF001", "js"), ("CRLF001", "php"), ("CRLF001", "py"), ("CRLF001", "rb"),
     ("CRY001", "cs"), ("CRY001", "go"), ("CRY001", "js"), ("CRY001", "php"),
@@ -639,6 +640,52 @@ class TestFixtures(unittest.TestCase):
                         f"JWT002 missing from fixture lines {sorted(expected_lines - jwt_lines)}")
         self.assertGreaterEqual(len(jwt_lines), 5,
                                 "Ruby JWT checks should catch each risky form")
+
+    def test_ruby_cors001_each_vulnerable_line(self):
+        """Issue #282: every CORS001-marked line in ruby_vuln.rb fires
+        CORS001, and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
+        cors_lines = {f["line"] for f in findings
+                      if f["rule_id"] == "CORS001"}
+        with open(os.path.join(FIX, "ruby_vuln.rb"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "# CORS001" in line
+        }
+        self.assertEqual(
+            cors_lines, expected_lines,
+            "CORS001 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - cors_lines)}, "
+            f"extra {sorted(cors_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "CORS001"}, {"medium"})
+
+    def test_issue282_cors001_ruby(self):
+        """Issue #282: CORS001 ported to Ruby — a wildcard
+        Access-Control-Allow-Origin header (Rails `headers[...]`,
+        `response.headers[...]`) or a rack-cors `origins '*'` fires
+        (medium); an explicit origin allowlist stays silent, as does
+        a reflected `request.headers['Origin']` (CORS002 territory)."""
+        code = (
+            "headers['Access-Control-Allow-Origin'] = '*'\n"          # 1 CORS001
+            "response.headers['Access-Control-Allow-Origin'] = '*'\n" # 2 CORS001
+            "headers[\"Access-Control-Allow-Origin\"] = \"*\"\n"    # 3 CORS001
+            "origins '*'\n"                                           # 4 CORS001
+            "origins \"*\"\n"                                          # 5 CORS001
+            "headers['Access-Control-Allow-Origin'] = 'https://app.example.com'\n"  # 6 silent
+            "origins 'https://app.example.com'\n"                     # 7 silent
+            "headers['Access-Control-Allow-Origin'] = request.headers['Origin']\n"  # 8 silent
+        )
+        findings = self._scan_source(code, ".rb")
+        cors_lines = {f["line"] for f in findings
+                      if f["rule_id"] == "CORS001"}
+        self.assertEqual(cors_lines, {1, 2, 3, 4, 5},
+                         "only wildcard Ruby CORS origins should fire")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "CORS001"}, {"medium"})
 
     def test_ruby_sec001_sec005_each_vulnerable_line(self):
         """SEC001–SEC005 (issue #281): Ruby secret assignments fire on
@@ -7906,12 +7953,13 @@ class TestCache(unittest.TestCase):
         (issue #482), and to 20 when XSS007 stopped firing on static
         literals and escape()-wrapped values and gained fixture
         coverage (issue #216), and to 21 for comma-separated Python
-        imports in PATH003/SQLI002 (issue #524); the version-3
-        rejection behaviour is unchanged."""
+        imports in PATH003/SQLI002 (issue #524),
+        and to 22 when CORS001 was ported to Ruby (issue #282);
+        the version-3 rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 21,
-                         "CACHE_VERSION must be 21 after the import-list gates change (issue #524)")
+        self.assertEqual(loophalt.CACHE_VERSION, 22,
+                         "CACHE_VERSION must be 22 after the CORS001 Ruby port (issue #282)")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.
