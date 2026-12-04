@@ -61,6 +61,15 @@ def run_quoted():
     return "ok"
 
 
+@app.route('/run-fixed')
+def run_fixed():
+    # A variable holding only a string literal is a fixed command,
+    # not user input (issue #391): no CMD002.
+    cmd = "ls -la"
+    os.system(cmd)
+    return "ok"
+
+
 @app.route('/fetch')
 def fetch_url():
     r = requests.get("https://api.example.com/data", timeout=10)

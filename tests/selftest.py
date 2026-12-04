@@ -7678,12 +7678,13 @@ class TestCache(unittest.TestCase):
         and to 17 when DISP001 was ported to PHP (issue #360),
         and to 18 when ASSERT001 was ported to PHP (issue #363),
         and to 19 when CMD004 was extended to PHP backticks
-        (issue #482); the version-3
+        (issue #482) and CMD003 learned literal-assigned command
+        variables (issue #391); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
         self.assertEqual(loophalt.CACHE_VERSION, 19,
-                         "CACHE_VERSION must be 19 after the CMD004 PHP backtick extension")
+                         "CACHE_VERSION must be 19 after the CMD004 PHP backtick extension and the #391 fix")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.
@@ -9830,6 +9831,138 @@ class TestIssue384Cmd003DirectSource(unittest.TestCase):
             self.assertEqual(
                 [f for f in data["findings"] if f["rule_id"] == "CMD003"],
                 [])
+
+
+class TestIssue391CmdLiteralAssignedVar(unittest.TestCase):
+    """Issue #391: a command variable whose last assignment is a
+    string literal is a fixed command, not user input — CMD002 and
+    CMD003 must stay silent. A later reassignment to a source, or an
+    augmented assignment, keeps the sink firing. The Python half
+    already behaved this way via _py_var_shell_safe() (issue #385);
+    the Go half is the fix, and both are pinned here."""
+
+    def test_py_literal_assigned_var_is_silent(self):
+        cases = [
+            ("literal.py",
+             "import os\nx = \"safe\"\nos.system(x)\n"),
+            ("reassigned_literal.py",
+             "import os, sys\nx = sys.argv[1]\nx = \"safe\"\n"
+             "os.system(x)\n"),
+            ("literal_popen.py",
+             "import os\ncmd = \"ls -la\"\nos.popen(cmd)\n"),
+            ("literal_run.py",
+             "import subprocess\ncmd = \"ls\"\n"
+             "subprocess.run(cmd, shell=True)\n"),
+        ]
+        for name, body in cases:
+            with self.subTest(name=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    with open(os.path.join(tmp, name), "w") as fh:
+                        fh.write(body)
+                    _code, data = scan_json(tmp)
+                    self.assertEqual(
+                        [f for f in data["findings"]
+                         if f["rule_id"] == "CMD002"],
+                        [], name)
+
+    def test_py_reassigned_var_still_fires(self):
+        cases = [
+            ("source.py",
+             "import os, sys\nx = sys.argv[1]\nos.system(x)\n",
+             "sys.argv[1] -> system"),
+            ("literal_then_source.py",
+             "import os, sys\nx = \"ls\"\nx = sys.argv[1]\n"
+             "os.system(x)\n",
+             "sys.argv[1] -> system"),
+            ("literal_source_literal_source.py",
+             "import os, sys\nx = sys.argv[1]\nx = \"safe\"\n"
+             "x = sys.argv[2]\nos.system(x)\n",
+             "sys.argv[2] -> system"),
+        ]
+        for name, body, expected_taint in cases:
+            with self.subTest(name=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    with open(os.path.join(tmp, name), "w") as fh:
+                        fh.write(body)
+                    _code, data = scan_json(tmp)
+                    hits = [f for f in data["findings"]
+                            if f["rule_id"] == "CMD002"]
+                    self.assertEqual(len(hits), 1, name)
+                    self.assertEqual(hits[0]["severity"], "critical")
+                    self.assertEqual(hits[0].get("taint_flow"),
+                                     expected_taint)
+                    self.assertEqual(hits[0].get("priority_band"), "P1")
+
+    def test_py_augmented_assignment_still_fires(self):
+        # `x += user` after a literal assignment is a later
+        # reassignment: the literal no longer describes the value.
+        # The finding carries no taint note — the taint engine does
+        # not track `+=` — but it must still fire as a dynamic sink.
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "augmented.py"), "w") as fh:
+                fh.write("import os, sys\nx = \"safe\"\n"
+                         "x += sys.argv[1]\nos.system(x)\n")
+            _code, data = scan_json(tmp)
+            hits = [f for f in data["findings"]
+                    if f["rule_id"] == "CMD002"]
+            self.assertEqual(len(hits), 1)
+            self.assertEqual(hits[0]["severity"], "critical")
+            self.assertEqual(hits[0].get("priority_band"), "P2")
+
+    def test_go_literal_assigned_var_is_silent(self):
+        header = ('package main\nimport "os/exec"\nfunc main() { ')
+        cases = [
+            ("literal_sh.go",
+             header + 'cmd := "ls"\n'
+             'exec.Command("sh", "-c", cmd) }\n'),
+            ("literal_assign.go",
+             header + 'var cmd string\ncmd = "ls"\n'
+             'exec.Command("sh", "-c", cmd) }\n'),
+            ("literal_arg.go",
+             header + 'cmd := "ls"\n'
+             'exec.Command("ls", cmd) }\n'),
+        ]
+        for name, body in cases:
+            with self.subTest(name=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    with open(os.path.join(tmp, name), "w") as fh:
+                        fh.write(body)
+                    _code, data = scan_json(tmp)
+                    self.assertEqual(
+                        [f for f in data["findings"]
+                         if f["rule_id"] == "CMD003"],
+                        [], name)
+
+    def test_go_reassigned_or_augmented_var_still_fires(self):
+        header = ('package main\nimport "os/exec"\nimport "os"\n'
+                  "func main() { ")
+        cases = [
+            ("source.go",
+             header + 'cmd := os.Args[1]\n'
+             'exec.Command("sh", "-c", cmd) }\n',
+             "critical", "P1", "os.Args[1] -> cmd -> exec.Command"),
+            ("literal_then_source.go",
+             header + 'cmd := "ls"\ncmd = os.Args[1]\n'
+             'exec.Command("sh", "-c", cmd) }\n',
+             "critical", "P1", "os.Args[1] -> cmd -> exec.Command"),
+            ("augmented.go",
+             header + 'cmd := "ls"\ncmd += os.Args[1]\n'
+             'exec.Command("sh", "-c", cmd) }\n',
+             "critical", "P2", None),
+        ]
+        for name, body, severity, band, expected_taint in cases:
+            with self.subTest(name=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    with open(os.path.join(tmp, name), "w") as fh:
+                        fh.write(body)
+                    _code, data = scan_json(tmp)
+                    hits = [f for f in data["findings"]
+                            if f["rule_id"] == "CMD003"]
+                    self.assertEqual(len(hits), 1, name)
+                    self.assertEqual(hits[0]["severity"], severity)
+                    self.assertEqual(hits[0].get("priority_band"), band)
+                    self.assertEqual(hits[0].get("taint_flow"),
+                                     expected_taint)
 
 
 class TestVariableMediatedSqliXss(unittest.TestCase):

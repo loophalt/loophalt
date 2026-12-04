@@ -91,6 +91,11 @@ VERSION = "1.4.0"
 # so caches written before these changes are rescanned.
 # v16: %Q interpolated strings count as formatted strings (issue #202).
 # v17: DISP001 now checks PHP files, so previous caches need rescanning.
+# v18: CMD003 no longer fires on a command variable whose last
+# assignment is a string literal (issue #391), and CMD002's
+# shell-safe check now treats a later augmented assignment as
+# unknown — so previously flagged literal commands are now silent
+# and caches need rescanning.
 CACHE_VERSION = 19
 
 # Home of the rule docs: the README rules table carries one named anchor
@@ -4251,6 +4256,57 @@ def _py_args_literal_only(expr):
     return code == ""
 
 
+def _last_assignment_rhs(ctx, var, upto):
+    """RHS of a variable's last plain assignment before line `upto`
+    (``x = ...`` in Python, ``x = ...`` / ``x := ...`` in Go), or
+    None when there is none — or when a later augmented assignment
+    (``x += ...``) leaves the value unknown (issue #391): the
+    literal assignment no longer describes what the variable holds.
+
+    Assignments are matched anywhere on the line — a Go one-liner
+    like ``func main() { cmd := "ls"`` counts — but not inside a
+    string literal, and not in call-argument position
+    (``f(x = "safe")`` binds a parameter, it does not assign the
+    variable). Mirrors _assign_match(), which the taint engine uses
+    for the same scan.
+    """
+    rhs = None
+    plain = re.compile(re.escape(var) + r"\s*(?::=|=)\s*(.+?)\s*$")
+    aug = re.compile(re.escape(var) + r"\s*(?:<<|>>|[+\-*/%&|^])=\s*.+")
+    for line in ctx.lines[:upto - 1]:
+        events = []
+        for m in plain.finditer(line):
+            if _in_string(line, m.start(), ctx.lang):
+                continue
+            if line[:m.start()].rstrip().endswith(("(", ",")):
+                continue  # call argument, not an assignment
+            events.append((m.start(), "plain", m.group(1)))
+        for m in aug.finditer(line):
+            if _in_string(line, m.start(), ctx.lang):
+                continue
+            if line[:m.start()].rstrip().endswith(("(", ",")):
+                continue
+            events.append((m.start(), "aug", None))
+        for _pos, kind, value in sorted(events):
+            rhs = value if kind == "plain" else None
+    return rhs
+
+
+def _var_string_literal(ctx, var, upto):
+    """True when a variable's last assignment before line `upto`
+    gives it a plain string literal — e.g. ``x = "safe"`` (Python)
+    or ``cmd := "ls"`` (Go) — so a CMD sink fed only that variable
+    runs a fixed command, not user input (issue #391).
+
+    Only the last plain assignment counts: ``x = "ls"`` followed by
+    ``x = sys.argv[1]`` stays dynamic. Anything that is not a plain
+    assignment of exactly one string literal — a source, a
+    concatenation, a call — is not a literal.
+    """
+    rhs = _last_assignment_rhs(ctx, var, upto)
+    return rhs is not None and is_single_string_literal(rhs)
+
+
 def _py_var_shell_safe(ctx, var, upto):
     """True when a Python variable's last assignment before line `upto`
     builds its value only from string literals, numbers and
@@ -4258,11 +4314,7 @@ def _py_var_shell_safe(ctx, var, upto):
     cmd = "ls " + shlex.quote(user)
     Mirrors _php_var_shell_safe() for escapeshellarg() (issue #263).
     """
-    rhs = None
-    for line in ctx.lines[:upto - 1]:
-        m = re.match(r"\s*" + re.escape(var) + r"\s*=\s*(.+?)\s*$", line)
-        if m:
-            rhs = m.group(1)
+    rhs = _last_assignment_rhs(ctx, var, upto)
     if rhs is None:
         return False
     cleaned = _strip_py_shell_sanitizers(rhs)
@@ -4558,13 +4610,23 @@ def rule_CMD003(ctx):
         if args is None:
             continue
         taint_var, taint_src = ctx.flow(args, i)
+        # A trailing variable whose last assignment is a string
+        # literal is a fixed command, not user input (issue #391):
+        # `cmd := "ls"; exec.Command("sh", "-c", cmd)` stays silent.
+        # A tainted variable still fires even when its last plain
+        # assignment was a literal — e.g. `cmd += os.Args[1]` keeps
+        # the taint — and _var_string_literal() already treats a
+        # later augmented assignment as unknown.
+        trail = re.search(r",\s*([a-zA-Z_]\w*)\s*\)?\s*$", args)
+        trail_literal = bool(trail) and not taint_var and not taint_src \
+            and _var_string_literal(ctx, trail.group(1), i)
         # Direct sources count too: ctx.flow() returns a bare source
         # (e.g. os.Args[1]) as taint_src with no tainted variable, and
         # using it straight in exec.Command is just as injectable as
         # routing it through a variable first (issue #384).
         if re.search(r'"sh"\s*,\s*"-c"', args) and (
                 taint_var or taint_src
-                or re.search(r",\s*[a-zA-Z_]\w*\s*\)?\s*$", args)):
+                or (trail and not trail_literal)):
             out.append(ctx.hit(
                 "CMD003", "critical", "Shell invocation via exec.Command (Go)",
                 i, CMD_WHY,
