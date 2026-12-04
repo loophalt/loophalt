@@ -333,3 +333,12 @@ ERB.new("Hello " + params[:name]).result(binding) # SSTI001 (concat)
 render inline: params[:body] # SSTI001 (direct source)
 user_tpl = params[:tpl] # tainted
 render(inline: user_tpl) # SSTI001 (tainted var, paren form)
+
+# Hardcoded cipher IVs (CRY004): a fixed string assigned to .iv is
+# reused for every message.
+cipher = OpenSSL::Cipher.new('aes-256-cbc')
+cipher.iv = "0123456789abcdef" # CRY004
+cipher.iv = '0123456789abcdef' # CRY004
+cipher.iv = %q{0123456789abcdef} # CRY004
+gcm_cipher = OpenSSL::Cipher.new('aes-256-gcm')
+gcm_cipher.iv = "0123456789abcdef" # CRY004 (GCM nonce reuse)
