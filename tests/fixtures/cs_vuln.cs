@@ -3,7 +3,9 @@ using System;
 using System.Data.SqlClient;
 using System.Diagnostics;
 using System.DirectoryServices;
+using System.IdentityModel.Tokens.Jwt;
 using System.IO;
+using Microsoft.IdentityModel.Tokens;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.Serialization.Formatters.Binary;
@@ -64,6 +66,14 @@ public class Vulnerable
         ServicePointManager.ServerCertificateValidationCallback += (sender, certificate, chain, sslPolicyErrors) => true; // TLS005
         handler.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator; // TLS005
         handler.ServerCertificateCustomValidationCallback = (sender, cert, chain, errors) => errors == SslPolicyErrors.None; // safe: validates
+
+        var token = Request.Headers["Authorization"]; // tainted
+        var jwtHandler = new JwtSecurityTokenHandler();
+        var jwt = new JwtSecurityToken(token); // JWT001 (parse-only, no verification)
+        var userId = jwt.Subject;
+        var parsed = jwtHandler.ReadJwtToken(token); // JWT001
+        var parsed2 = jwtHandler.ReadToken(token); // JWT001
+        var weakParams = new TokenValidationParameters { ValidateIssuerSigningKey = false }; // JWT001
 
         var hash = MD5.Create().ComputeHash(Encoding.UTF8.GetBytes(password)); // CRY001
         var hash2 = SHA1.Create().ComputeHash(Encoding.UTF8.GetBytes(password)); // CRY002
