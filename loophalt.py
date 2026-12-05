@@ -110,7 +110,9 @@ VERSION = "1.4.0"
 # catch blocks are now reported and caches need rescanning.
 # v29: CRY007 now checks PHP files (issue #589), so previously silent
 # password_hash() calls with a low cost are now reported.
-CACHE_VERSION = 29
+# v30: HDR001 now checks Rust files (issue #598), so previously silent
+# axum/actix servers are now reported and caches need rescanning.
+CACHE_VERSION = 30
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -9966,6 +9968,85 @@ _HDR_MARKERS = re.compile(
     r"(?<![A-Za-z0-9_])secure\.New\s*\()")
 
 
+# A Rust server being started: axum (axum::serve, 0.6 axum::Server,
+# axum-server) or actix-web (HttpServer::new). A Router with routes but
+# no server start is a routes module, not a served app.
+_HDR_RS_AXUM = re.compile(
+    r"\baxum\s*::\s*serve\s*\(|"
+    r"\baxum\s*::\s*Server\s*::\s*(?:bind|from_tcp)\s*\(|"
+    r"\baxum_server\s*::\s*(?:bind\w*|from_tcp\w*)\s*\(")
+_HDR_RS_ACTIX = re.compile(r"\bHttpServer\s*::\s*new\s*\(")
+# Header protection the shared marker regex cannot see: the middleware
+# types, and the http crate's constants (underscores, not hyphens).
+_HDR_RS_MARKERS = re.compile(
+    r"SetResponseHeader|\bDefaultHeaders\b|(?i:security_?headers)|"
+    r"\b(?:CONTENT_SECURITY_POLICY|X_FRAME_OPTIONS|"
+    r"X_CONTENT_TYPE_OPTIONS|STRICT_TRANSPORT_SECURITY)\b")
+
+
+def _rs_mask_strings_and_comments(text):
+    """Replace Rust comments, strings and char literals with spaces,
+    preserving offsets. Block comments nest; strings may span lines;
+    a lifetime apostrophe is not a literal."""
+    masked = list(text)
+    i, n = 0, len(text)
+
+    def blank(start, end):
+        for pos in range(start, end):
+            if text[pos] not in "\r\n":
+                masked[pos] = " "
+
+    while i < n:
+        start = i
+        raw = None
+        if text[i] in "rb" and (i == 0 or not (text[i - 1].isalnum()
+                                              or text[i - 1] == "_")):
+            raw = re.compile(r'b?r(#*)"').match(text, i)
+        if text.startswith("//", i):
+            newline = text.find("\n", i + 2)
+            i = n if newline < 0 else newline
+        elif text.startswith("/*", i):
+            depth, i = 1, i + 2
+            while i < n and depth:
+                if text.startswith("/*", i):
+                    depth, i = depth + 1, i + 2
+                elif text.startswith("*/", i):
+                    depth, i = depth - 1, i + 2
+                else:
+                    i += 1
+        elif raw:
+            closer = '"' + raw.group(1)
+            close = text.find(closer, raw.end())
+            i = n if close < 0 else close + len(closer)
+        elif text[i] == '"' or (text[i] == "'" and _rs_char_literal(text, i)):
+            quote = text[i]
+            i += 1
+            while i < n and text[i] != quote:
+                i += 2 if text[i] == "\\" else 1
+            i = min(i + 1, n)
+        else:
+            i += 1
+            continue
+        blank(start, i)
+    return "".join(masked)
+
+
+def _rs_blank_test_modules(code):
+    """Masked Rust code with #[cfg(test)] module bodies blanked, so a
+    throwaway server started by a unit test is not read as the app."""
+    out = list(code)
+    for m in re.finditer(
+            r"#\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:#\[[^\]]*\]\s*)*"
+            r"(?:pub\s+)?mod\s+\w+\s*\{", code):
+        depth, i = 1, m.end()
+        while i < len(code) and depth:
+            depth += {"{": 1, "}": -1}.get(code[i], 0)
+            if code[i] != "\n":
+                out[i] = " "
+            i += 1
+    return "".join(out)
+
+
 def rule_HDR001(ctx):
     """Web app with no security-header protection anywhere in the file."""
     text = "\n".join(ctx.lines)
@@ -10113,6 +10194,40 @@ def rule_HDR001(ctx):
                     "X-Frame-Options and X-Content-Type-Options — or "
                     "use the NWebsec.AspNetCore.Middleware package."))
                 break
+    elif ctx.lang == "rs":
+        # axum and actix-web set none of the baseline headers by
+        # default either: a file that starts a server with no header
+        # protection anywhere fires once, at the server setup line
+        # (issue #598). SetResponseHeader(Layer), actix DefaultHeaders,
+        # or the http crate's baseline header constants count as
+        # protection on top of the shared marker regex. Server starts
+        # are matched in code only, outside #[cfg(test)] modules.
+        if not (_HDR_RS_AXUM.search(text) or _HDR_RS_ACTIX.search(text)):
+            return out
+        code = _rs_mask_strings_and_comments(text)
+        if _HDR_RS_MARKERS.search(code):
+            return out
+        served = _rs_blank_test_modules(code)
+        hit = _HDR_RS_AXUM.search(served)
+        framework = "axum"
+        if hit is None and re.search(r"\bactix_web\b", code):
+            hit = _HDR_RS_ACTIX.search(served)
+            framework = "actix-web"
+        if hit is not None:
+            out.append(ctx.hit(
+                "HDR001", "medium",
+                "No security headers configured (%s)" % framework,
+                served.count("\n", 0, hit.start()) + 1,
+                "No Content-Security-Policy / X-Frame-Options / "
+                "X-Content-Type-Options / HSTS headers (or a headers "
+                "middleware) anywhere in the file — the Rust service "
+                "misses the baseline browser protections against "
+                "clickjacking and MIME sniffing. axum and actix-web "
+                "set none of these by default. (Heuristic.)",
+                "Add middleware setting CSP, X-Frame-Options, "
+                "X-Content-Type-Options and HSTS — tower-http's "
+                "SetResponseHeaderLayer for axum, or "
+                "middleware::DefaultHeaders for actix-web."))
     return out
 
 
@@ -12799,7 +12914,7 @@ RULES = [
     ("CRY005", ("js", "py", "php", "go"), rule_CRY005),
     ("LOG001", ("js", "py", "go", "php", "rb"), rule_LOG001),
     ("LDAP001", ("js", "py", "php", "rb"), rule_LDAP001),
-    ("HDR001", ("js", "py", "go", "php", "cs"), rule_HDR001),
+    ("HDR001", ("js", "py", "go", "php", "cs", "rs"), rule_HDR001),
     ("SSTI001", ("js", "py", "go", "php"), rule_SSTI001),
     ("COOKIE001", ("js", "py", "php"), rule_COOKIE001),
     ("RAND004", ("php",), rule_RAND004),
