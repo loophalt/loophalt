@@ -334,7 +334,7 @@ EXPECTED = {
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "PATH001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001"},
@@ -411,7 +411,7 @@ PINNED_MATRIX = {
     ("LDAP001", "rb"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LS001", "js"), ("MASS001", "rb"), ("MSG001", "js"),
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
-    ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
+    ("PATH001", "cs"), ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
     ("PATH002", "py"), ("PATH002", "rs"), ("PATH003", "py"), ("PERM001", "rs"),
     ("PPROF001", "go"), ("PROTO001", "js"), ("RAND001", "js"), ("RAND002", "py"),
@@ -828,6 +828,35 @@ class TestFixtures(unittest.TestCase):
         path_lines = {f["line"] for f in findings
                       if f["rule_id"] == "PATH001"}
         self.assertEqual(path_lines, {2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14},
+                         "only tainted-path file sinks fire")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "PATH001"}, {"high"})
+        self.assertEqual({f["line"] for f in findings}, path_lines,
+                         "the snippet must produce no other findings")
+
+    def test_csharp_path001(self):
+        """PATH001 (issue #563): C# File.* sinks fire on a tainted
+        first-argument path (concat, direct variable, FileStream,
+        interpolation) and stay silent on fixed literals, tainted
+        file *contents* with a fixed path, comments, sinks named
+        inside a string, verbatim static paths and '..' paths."""
+        code = (
+            "var name = Request.Query[\"file\"];\n"                  # 1
+            "var text = File.ReadAllText(\"/var/data/\" + name);\n"  # 2 PATH001 high
+            "File.WriteAllText(name, \"hello\");\n"                   # 3 PATH001 high
+            "var fs = new FileStream(name, FileMode.Open);\n"         # 4 PATH001 high
+            "var interp = File.ReadAllText($\"/var/data/{name}\");\n"  # 5 PATH001 high
+            "var fixedText = File.ReadAllText(\"C:\\\\data\\\\fixed.txt\");\n"  # 6 silent (literal)
+            "File.WriteAllText(\"fixed.txt\", name);\n"               # 7 silent (fixed path)
+            "// File.ReadAllText(name);\n"                            # 8 silent (comment)
+            "var example = \"File.ReadAllText(name)\";\n"              # 9 silent (in string)
+            "var verbatim = File.ReadAllText(@\"C:\\data\\fixed.txt\");\n"  # 10 silent (verbatim)
+            "var traversal = File.ReadAllText(\"../\" + name);\n"     # 11 silent (PATH002)
+        )
+        findings = self._scan_source(code, ".cs")
+        path_lines = {f["line"] for f in findings
+                      if f["rule_id"] == "PATH001"}
+        self.assertEqual(path_lines, {2, 3, 4, 5},
                          "only tainted-path file sinks fire")
         self.assertEqual({f["severity"] for f in findings
                           if f["rule_id"] == "PATH001"}, {"high"})
@@ -8962,17 +8991,19 @@ class TestCache(unittest.TestCase):
         added for PHP mail() header injection (issue #486), and to 28
         when EXC001 was ported to C# (issue #592), and to 29 when
         CRY007 was ported to PHP (issue #589), and to 30 when
-        CSRF001 was ported to PHP (issue #165); the
+        CSRF001 was ported to PHP (issue #165), and to 31 when
+        PATH001 was ported to C# (issue #563); the
         version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 30,
-                         "CACHE_VERSION must be 30 after the CSRF001 PHP port "
-                         "(issue #165) landed on top of the CRY007 PHP port "
-                         "(issue #589), the EXC001 C# port (issue #592), "
-                         "CRLF002 (issue #486), the HDR001 C# port "
-                         "(issue #467) and the EXC001 Go port (#361)")
+        self.assertEqual(loophalt.CACHE_VERSION, 31,
+                         "CACHE_VERSION must be 31 after the PATH001 C# port "
+                         "(issue #563) landed on top of the CSRF001 PHP port "
+                         "(issue #165), the CRY007 PHP port (issue #589), "
+                         "the EXC001 C# port (issue #592), CRLF002 (#486), "
+                         "the HDR001 C# port (#467) and the EXC001 Go "
+                         "port (#361)")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.
