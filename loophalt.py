@@ -112,7 +112,9 @@ VERSION = "1.4.0"
 # password_hash() calls with a low cost are now reported.
 # v30: CSRF001 now checks PHP files (issue #165), so POST handlers with
 # no CSRF token check are now reported.
-CACHE_VERSION = 30
+# v31: CORS001 now checks Rust files (issue #570), so Cors::permissive()
+# and allow_origin(Any) are now reported.
+CACHE_VERSION = 31
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -7320,6 +7322,10 @@ def rule_CORS001(ctx):
                r"AllowedOrigins\s*:\s*\[\]string\{\s*\"\*\""],
         "php": [r"Access-Control-Allow-Origin:\s*\*",
                 r"header\s*\(\s*['\"]Access-Control-Allow-Origin:\s*\*"],
+        "rs": [r"\bCors::permissive\s*\(",
+               r"\.allow_any_origin\s*\(",
+               r"\.allow_origin\s*\(\s*Any\b",
+               r"\bAllowOrigin::any\s*\("],
     }
     return regex_rule(
         ctx, "CORS001", "medium", "Wildcard CORS origin (*)", pats,
@@ -12856,7 +12862,7 @@ RULES = [
     ("EVAL009", ("php",), rule_EVAL009),
     ("SSRF001", ("js", "py", "go", "php", "rb"), rule_SSRF001),
     ("AUTH001", ("js", "py", "go", "php", "cs"), rule_AUTH001),
-    ("CORS001", ("js", "py", "go", "php"), rule_CORS001),
+    ("CORS001", ("js", "py", "go", "php", "rs"), rule_CORS001),
     ("JWT001", ("js", "py", "php", "go"), rule_JWT001),
     ("TLS001", ("js", "py", "php", "rb", "rs"), rule_TLS001),
     ("DBG001", ("js", "py", "go", "php"), rule_DBG001),
