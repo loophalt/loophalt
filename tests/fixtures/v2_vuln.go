@@ -22,3 +22,14 @@ func login(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("in"))
 	}
 }
+
+func secureHeaders(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Strict-Transport-Security", "max-age=60") // HDR002
+	w.Header().Set("Content-Security-Policy", "default-src 'self' 'unsafe-eval'") // HDR002
+	w.Header().Set("X-Frame-Options", "ALLOWALL") // HDR002
+}
+
+func main() {
+	http.HandleFunc("/", page)
+	http.HandleFunc("/secure", secureHeaders)
+}

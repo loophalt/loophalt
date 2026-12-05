@@ -6,6 +6,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **New rule HDR002: security headers set with weak values (fixes #478)** —
+  HDR001 is presence-only, so a header that is set but misconfigured
+  scanned clean. HDR002 (medium, CWE-693) flags an HSTS `max-age`
+  below one year (or missing entirely), a Content-Security-Policy
+  containing `'unsafe-inline'` / `'unsafe-eval'`, and an
+  X-Frame-Options value other than `DENY` / `SAMEORIGIN`, on the same
+  Express/Flask/Go net/http entrypoint gating as HDR001. Strong
+  values, a weak value named only in a comment, and a dynamic
+  (variable) value stay silent. Fixtures extended and covered by
+  selftest; `scan --rules` lists HDR002 with `js, py, go`;
+  `CACHE_VERSION` 31.
+
 - **CSRF001 ported to PHP (fixes #165)** — a `$_POST` handler (or a
   `REQUEST_METHOD === "POST"` check) with no CSRF token check anywhere
   in the file now fires CSRF001 (medium), mirroring the Flask branch.
