@@ -452,6 +452,20 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Bug fixes
 
+- **Python taint now respects function scope (fixes #389)** — an
+  assignment to a name inside a function body no longer taints the
+  same-named module-level variable: the taint replay shadows each
+  function's locals (parameters, assignments, for-targets,
+  `with` / `except` / `import ... as` targets) on entry and restores
+  the module value on exit, while `global` / `nonlocal` assignments
+  still write through to the enclosing scope. The issue's repro
+  (`x = "safe"` at module level, `x = sys.argv[1]` inside `f()`,
+  `os.system(x)`) drops from a P1 taint finding to the P2
+  dynamic-argument fallback with no taint trace; the `global x`
+  control, sinks inside the function, `nonlocal` writes, seeded
+  parameters and genuine module-level flows are unchanged. Python
+  fixtures extended and covered by selftest; `CACHE_VERSION` 31.
+
 - **Stdin scan review fixes (follow-up to #417)** — the CodeRabbit /
   Sourcery findings that went into main with the merged stdin scan
   are fixed: the piped read is now bounded by `--max-size` (at most

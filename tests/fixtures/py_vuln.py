@@ -358,3 +358,16 @@ def swallow_errors():
 
 # SEC006: a provider token in a known leaked format
 leaked_provider_token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+# --- Issue #389: `global` assignment DOES taint the module variable ---
+import sys
+
+cmd389 = "safe"
+
+
+def set_cmd_389():
+    global cmd389
+    cmd389 = sys.argv[1]
+
+
+os.system(cmd389)  # CMD002 critical (tainted via global)

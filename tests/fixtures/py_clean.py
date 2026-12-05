@@ -231,3 +231,14 @@ import argon2
 
 strong_hash = bcrypt.hashpw(pw_bytes, bcrypt.gensalt(rounds=12))  # CRY007-safe: recommended cost
 strong_ph = argon2.PasswordHasher(time_cost=3, memory_cost=65536)  # CRY007-safe: at/above OWASP minimums
+
+# --- Issue #389: a same-named local must not taint the module variable ---
+q389 = "SELECT * FROM users WHERE id = 1"  # module-level safe literal
+
+
+def scope_shadow_389():
+    q389 = "SELECT * FROM users WHERE id = " + request.args.get("id")
+    return q389
+
+
+cursor.execute(q389)  # SQLI002-safe: the module q389 is a literal

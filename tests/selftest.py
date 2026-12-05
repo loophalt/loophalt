@@ -1276,12 +1276,13 @@ class TestFixtures(unittest.TestCase):
         with workflow-command escaping, and exit code unchanged."""
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"))
         self.assertEqual(code, 1)
-        # 74 = 72 before the SEC006 fixture line (issue #585) plus the two
-        # findings that line adds: SEC006 (critical) and SEC005 (medium).
-        self.assertEqual(len(lines), 74)
+        # 75 = 72 before the SEC006 fixture line (issue #585) plus the two
+        # findings that line adds: SEC006 (critical) and SEC005 (medium),
+        # plus the CMD002 finding the issue #389 `global` fixture line adds.
+        self.assertEqual(len(lines), 75)
         errors = [l for l in lines if l.startswith("::error ")]
         warnings = [l for l in lines if l.startswith("::warning ")]
-        self.assertEqual(len(errors), 49)
+        self.assertEqual(len(errors), 50)
         self.assertEqual(len(warnings), 25)
         for line in lines:
             self.assertRegex(
@@ -1315,9 +1316,10 @@ class TestFixtures(unittest.TestCase):
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"),
                                        "--severity", "high")
         self.assertEqual(code, 1)
-        # 49: the SEC006 fixture line adds one critical finding; its SEC005
-        # companion is medium and is filtered out here.
-        self.assertEqual(len(lines), 49)
+        # 50: the SEC006 fixture line adds one critical finding; its SEC005
+        # companion is medium and is filtered out here; the issue #389
+        # `global` fixture line adds one critical CMD002 finding.
+        self.assertEqual(len(lines), 50)
         self.assertFalse(any(l.startswith("::warning ") for l in lines))
 
     def test_severity_filters_whole_run(self):
@@ -8962,17 +8964,20 @@ class TestCache(unittest.TestCase):
         added for PHP mail() header injection (issue #486), and to 28
         when EXC001 was ported to C# (issue #592), and to 29 when
         CRY007 was ported to PHP (issue #589), and to 30 when
-        CSRF001 was ported to PHP (issue #165); the
+        CSRF001 was ported to PHP (issue #165), and to 31 when Python
+        taint learned function scope (issue #389); the
         version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 30,
-                         "CACHE_VERSION must be 30 after the CSRF001 PHP port "
-                         "(issue #165) landed on top of the CRY007 PHP port "
-                         "(issue #589), the EXC001 C# port (issue #592), "
-                         "CRLF002 (issue #486), the HDR001 C# port "
-                         "(issue #467) and the EXC001 Go port (#361)")
+        self.assertEqual(loophalt.CACHE_VERSION, 31,
+                         "CACHE_VERSION must be 31 after the Python "
+                         "function-scope taint fix (issue #389) landed on "
+                         "top of the CSRF001 PHP port (issue #165), the "
+                         "CRY007 PHP port (issue #589), the EXC001 C# port "
+                         "(issue #592), CRLF002 (issue #486), the HDR001 "
+                         "C# port (issue #467) and the EXC001 Go port "
+                         "(#361)")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.
@@ -11416,6 +11421,131 @@ class TestIssue386Cmd001SecondSinkSameLine(unittest.TestCase):
             "spawn(a); spawn(b);\n")
         self.assertEqual(len(hits), 2)
         self.assertEqual(sorted(h.get("call") for h in hits), ["a", "b"])
+
+
+class TestIssue389PyFunctionScopeTaint(unittest.TestCase):
+    """Issue #389: a function-local assignment must not taint the
+    same-named module-level variable — Python function locals never
+    escape. A `global` / `nonlocal` assignment still writes the
+    enclosing scope and stays P1, and a sink inside the function
+    still sees the local taint."""
+
+    def _scan(self, body):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "t.py"), "w") as fh:
+                fh.write(body)
+            _code, data = scan_json(tmp)
+            return [f for f in data["findings"]
+                    if f["rule_id"] == "CMD002"]
+
+    def test_local_assignment_does_not_taint_module_var(self):
+        # The issue repro: at runtime os.system receives "safe".
+        hits = self._scan(
+            "import os, sys\nx = \"safe\"\ndef f():\n"
+            "    x = sys.argv[1]\n    return x\nos.system(x)\n")
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["severity"], "critical")
+        # At most P2 via the dynamic-argument fallback, with no taint
+        # trace: the finding must not claim a taint flow.
+        self.assertEqual(hits[0].get("priority_band"), "P2")
+        self.assertIsNone(hits[0].get("taint_flow"))
+
+    def test_global_assignment_still_taints_module_var(self):
+        hits = self._scan(
+            "import os, sys\nx = \"safe\"\ndef f():\n"
+            "    global x\n    x = sys.argv[1]\nos.system(x)\n")
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["severity"], "critical")
+        self.assertEqual(hits[0].get("priority_band"), "P1")
+        self.assertEqual(hits[0].get("taint_flow"),
+                         "sys.argv[1] -> system")
+
+    def test_module_level_flow_unaffected(self):
+        hits = self._scan(
+            "import os, sys\nx = sys.argv[1]\nos.system(x)\n")
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].get("priority_band"), "P1")
+        self.assertEqual(hits[0].get("taint_flow"),
+                         "sys.argv[1] -> system")
+
+    def test_sink_inside_function_sees_local_taint(self):
+        hits = self._scan(
+            "import os, sys\nx = \"safe\"\ndef f():\n"
+            "    x = sys.argv[1]\n    os.system(x)\n")
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].get("priority_band"), "P1")
+        self.assertEqual(hits[0].get("taint_flow"),
+                         "sys.argv[1] -> system")
+
+    def test_parameter_shadows_module_taint(self):
+        hits = self._scan(
+            "import os, sys\nx = sys.argv[1]\ndef f(x):\n"
+            "    os.system(x)\nf(\"clean\")\n")
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].get("priority_band"), "P2")
+        self.assertIsNone(hits[0].get("taint_flow"))
+
+    def test_nonlocal_assignment_taints_enclosing_var(self):
+        hits = self._scan(
+            "import os, sys\ndef outer():\n    x = \"safe\"\n"
+            "    def inner():\n        nonlocal x\n"
+            "        x = sys.argv[1]\n    inner()\n    os.system(x)\n")
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].get("priority_band"), "P1")
+        self.assertEqual(hits[0].get("taint_flow"),
+                         "sys.argv[1] -> system")
+
+    def test_nested_function_local_does_not_leak(self):
+        hits = self._scan(
+            "import os, sys\nx = \"safe\"\ndef f():\n"
+            "    def g():\n        x = sys.argv[1]\n    g()\n"
+            "    os.system(x)\n")
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].get("priority_band"), "P2")
+        self.assertIsNone(hits[0].get("taint_flow"))
+
+    def test_loop_wrapped_local_does_not_leak(self):
+        hits = self._scan(
+            "import os, sys\nx = \"safe\"\nfor i in range(2):\n"
+            "    def f():\n        x = sys.argv[1]\n    os.system(x)\n")
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].get("priority_band"), "P2")
+        self.assertIsNone(hits[0].get("taint_flow"))
+
+    def test_module_taint_read_inside_function_fires(self):
+        hits = self._scan(
+            "import os, sys\nx = sys.argv[1]\ndef f():\n"
+            "    os.system(x)\nf()\n")
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].get("priority_band"), "P1")
+        self.assertEqual(hits[0].get("taint_flow"),
+                         "sys.argv[1] -> system")
+
+    def test_fixtures_pin_scope_behaviour(self):
+        # py_clean.py: the module-level execute of the safe literal
+        # stays silent even though a same-named local is tainted.
+        with open(os.path.join(FIX, "py_clean.py"),
+                  encoding="utf-8") as fh:
+            clean_lines = fh.read().splitlines()
+        clean_ln = next(i for i, line in enumerate(clean_lines, 1)
+                        if "cursor.execute(q389)" in line)
+        _code, findings = scan(os.path.join(FIX, "py_clean.py"))
+        self.assertFalse(
+            [f for f in findings if f["line"] == clean_ln],
+            "py_clean.py: scoped local must not taint the module query")
+        # py_vuln.py: the `global` control still fires CMD002 P1.
+        with open(os.path.join(FIX, "py_vuln.py"),
+                  encoding="utf-8") as fh:
+            vuln_lines = fh.read().splitlines()
+        vuln_ln = next(i for i, line in enumerate(vuln_lines, 1)
+                       if "os.system(cmd389)" in line)
+        _code, findings = scan(os.path.join(FIX, "py_vuln.py"))
+        hits = [f for f in findings
+                if f["rule_id"] == "CMD002" and f["line"] == vuln_ln]
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].get("priority_band"), "P1")
+        self.assertEqual(hits[0].get("taint_flow"),
+                         "sys.argv[1] -> system")
 
 
 class TestIssue384Cmd003DirectSource(unittest.TestCase):

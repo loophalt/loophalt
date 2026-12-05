@@ -112,7 +112,10 @@ VERSION = "1.4.0"
 # password_hash() calls with a low cost are now reported.
 # v30: CSRF001 now checks PHP files (issue #165), so POST handlers with
 # no CSRF token check are now reported.
-CACHE_VERSION = 30
+# v31: Python taint now respects function scope (issue #389), so a
+# same-named local no longer taints the module-level variable and
+# caches need rescanning.
+CACHE_VERSION = 31
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -2609,6 +2612,126 @@ def _scope_spans(lines, lang):
     return spans
 
 
+# Python-only assignment forms that bind a name but are not plain `=`:
+# augmented assignment (`x += 1`) and the walrus operator (`(x := ...)`).
+_PY_AUG_ASSIGN = re.compile(
+    r"(?<![\w.])([A-Za-z_]\w*)\s*(?:\+=|-=|\*=|/=|//=|%=|\*\*=|&=|\|=|\^=|<<=|>>=)")
+_PY_WALRUS = re.compile(r"(?<![\w.])([A-Za-z_]\w*)\s*:=")
+
+
+def _py_bound_names(code):
+    """Names one Python code line binds in its own scope (issue #389).
+
+    Plain assignment (mirroring find_tainted_vars, so a comparison
+    binds nothing), augmented assignment, walrus, for-loop targets and
+    `with` / `except` / `import ... as` targets. A plain `import a, b`
+    is not covered: it binds the module names, which essentially never
+    collide with a tainted variable. A `for` line only counts when it
+    ends in a colon, so a comprehension continuation starting with
+    `for` is not mistaken for a binding — comprehension variables are
+    scoped to the comprehension, not the function.
+    """
+    names = set()
+    for pat in ASSIGN_PATTERNS["py"]:
+        m = _assign_match(code, pat, "py")
+        if not m:
+            continue
+        # avoid `==`, `!=`, `<=`, `>=` false matches
+        if re.match(r"[A-Za-z_]\w*\s*[=!<>]=\s*", code[m.start():]):
+            continue
+        names.add(m.group(1))
+        break
+    for pat in (_PY_AUG_ASSIGN, _PY_WALRUS):
+        m = _assign_match(code, pat, "py")
+        if m:
+            names.add(m.group(1))
+    stripped = code.strip()
+    fm = re.match(r"for\s+(.+?)\s+in\s", stripped)
+    if fm and re.search(r":\s*(#.*)?$", stripped):
+        tgt = fm.group(1).strip()
+        if re.fullmatch(r"[A-Za-z_][\w\s,()]*", tgt):
+            names.update(re.findall(r"[A-Za-z_]\w*", tgt))
+    if (stripped.startswith(("with ", "except "))
+            or stripped.startswith("import ")
+            or stripped.startswith("from ")):
+        names.update(re.findall(r"\bas\s+([A-Za-z_]\w*)", code))
+    return names
+
+
+def _py_function_locals(lines):
+    """[(start, end, local_names)] for each Python function in lines.
+
+    local_names are the names bound inside that function body: its
+    parameters and the names bound by assignments, for-targets and
+    `with` / `except` / `import ... as` targets in its own lines —
+    lines of nested functions excluded, so a name assigned only inside
+    an inner def is not a local of the outer one. Names declared
+    `global` or `nonlocal` in the body are excluded: they bind in the
+    enclosing scope instead (issue #389).
+    """
+    spans = _function_spans(lines, "py")
+    out = []
+    for _name, start, end, params in spans:
+        nested = set()
+        for _n2, s2, e2, _p2 in spans:
+            if s2 > start and e2 <= end:
+                nested.update(range(s2, e2 + 1))
+        bound = {p for p in (params or []) if p}
+        declared = set()
+        for idx in range(start + 1, end + 1):
+            if idx in nested:
+                continue
+            code = _code_line(lines[idx], "py")
+            gm = re.match(r"\s*(global|nonlocal)\s+([A-Za-z_][\w\s,]*)",
+                          code)
+            if gm and not _in_string(code, gm.start(), "py"):
+                for nm in gm.group(2).split(","):
+                    nm = nm.strip()
+                    if re.match(r"^[A-Za-z_]\w*$", nm):
+                        declared.add(nm)
+                continue
+            bound |= _py_bound_names(code)
+        out.append((start, end, frozenset(bound - declared)))
+    return out
+
+
+def _py_scope_enter_into(state, origin, saved, entered, scopes, idx):
+    """Shadow function-local names in a running taint map (issue #389).
+
+    At a function's first line, save each of its local names' current
+    taint (if any) and remove it from `state`, so assignments to the
+    local inside the body never touch the module-level map. `saved` /
+    `entered` carry the bookkeeping for the matching exit call.
+    """
+    for start, _end, names in scopes:
+        if start == idx and start not in entered:
+            saved[start] = {name: (state.get(name), origin.get(name))
+                            for name in names}
+            for name in names:
+                state.pop(name, None)
+                origin.pop(name, None)
+            entered.add(start)
+
+
+def _py_scope_exit_from(state, origin, saved, entered, scopes, idx):
+    """Restore shadowed module-level taint past a function (issue #389).
+
+    Once replay passes a function's last line, each local name goes
+    back to the value saved on entry. Spans exit innermost-first, so
+    a nested function's restore cannot clobber its outer function's.
+    """
+    for start, end, _names in reversed(scopes):
+        if end < idx and start in entered:
+            for name, (desc, orig) in saved.pop(start).items():
+                if desc is None:
+                    state.pop(name, None)
+                    origin.pop(name, None)
+                else:
+                    state[name] = desc
+                    origin[name] = orig
+            entered.discard(start)
+
+
 def _taint_note(var, src, sink):
     """Human-readable taint flow note, or None."""
     if var:
@@ -2651,6 +2774,13 @@ class Ctx:
         self._asof_state = {}
         self._asof_origin = {}
         self._seed_saved = {}    # scoped-seed index -> prior taint (or None)
+        # Python function scopes (issue #389): (start, end, local names)
+        # plus the save/restore bookkeeping for the taint replay, so a
+        # same-named local never leaks into module scope.
+        self._py_scopes = (_py_function_locals(lines) if lang == "py"
+                           else [])
+        self._py_scope_saved = {}  # span start -> {name: (desc, origin)}
+        self._py_scope_entered = set()  # span starts currently shadowed
         self._fmt_asof_line = 0  # lines replayed into _fmt_asof_state (rs)
         self._fmt_asof_state = set()
         self._fmt_stmts = None  # [(lineno, indent, col, off, stmt)] (rb)
@@ -2901,6 +3031,27 @@ class Ctx:
                 self._seed_saved[k] = self._asof_state.get(name)
                 self._asof_state[name] = desc
 
+    def _py_scope_enter(self, idx):
+        """Shadow Python function-local names at a def line (issue #389).
+
+        Runs before _scope_seeds, so a seeded parameter still lands on
+        top of the shadowed name instead of being popped with it.
+        """
+        _py_scope_enter_into(self._asof_state, self._asof_origin,
+                             self._py_scope_saved, self._py_scope_entered,
+                             self._py_scopes, idx)
+
+    def _py_scope_exit(self, idx):
+        """Restore shadowed module-level taint past a def (issue #389).
+
+        Runs after _scope_seeds, so a seed's restore (which saved its
+        prior after the shadow pop, i.e. None) cannot clobber the
+        module value restored here.
+        """
+        _py_scope_exit_from(self._asof_state, self._asof_origin,
+                            self._py_scope_saved, self._py_scope_entered,
+                            self._py_scopes, idx)
+
     def taint_asof(self, lineno):
         """Tainted variables as of a sink line (1-based, inclusive).
 
@@ -2909,20 +3060,30 @@ class Ctx:
         incremental; going backwards restarts it. Inside a for/while body
         the next iteration also reaches the sink with whatever taint the
         rest of the body leaves behind (loop back-edge), so that is added.
+        For Python, a name assigned inside a function is a local of that
+        function (unless declared `global` / `nonlocal`): it is shadowed
+        on entry and restored on exit, so it never taints the same-named
+        module-level variable (issue #389).
         """
         if lineno < self._asof_line:
             self._asof_line = 0
             self._asof_state = {}
             self._asof_origin = {}
             self._seed_saved = {}
+            self._py_scope_saved = {}
+            self._py_scope_entered = set()
         while self._asof_line < lineno:
             j = self._asof_line
+            self._py_scope_enter(j)
             self._scope_seeds(j)
+            self._py_scope_exit(j)
             _taint_step(self._asof_state, self._asof_origin,
                         self.lines[j], self.lang, returners=self.returners)
             self._asof_line += 1
         idx = lineno - 1
+        self._py_scope_enter(idx)
         self._scope_seeds(idx)
+        self._py_scope_exit(idx)
         result = dict(self._asof_state)
         for j in _enclosing_loops(self.lines, idx):
             # The back-edge taint of a loop is the taint its whole body
@@ -2935,9 +3096,15 @@ class Ctx:
             tail = self._loop_tail_cache.get(j)
             if tail is None:
                 tail, tail_origin = {}, {}
-                for line in self.lines[j + 1:_loop_end(self.lines, j) + 1]:
-                    _taint_step(tail, tail_origin, line, self.lang,
-                                returners=self.returners)
+                tail_saved, tail_entered = {}, set()
+                for k in range(j + 1, _loop_end(self.lines, j) + 1):
+                    _py_scope_enter_into(tail, tail_origin, tail_saved,
+                                         tail_entered, self._py_scopes, k)
+                    _taint_step(tail, tail_origin, self.lines[k],
+                                self.lang, returners=self.returners)
+                _py_scope_exit_from(tail, tail_origin, tail_saved,
+                                    tail_entered, self._py_scopes,
+                                    len(self.lines))
                 self._loop_tail_cache[j] = tail
             result.update(tail)
         return result
