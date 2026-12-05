@@ -168,3 +168,11 @@ const strongSalt = bcrypt.genSalt(12); // CRY007-safe: recommended cost
 const fsMod = require('fs'); // EVAL008-safe: literal module name
 const cfgMod = require('./config.js'); // EVAL008-safe: literal module name
 const cfgDyn = import('./config.js'); // EVAL008-safe: literal module name
+
+// --- Issue #222: sanitized values stay clean ---
+app.get('/safe-derived', (req, res) => {
+  const u = req.query.f;
+  const p = sanitize(u);
+  fs.readFile(p); // clean: sanitize() may validate
+  res.send('ok');
+});

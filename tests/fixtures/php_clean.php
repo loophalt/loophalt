@@ -146,3 +146,8 @@ $multiLineHash = password_hash(
     PASSWORD_BCRYPT,
     ['cost' => 12]
 );
+
+<?php // --- Issue #222: sanitized values stay clean ---
+$u = $_GET['f'];
+$p = sanitize($u);
+file_get_contents($p); // clean: sanitize() may validate

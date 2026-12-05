@@ -388,3 +388,14 @@ func readSwallowedReadErr() {
 
 // SEC006: a provider token in a known leaked format
 var leakedProviderToken = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+// --- Issue #222: taint flows through derived expressions ---
+func derivedPath(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("f") // tainted
+	p := "/data/" + q
+	os.ReadFile(p) // PATH001 (concatenated)
+	url := "https://api.example.com/" + q
+	http.Get(url) // SSRF001 (concatenated)
+	s := fmt.Sprintf("/data/%s", q)
+	os.ReadFile(s) // PATH001 (Sprintf)
+}

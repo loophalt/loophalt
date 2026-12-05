@@ -202,3 +202,13 @@ $leakedProviderToken = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 
 <?php // CRY007: bcrypt with a trivial cost factor
 $weakHash = password_hash($pw, PASSWORD_BCRYPT, ['cost' => 4]);
+
+<?php // --- Issue #222: taint flows through derived expressions ---
+$userInput = $_GET['f'];
+$builtPath = "/data/" . $userInput;
+file_get_contents($builtPath); // PATH001 (concatenated)
+$interpPath = "/data/$userInput";
+file_get_contents($interpPath); // PATH001 (interpolated)
+$accPath = "/data/";
+$accPath .= $userInput;
+file_get_contents($accPath); // PATH001 (concat-assign)
