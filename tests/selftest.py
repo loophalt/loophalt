@@ -337,7 +337,8 @@ EXPECTED = {
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "CRY001", "CRY002", "CRY006",
-                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001"},
+                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001",
+                   "ZIP001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005"},
 }
 
@@ -445,7 +446,7 @@ PINNED_MATRIX = {
     ("XSS004", "php"), ("XSS005", "go"), ("XSS005", "js"), ("XSS006", "py"),
     ("XSS007", "rb"), ("XSS008", "cs"), ("XXE001", "php"), ("XXE001", "py"), ("XXE002", "js"),
     ("ZIP001", "go"), ("ZIP001", "js"), ("ZIP001", "php"), ("ZIP001", "py"),
-    ("ZIP001", "rb"),
+    ("ZIP001", "rb"), ("ZIP001", "rs"),
 }
 
 EXEMPT_MATRIX = {
@@ -2901,6 +2902,197 @@ class TestFixtures(unittest.TestCase):
                     want, hit_line,
                     "ZIP001 hit the wrong line "
                     f"(want {want!r} on {hit_line!r}):\n{source}")
+
+    def test_zip001_rs(self):
+        """Issue #475: ZIP001 Rust port — ZipArchive::extract bulk
+        extraction, and File::create / fs::write whose path is built
+        from a zip member name (directly, through a variable, via
+        format!, or entry.extract) fires once per sink when the file
+        uses the zip crate; a guarded extraction (canonicalize +
+        starts_with, or absolutize + starts_with), a fixed
+        destination, read-only entry access, enclosed_name() paths, a
+        sink named only in a comment or a string, and a file with no
+        zip crate use stay silent."""
+        head = ("use std::fs::File;\nuse std::io;\n"
+                "use zip::ZipArchive;\n\n")
+        # (source, text the single hit must land on, or None = silent)
+        cases = [
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    archive.extract(dest).unwrap();\n"
+             "}\n",
+             "archive.extract(dest)"),
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    for i in 0..archive.len() {\n"
+             "        let mut entry = archive.by_index(i).unwrap();\n"
+             "        let mut out = File::create(dest.join(entry.name())).unwrap();\n"
+             "        io::copy(&mut entry, &mut out).unwrap();\n"
+             "    }\n"
+             "}\n",
+             "File::create(dest.join(entry.name()))"),
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    let mut entry = archive.by_name(\"a.txt\").unwrap();\n"
+             "    let target = dest.join(entry.name());\n"
+             "    let mut buf = Vec::new();\n"
+             "    io::copy(&mut entry, &mut buf).unwrap();\n"
+             "    std::fs::write(&target, &buf).unwrap();\n"
+             "}\n",
+             "std::fs::write(&target"),
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    let mut entry = archive.by_index(0).unwrap();\n"
+             "    entry.extract(dest).unwrap();\n"
+             "}\n",
+             "entry.extract(dest)"),
+            # sink call split across lines still fires on its first line
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    for i in 0..archive.len() {\n"
+             "        let mut entry = archive.by_index(i).unwrap();\n"
+             "        let mut out = File::create(\n"
+             "            dest.join(entry.name())).unwrap();\n"
+             "        io::copy(&mut entry, &mut out).unwrap();\n"
+             "    }\n"
+             "}\n",
+             "let mut out = File::create("),
+            # path built with format! from a member name
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    for i in 0..archive.len() {\n"
+             "        let mut entry = archive.by_index(i).unwrap();\n"
+             "        let target = format!(\"{}/{}\", dest.display(), entry.name());\n"
+             "        let mut out = File::create(&target).unwrap();\n"
+             "        io::copy(&mut entry, &mut out).unwrap();\n"
+             "    }\n"
+             "}\n",
+             "File::create(&target)"),
+            # guarded extraction: canonicalize + starts_with stays silent
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    for i in 0..archive.len() {\n"
+             "        let mut entry = archive.by_index(i).unwrap();\n"
+             "        let target = dest.join(entry.name()).canonicalize().unwrap();\n"
+             "        if !target.starts_with(dest) { continue; }\n"
+             "        let mut out = File::create(&target).unwrap();\n"
+             "        io::copy(&mut entry, &mut out).unwrap();\n"
+             "    }\n"
+             "}\n",
+             None),
+            # guarded extraction: absolutize + starts_with stays silent
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    for i in 0..archive.len() {\n"
+             "        let mut entry = archive.by_index(i).unwrap();\n"
+             "        let target = dest.join(entry.name()).absolutize().unwrap();\n"
+             "        if !target.starts_with(dest) { continue; }\n"
+             "        let mut out = File::create(&target).unwrap();\n"
+             "        io::copy(&mut entry, &mut out).unwrap();\n"
+             "    }\n"
+             "}\n",
+             None),
+            # fixed destination stays silent
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    for i in 0..archive.len() {\n"
+             "        let mut entry = archive.by_index(i).unwrap();\n"
+             "        let _ = entry.name();\n"
+             "        let mut out = File::create(dest.join(\"fixed.txt\")).unwrap();\n"
+             "        io::copy(&mut entry, &mut out).unwrap();\n"
+             "    }\n"
+             "}\n",
+             None),
+            # read-only entry access stays silent
+            (head + "fn ex(zip_path: &str) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    for i in 0..archive.len() {\n"
+             "        let mut entry = archive.by_index(i).unwrap();\n"
+             "        let mut buf = Vec::new();\n"
+             "        io::copy(&mut entry, &mut buf).unwrap();\n"
+             "    }\n"
+             "}\n",
+             None),
+            # enclosed_name() is the crate's sanitised path: stays silent
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    for i in 0..archive.len() {\n"
+             "        let mut entry = archive.by_index(i).unwrap();\n"
+             "        let target = dest.join(entry.enclosed_name().unwrap());\n"
+             "        let mut out = File::create(&target).unwrap();\n"
+             "        io::copy(&mut entry, &mut out).unwrap();\n"
+             "    }\n"
+             "}\n",
+             None),
+            # sink named only in a comment stays silent
+            (head + "fn ex() {\n"
+             "    // archive.extract(dest) is dangerous\n"
+             "}\n",
+             None),
+            # sink named only in a string stays silent
+            (head + "fn ex() {\n"
+             "    let s = \"archive.extract(dest)\";\n"
+             "    let _ = s;\n"
+             "}\n",
+             None),
+            # no zip crate use: an .extract call elsewhere is not an extraction
+            ("fn ex(dest: &std::path::Path) {\n"
+             "    let mut out = File::create(dest.join(\"fixed.txt\")).unwrap();\n"
+             "}\n",
+             None),
+        ]
+        for source, want in cases:
+            findings = self._scan_source(source, ".rs")
+            hits = [f for f in findings if f["rule_id"] == "ZIP001"]
+            lines = source.splitlines()
+            if want is None:
+                self.assertEqual(
+                    hits, [],
+                    "ZIP001 must stay silent, got "
+                    f"{[(f['rule_id'], f['line']) for f in hits]}:\n{source}")
+            else:
+                self.assertEqual(
+                    len(hits), 1,
+                    "ZIP001 must fire exactly once, got "
+                    f"{[(f['rule_id'], f['line']) for f in hits]}:\n{source}")
+                hit_line = lines[hits[0]["line"] - 1]
+                self.assertIn(
+                    want, hit_line,
+                    "ZIP001 hit the wrong line "
+                    f"(want {want!r} on {hit_line!r}):\n{source}")
+
+    def test_rust_zip001_fixture_lines(self):
+        """Issue #475: every ZIP001-marked line in rs_vuln.rs fires
+        ZIP001, and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        zip_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "ZIP001"}
+        with open(os.path.join(FIX, "rs_vuln.rs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// ZIP001" in line
+        }
+        self.assertEqual(
+            zip_lines, expected_lines,
+            "ZIP001 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - zip_lines)}, "
+            f"extra {sorted(zip_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "ZIP001"}, {"high"})
 
     def test_ruby_zip001_fixture_lines(self):
         """Issue #213: every ZIP001-marked line in ruby_vuln.rb fires
@@ -8962,14 +9154,16 @@ class TestCache(unittest.TestCase):
         added for PHP mail() header injection (issue #486), and to 28
         when EXC001 was ported to C# (issue #592), and to 29 when
         CRY007 was ported to PHP (issue #589), and to 30 when
-        CSRF001 was ported to PHP (issue #165); the
+        CSRF001 was ported to PHP (issue #165), and to 31 when
+        ZIP001 was ported to Rust (issue #475); the
         version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 30,
-                         "CACHE_VERSION must be 30 after the CSRF001 PHP port "
-                         "(issue #165) landed on top of the CRY007 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 31,
+                         "CACHE_VERSION must be 31 after the ZIP001 Rust port "
+                         "(issue #475) landed on top of the CSRF001 PHP port "
+                         "(issue #165) and the CRY007 PHP port "
                          "(issue #589), the EXC001 C# port (issue #592), "
                          "CRLF002 (issue #486), the HDR001 C# port "
                          "(issue #467) and the EXC001 Go port (#361)")
