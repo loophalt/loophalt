@@ -65,6 +65,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   than four arguments and no CR/LF in `$to`/`$subject`. New
   `mail_php.php` fixture covered by selftest; `scan --rules` lists
   CRLF002 with `php`; `CACHE_VERSION` 27.
+- **CRY004 ported to Ruby (fixes #289)** — a fixed string assigned
+  to `OpenSSL::Cipher#iv=` (`cipher.iv = "0123456789abcdef"`,
+  single-quoted, or `%q{...}`) now fires CRY004 (medium,
+  CWE-329; CWE-323 next to a GCM cipher name), mirroring the
+  js/py/go/php branches. The setter form is required — a bare
+  `iv =` local stays silent — and an interpolated
+  `"#{...}"` string, a short string, and a random IV from
+  `SecureRandom.random_bytes` / `OpenSSL::Random.random_bytes`
+  stay clean. Ruby fixtures extended and covered by selftest;
+  `scan --rules` lists CRY004 with `rb`; `CACHE_VERSION` 31.
 
 - **REDOS002 ported to Ruby (fixes #294)** — `Regexp.new` /
   `Regexp.compile` now fire REDOS002 (high) when the pattern is
