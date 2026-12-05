@@ -248,3 +248,10 @@ render inline: "<b>Hello</b>" # safe: literal template
 render :show # safe: fixed template name
 render "users/index" # safe: fixed template name
 example = 'render inline: params[:body]' # safe: quoted example
+
+# DBG001-safe: debug pages off / env-gated, no live debugger calls.
+config.consider_all_requests_local = false
+config.consider_all_requests_local = Rails.env.development?
+# binding.pry was removed before shipping
+example = 'binding.pry' # safe: quoted example
+debugger = build_debugger # safe: local variable, not the debugger call

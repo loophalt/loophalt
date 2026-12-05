@@ -112,7 +112,10 @@ VERSION = "1.4.0"
 # password_hash() calls with a low cost are now reported.
 # v30: CSRF001 now checks PHP files (issue #165), so POST handlers with
 # no CSRF token check are now reported.
-CACHE_VERSION = 30
+# v31: DBG001 now checks Ruby files (issue #295), so previously silent
+# consider_all_requests_local / debugger calls are now reported and
+# caches need rescanning.
+CACHE_VERSION = 31
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -7537,8 +7540,88 @@ def rule_TLS001(ctx):
 # DBG — debug mode / error leaks
 # ---------------------------------------------------------------------------
 
+def _dbg001_rb_test_file(path):
+    """True when a Ruby path looks like a test/spec file.
+
+    Debugger calls in tests are ordinary development practice, not
+    debug code shipped to production. Rails/Minitest uses test/ and
+    RSpec uses spec/; *_test.rb / *_spec.rb / test_*.rb cover the
+    filename conventions. The plural tests/ segment is deliberately
+    not matched: it is not a Rails convention, and this repo's own
+    fixtures live under tests/fixtures.
+    """
+    parts = [p.lower() for p in re.split(r"[/\\]", path or "") if p]
+    if not parts:
+        return False
+    base = parts[-1]
+    if base.endswith(("_test.rb", "_spec.rb")) \
+            or base.startswith("test_"):
+        return True
+    return any(p in ("test", "spec", "specs") for p in parts[:-1])
+
+
+def _dbg001_rb_nonprod_env(path):
+    """True for a Rails development/test environment config file.
+
+    config/environments/development.rb and test.rb set
+    consider_all_requests_local = true by default; detailed error
+    pages there never reach production users.
+    """
+    parts = [p.lower() for p in re.split(r"[/\\]", path or "") if p]
+    return len(parts) >= 2 and parts[-2] == "environments" \
+        and parts[-1] in ("development.rb", "test.rb")
+
+
+_RB_DBG_CONFIG = re.compile(
+    r"\bconsider_all_requests_local\s*=\s*true\b")
+_RB_DBG_CALL = re.compile(
+    r"\bbinding\.(?:pry|irb)\b"
+    r"|(?:^|;|\bthen\b|\bdo\b)\s*(?:byebug|debugger)\b(?!\s*[=:])")
+
+
+def _dbg001_rb(ctx, why, fix):
+    """Ruby DBG001 on comment- and literal-stripped lines.
+
+    Flags Rails' debug-mode switch set to a literal true and debugger
+    entry points (binding.pry / binding.irb / byebug / debugger) left
+    in shipped code. Comments and inert string contents are stripped
+    first, so a commented-out or quoted debugger call stays silent,
+    while live #{...} interpolation is kept and still detected. An
+    env-gated setting (`= Rails.env.development?`, `= ENV[...]`, or a
+    trailing if/unless modifier) is not a literal true and stays
+    silent, as do debugger calls in test/spec files.
+    """
+    test_file = _dbg001_rb_test_file(ctx.path)
+    nonprod_env = _dbg001_rb_nonprod_env(ctx.path)
+    out = []
+    for i, raw in enumerate(ctx.lines, 1):
+        code = _rb_strip_literals(_code_line(raw, "rb"))
+        m = _RB_DBG_CONFIG.search(code)
+        if m and not nonprod_env:
+            tail = code[m.end():].split(";")[0]
+            gated = re.search(r"\b(?:if|unless)\b", tail) \
+                or re.search(r"\bRails\.env\b|\bENV\s*(?:\[|\.fetch)",
+                             code)
+            if not gated:
+                out.append(ctx.hit("DBG001", "medium",
+                                   "Debug mode enabled", i, why, fix))
+                continue
+        if not test_file and _RB_DBG_CALL.search(code):
+            out.append(ctx.hit("DBG001", "medium",
+                               "Debug mode enabled", i, why, fix))
+    return out
+
+
 def rule_DBG001(ctx):
     """Debug mode enabled."""
+    why = ("Debug mode exposes stack traces, the interactive debugger "
+           "and config values to anyone who triggers an error.")
+    if ctx.lang == "rb":
+        return _dbg001_rb(
+            ctx, why,
+            "Set config.consider_all_requests_local = false in "
+            "production (env-gated config) and remove binding.pry / "
+            "byebug / debugger calls before shipping.")
     pats = {
         "js": [r"(?i)\bdebug\s*:\s*true\b"],
         "py": [r"\bapp\.run\s*\([^)]*debug\s*=\s*True",
@@ -7551,9 +7634,7 @@ def rule_DBG001(ctx):
                 r"(?i)\bdisplay_errors\s*=\s*On"],
     }
     return regex_rule(
-        ctx, "DBG001", "medium", "Debug mode enabled", pats,
-        "Debug mode exposes stack traces, the interactive debugger and "
-        "config values to anyone who triggers an error.",
+        ctx, "DBG001", "medium", "Debug mode enabled", pats, why,
         "Disable debug in production (env-gated config, DEBUG=False; "
         "in Go, build-tag or flag-gate the pprof/expvar debug server, "
         "or serve it on a separate localhost-only listener).")
@@ -12859,7 +12940,7 @@ RULES = [
     ("CORS001", ("js", "py", "go", "php"), rule_CORS001),
     ("JWT001", ("js", "py", "php", "go"), rule_JWT001),
     ("TLS001", ("js", "py", "php", "rb", "rs"), rule_TLS001),
-    ("DBG001", ("js", "py", "go", "php"), rule_DBG001),
+    ("DBG001", ("js", "py", "go", "php", "rb"), rule_DBG001),
     ("ERR001", ("js", "py", "go", "php", "rb"), rule_ERR001),
     ("PROTO001", ("js",), rule_PROTO001),
     ("DESER001", ("js", "py", "php"), rule_DESER001),
