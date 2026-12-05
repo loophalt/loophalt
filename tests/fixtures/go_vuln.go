@@ -388,3 +388,13 @@ func readSwallowedReadErr() {
 
 // SEC006: a provider token in a known leaked format
 var leakedProviderToken = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+// --- TIMEOUT001: Go HTTP client calls with no timeout (fixes #303) ---
+func fetchWithoutTimeout() {
+	resp, _ := http.Get("https://api.example.com/data") // TIMEOUT001 (default client)
+	_ = resp
+	_, _ = http.Post("https://api.example.com/submit", "application/json", nil) // TIMEOUT001
+	req, _ := http.NewRequest("GET", "https://api.example.com/data", nil) // TIMEOUT001
+	client := &http.Client{} // TIMEOUT001 (no Timeout field)
+	_, _ = client.Do(req) // TIMEOUT001
+}
