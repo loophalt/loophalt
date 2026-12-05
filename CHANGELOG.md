@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **MASS001 ported to Python (fixes #364)** — `Model(**request.form)` /
+  `Model(**request.form.to_dict())`, `Model.objects.create(**request.POST)`
+  and `model.update(request.json)` now fire MASS001 (high, CWE-915),
+  as does a `**`-spread of a tainted variable holding raw request data
+  (`data = request.data; Member(**data)`). Explicit-field construction
+  (`User(name=request.form["name"])`), validated forms (`form.save()`),
+  literal mappings (`**{"name": ...}`) and `.update({...})` with
+  explicit keys stay silent, as does the pattern named only in a comment
+  or a string literal. Python fixtures extended and covered by selftest;
+  `scan --rules` lists MASS001 with `rb,py`; `CACHE_VERSION` 31.
+
 - **CSRF001 ported to PHP (fixes #165)** — a `$_POST` handler (or a
   `REQUEST_METHOD === "POST"` check) with no CSRF token check anywhere
   in the file now fires CSRF001 (medium), mirroring the Flask branch.

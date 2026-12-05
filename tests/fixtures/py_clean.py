@@ -231,3 +231,25 @@ import argon2
 
 strong_hash = bcrypt.hashpw(pw_bytes, bcrypt.gensalt(rounds=12))  # CRY007-safe: recommended cost
 strong_ph = argon2.PasswordHasher(time_cost=3, memory_cost=65536)  # CRY007-safe: at/above OWASP minimums
+
+# --- Issue #364: MASS001 safe counterparts (must stay silent) ---
+def create_user_safe(request):
+    user = User(name=request.form["name"], email=request.form["email"])  # MASS001-safe: explicit fields
+    return user
+
+
+def save_form_safe(request):
+    form = UserForm(request.POST)
+    if form.is_valid():
+        form.save()  # MASS001-safe: validated form
+    return form
+
+
+def create_user_literal(request):
+    user = User(**{"name": "x"})  # MASS001-safe: literal mapping
+    return user
+
+
+def update_profile_safe(request):
+    profile.update({"name": request.json["name"]})  # MASS001-safe: explicit keys
+    return profile
