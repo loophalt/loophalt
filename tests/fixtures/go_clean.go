@@ -372,3 +372,10 @@ func readSwallowPatternInert() {
 		_ = err // explicitly acknowledged, not an empty body
 	}
 }
+
+// --- Issue #222: sanitized values stay clean ---
+func safeDerived(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("f")
+	p := sanitize(q)
+	os.ReadFile(p) // clean: sanitize() may validate
+}

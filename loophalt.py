@@ -1636,6 +1636,352 @@ def _rb_truthiness(rhs, truthy):
     return None
 
 
+_PY_PREFIX_RE = re.compile(r"[rRbBuUfF]*")
+_PHP_VAR_RE = re.compile(r"\$[A-Za-z_]\w*")
+_IDENT_RE = re.compile(r"[A-Za-z_$][\w$]*")
+
+
+def _blank_strings_keep_interp(text, lang):
+    """Text with string-literal contents blanked, live interpolations kept.
+
+    A tainted name that merely appears inside a literal ("call u") is
+    inert text, not a variable reference — but f-string `{u}`, JS
+    template `${u}` and PHP `"$u"` interpolations ARE live code and are
+    kept, so derived-expression taint (issue #222) can see them. String
+    prefixes (f/r/b/u) are blanked too, so `u"..."` does not read as a
+    reference to a variable named u. Only py/js/go/php are handled; other
+    languages are returned unchanged.
+    """
+    if lang not in ("py", "js", "go", "php"):
+        return text
+    if '"' not in text and "'" not in text and "`" not in text:
+        return text  # no string literal: nothing to blank
+    out = []
+    i, n = 0, len(text)
+
+    def _interp_end(j, opener, closer):
+        """Index just past the `closer` matching the opener at j.
+
+        Strings nested inside the interpolation are skipped as units,
+        so a `}` inside one cannot end the interpolation early.
+        """
+        depth = 0
+        while j < n:
+            c = text[j]
+            if c in "\"'`":
+                j = _string_end(j)
+                continue
+            if c == opener:
+                depth += 1
+            elif c == closer:
+                depth -= 1
+                if depth == 0:
+                    return j + 1
+            j += 1
+        return n
+
+    def _string_end(j):
+        """Index just past the string starting at j (j at the quote)."""
+        q = text[j]
+        k = j + 1
+        while k < n:
+            if text[k] == "\\":
+                k += 2
+                continue
+            if text[k] == q:
+                return k + 1
+            k += 1
+        return n
+
+    while i < n:
+        # --- string start at i? (pos-based matching: text[i:] would copy
+        # the rest of the line on every character, quadratic on long lines)
+        prefix, quote, triple, interp = "", None, False, False
+        if lang == "py":
+            m = _PY_PREFIX_RE.match(text, i)
+            pre = m.group(0)
+            j = i + len(pre)
+            if text[j:j + 3] in ("\"\"\"", "'''"):
+                quote, triple = text[j:j + 3], True
+            elif j < n and text[j] in "\"'":
+                quote = text[j]
+            if quote:
+                prefix, interp = pre, ("f" in pre or "F" in pre)
+        elif lang == "js":
+            if text[i] in "\"'`":
+                quote = text[i]
+                interp = quote == "`"
+        elif lang == "go":
+            if text[i] in "\"`":
+                quote = text[i]
+        elif lang == "php":
+            if text[i] in "\"'":
+                quote = text[i]
+                interp = quote == '"'
+        if quote is None:
+            out.append(text[i])
+            i += 1
+            continue
+        # blank the prefix + opening quote
+        open_end = i + len(prefix) + len(quote)
+        out.append(" " * (open_end - i))
+        i = open_end
+        close = quote[-1] if triple else quote
+        # --- consume the string body ---
+        while i < n:
+            c = text[i]
+            if c == "\\":
+                out.append("  ")
+                i += 2
+                continue
+            if triple:
+                if text[i:i + 3] == quote:
+                    out.append("   ")
+                    i += 3
+                    break
+            elif c == close:
+                out.append(" ")
+                i += 1
+                break
+            if interp and lang == "py" and c == "{":
+                if text[i + 1:i + 2] == "{":
+                    out.append("  ")
+                    i += 2
+                    continue
+                end = _interp_end(i, "{", "}")
+                out.append("{")
+                out.append(_blank_strings_keep_interp(
+                    text[i + 1:end - 1], lang))
+                out.append("}")
+                i = end
+                continue
+            if interp and lang == "py" and c == "}":
+                if text[i + 1:i + 2] == "}":
+                    out.append("  ")
+                    i += 2
+                    continue
+                out.append(" ")
+                i += 1
+                continue
+            if interp and lang == "js" and c == "$" \
+                    and text[i + 1:i + 2] == "{":
+                end = _interp_end(i + 1, "{", "}")
+                out.append("${")
+                out.append(_blank_strings_keep_interp(
+                    text[i + 2:end - 1], lang))
+                out.append("}")
+                i = end
+                continue
+            if interp and lang == "php" and c == "$":
+                m = _PHP_VAR_RE.match(text, i)
+                if m:
+                    out.append(m.group(0))
+                    i += len(m.group(0))
+                    if i < n and text[i] == "[":
+                        end = _interp_end(i, "[", "]")
+                        out.append("[")
+                        out.append(_blank_strings_keep_interp(
+                            text[i + 1:end - 1], lang))
+                        out.append("]")
+                        i = end
+                    continue
+                if text[i + 1:i + 2] == "{":
+                    end = _interp_end(i + 1, "{", "}")
+                    out.append("${")
+                    out.append(_blank_strings_keep_interp(
+                        text[i + 2:end - 1], lang))
+                    out.append("}")
+                    i = end
+                    continue
+                out.append(" ")
+                i += 1
+                continue
+            if interp and lang == "php" and c == "{" \
+                    and text[i + 1:i + 2] == "$":
+                end = _interp_end(i, "{", "}")
+                out.append("{")
+                out.append(_blank_strings_keep_interp(
+                    text[i + 1:end - 1], lang))
+                out.append("}")
+                i = end
+                continue
+            out.append(" ")
+            i += 1
+    return "".join(out)
+
+
+# Bare calls that build a string from their argument instead of
+# validating it: taint flows through them (issue #222).
+_PURE_CTORS = {"py": {"str"}, "js": {"String"}, "go": set(), "php": set()}
+# Last segment of a dotted callee that builds a string from its
+# arguments: `"{}".format(u)`, `fmt.Sprintf("%s", q)`.
+_STRING_BUILDERS = {"format", "Sprintf", "sprintf"}
+# Keywords that look like calls (`if (u)`) but are not function calls.
+_CALL_KEYWORDS = {"if", "elif", "else", "for", "while", "return", "switch",
+                  "catch", "and", "or", "not", "in", "is", "typeof", "echo",
+                  "foreach", "elseif"}
+
+
+def _var_ref(code, var):
+    """True if `var` is referenced as a value, not as a property name.
+
+    `myctx.query.id` must not count as a reference to a variable named
+    `id` (issue #222 follow-up): the name after a `.` is a property,
+    while `u.strip()`, `d["k"]` and `u + "x"` reference the variable.
+    """
+    return re.search(r"(?<![\w$.@])" + re.escape(var) + r"(?![\w])",
+                     code) is not None
+
+
+def _strip_nonpropagating_calls(code, tainted, lang):
+    """Code with bare function-call spans removed (issue #222).
+
+    A call may validate or sanitize, so `sanitize(u)` and
+    `path.resolve(BASE, f)` do not propagate taint. Kept: a call on a
+    tainted receiver (`u.strip()`, `args.get(...)`), a known-pure
+    constructor (`str(u)`, `String(u)`), and a known string-builder
+    (`"...".format(u)`, `fmt.Sprintf("%s", q)`).
+    """
+    out = []
+    i, n = 0, len(code)
+    while i < n:
+        m = _IDENT_RE.match(code, i)
+        if not m:
+            out.append(code[i])
+            i += 1
+            continue
+        name = m.group(0)
+        j = i + len(name)
+        k = j
+        while k < n and code[k] == " ":
+            k += 1
+        if k < n and code[k] == "(" and name not in _CALL_KEYWORDS:
+            # immediate receiver: identifier before `.` / `->` ahead of
+            # this callee (`u` in `u.strip(`, `$args` in `$args->get(`).
+            # A backwards scan (no code[:q] slice) keeps long lines fast.
+            recv = None
+            p = i - 1
+            while p >= 0 and code[p] == " ":
+                p -= 1
+            if p >= 0 and code[p] == ".":
+                recv = _ident_ending_at(code, p)
+            elif p >= 1 and code[p - 1:p + 1] == "->":
+                recv = _ident_ending_at(code, p - 1)
+            keep = ((recv is not None and recv in tainted)
+                    or name in _PURE_CTORS.get(lang, ())
+                    or name in _STRING_BUILDERS)
+            if not keep:
+                depth, p = 0, k
+                while p < n:
+                    c = code[p]
+                    if c == "(":
+                        depth += 1
+                    elif c == ")":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    p += 1
+                end = p + 1 if p < n else n
+                out.append(" " * (end - i))
+                i = end
+                continue
+        out.append(code[i:j])
+        i = j
+    return "".join(out)
+
+
+def _ident_ending_at(code, end):
+    """Identifier ending just before `end`, or None (issue #222).
+
+    A backwards scan over identifier characters only, so the cost is
+    the identifier length, not the line length.
+    """
+    j = end
+    while j > 0 and (code[j - 1].isalnum() or code[j - 1] in "_$"):
+        j -= 1
+    if j < end and (code[j].isalpha() or code[j] in "_$"):
+        return code[j:end]
+    return None
+
+
+_derived_pat_cache = {}
+
+
+def _derived_pat(tainted):
+    """Compiled value-reference pattern for a tainted-name set,
+    memoised: the set grows one name at a time during a fixpoint, so
+    rebuilding and recompiling the alternation on every call would
+    thrash the regex cache."""
+    key = tuple(tainted)
+    pat = _derived_pat_cache.get(key)
+    if pat is None:
+        names = "|".join(re.escape(v) for v in tainted)
+        pat = re.compile(r"(?<![\w$.@])(?:" + names + r")(?![\w])")
+        if len(_derived_pat_cache) >= 256:
+            _derived_pat_cache.clear()
+        _derived_pat_cache[key] = pat
+    return pat
+
+
+def _derived_taint(rhs, tainted, lang):
+    """Tainted var flowing into an assignment RHS through a pure derived
+    expression (issue #222), or None.
+
+    Concatenation, interpolation, method/attribute access on the tainted
+    value, subscripting, conditionals and container literals all carry
+    the taint; a bare function call wrapping the value (sanitize(u),
+    escape(u)) does not — the call may validate — except for known-pure
+    constructors (str(u), String(u)) and string-builders
+    (`"...".format(u)`, `fmt.Sprintf`). String-literal contents are
+    inert: a tainted name that merely appears inside one does not count,
+    while f-string / template / PHP-double-quoted interpolations are
+    live code.
+    """
+    if lang not in ("py", "js", "go", "php") or not tainted:
+        return None
+    # One combined value-reference pattern for all tainted names: a
+    # single C-level regex pass over the RHS instead of one search per
+    # name. It is also the cheap gate — blanking and call-stripping
+    # only remove references, so a raw RHS with no value reference
+    # cannot gain one. The second search runs only when the gate
+    # passes, and returns the matched name directly.
+    pat = _derived_pat(tainted)
+    if pat.search(rhs) is None:
+        return None
+    code = _strip_nonpropagating_calls(
+        _blank_strings_keep_interp(rhs, lang), tainted, lang)
+    # A line holding several statements (`a = 1; b = u`, minified
+    # `var a = 1, b = u`) matches the first assignment and swallows the
+    # rest into its RHS — a tainted name there belongs to a later
+    # statement, not this one, so the flow must not be attributed here.
+    # A trailing `;` is just the statement terminator.
+    body = code.strip()
+    if body.endswith(";"):
+        body = body[:-1]
+    if ";" in body or re.search(r",\s*[A-Za-z_$][\w$]*\s*=", body):
+        return None
+    m = pat.search(code)
+    return m.group(0) if m else None
+
+
+_AUGASSIGN_PATTERNS = {
+    "py": re.compile(r"(?<!\w)([A-Za-z_]\w*)\s*\+=\s*(.+)"),
+    "js": re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*\+=\s*(.+)"),
+    "go": re.compile(r"(?<!\w)([A-Za-z_]\w*)\s*\+=\s*(.+)"),
+    # PHP string concat-assign is `.=`; numeric `+=` does not build a path.
+    "php": re.compile(r"(?<!\w)(\$[A-Za-z_]\w*)\s*\.=\s*(.+)"),
+}
+
+
+def _augassign_match(code, lang):
+    """(lhs, rhs) for `lhs += rhs` (PHP: `lhs .= rhs`), else None."""
+    pat = _AUGASSIGN_PATTERNS.get(lang)
+    if not pat:
+        return None
+    m = pat.search(code)
+    return (m.group(1), m.group(2)) if m else None
+
+
 def _copy_assign(code, lang):
     """(lhs, rhs_var) if `code` is a plain copy `lhs = var`, else None.
 
@@ -1692,6 +2038,13 @@ def find_tainted_vars(lines, lang, returners=None, seeds=None):
                     desc = rhs.strip()[:60]
                 else:
                     desc = _returner_desc(rhs, returners)
+                    if desc is None and lang == "js" and "{" in pat:
+                        # Destructuring the request object itself
+                        # (`const {query} = req`, issue #222): each name
+                        # is user input, like req.query.
+                        bare = rhs.strip().rstrip(";").strip()
+                        if bare in ("req", "request"):
+                            desc = bare
                     if desc is None:
                         continue
                 # destructuring: mark each name
@@ -1725,6 +2078,36 @@ def find_tainted_vars(lines, lang, returners=None, seeds=None):
             if copy and copy[1] in tainted and copy[0] not in tainted:
                 tainted[copy[0]] = tainted[copy[1]]
                 changed = True
+            if (lang in ("py", "js", "go", "php") and tainted
+                    and "=" in code and not copy):
+                # Taint flows through derived expressions (issue #222):
+                # `p = "/data/" + u`, `p = u.strip()`, `p = f"{u}"`.
+                # Skipped for plain copies (handled above) and for lines
+                # with no assignment at all.
+                for pat in ASSIGN_PATTERNS[lang]:
+                    m = _assign_match(code, pat, lang)
+                    if not m:
+                        continue
+                    if lang == "js" and "{" in pat:
+                        break  # destructuring: handled in the first pass
+                    # avoid `==`, `!=`, `<=`, `>=` false matches: a
+                    # comparison is not an assignment.
+                    if re.match(r"[@$]{0,2}[A-Za-z_$\w]*\s*[=!<>]=\s*",
+                                code[m.start():]):
+                        continue
+                    lhs, rhs = m.group(1), m.group(2)
+                    src = _derived_taint(rhs, tainted, lang)
+                    if src and lhs not in tainted:
+                        tainted[lhs] = tainted[src]
+                        changed = True
+                    break
+                # Augmented assignment: `p += u` / PHP `$p .= $u`.
+                aug = _augassign_match(code, lang)
+                if aug:
+                    src = _derived_taint(aug[1], tainted, lang)
+                    if src and aug[0] not in tainted:
+                        tainted[aug[0]] = tainted[src]
+                        changed = True
             if lang == "rs":
                 # taint flows through format!/concat builds of a tainted
                 # value (issue #43): `let u = format!("...{}", x)`.
@@ -2073,6 +2456,38 @@ def _taint_step(tainted, origin, line, lang, clear=True, indent=None,
         tainted[copy[0]] = tainted[copy[1]]
         origin[copy[0]] = ind
         return
+    am = None
+    if lang in ("py", "js", "go", "php") and tainted and "=" in code:
+        # Taint flows through derived expressions (issue #222). The
+        # first real assignment match is kept in `am` so the clear
+        # branch below can reuse it instead of re-matching the line.
+        for pat in ASSIGN_PATTERNS[lang]:
+            m = _assign_match(code, pat, lang)
+            if not m:
+                continue
+            if lang == "js" and "{" in pat:
+                break  # destructuring: handled by find_tainted_vars
+            # avoid `==`, `!=`, `<=`, `>=` false matches: a comparison
+            # is not an assignment.
+            if re.match(r"[@$]{0,2}[A-Za-z_$\w]*\s*[=!<>]=\s*",
+                        code[m.start():]):
+                continue
+            am = m
+            lhs, rhs = m.group(1), m.group(2)
+            src = _derived_taint(rhs, tainted, lang)
+            if src:
+                tainted[lhs] = tainted[src]
+                origin[lhs] = ind
+                return
+            break
+        # Augmented assignment: `p += u` / PHP `$p .= $u`.
+        aug = _augassign_match(code, lang)
+        if aug:
+            src = _derived_taint(aug[1], tainted, lang)
+            if src:
+                tainted[aug[0]] = tainted[src]
+                origin[aug[0]] = ind
+                return
     if lang == "rs":
         # taint flows through a format!/concat build of a tainted value
         # (issue #43): `let u = format!("...{}", x)`.
@@ -2089,6 +2504,28 @@ def _taint_step(tainted, origin, line, lang, clear=True, indent=None,
             break
     if not clear:
         return
+    if am is not None:
+        # Reuse the assignment match the derived block already found
+        # (it is a real assignment: comparisons were skipped there).
+        lhs, rhs = am.group(1), am.group(2)
+        op = code[am.end(1):am.start(2)]
+        if "||" not in op and "&&" not in op:
+            # A tainted name that merely appears inside a string literal
+            # (`bson.M{"username": "fixed"}`, issue #222) is inert text,
+            # not a reference — so a mention that survives only inside a
+            # literal must not block clearing. The blanker runs only when
+            # the raw check blocks, keeping the common clean-reassignment
+            # path fast.
+            if lhs in tainted and ind <= origin.get(lhs, 0):
+                if tainted_in_call(rhs, tainted) is None:
+                    del tainted[lhs]
+                    origin.pop(lhs, None)
+                elif tainted_in_call(
+                        _blank_strings_keep_interp(rhs, lang),
+                        tainted) is None:
+                    del tainted[lhs]
+                    origin.pop(lhs, None)
+        return
     for pat in ASSIGN_PATTERNS[lang]:
         m = _assign_match(code, pat, lang)
         if not m or (lang == "js" and "{" in pat):
@@ -2103,10 +2540,20 @@ def _taint_step(tainted, origin, line, lang, clear=True, indent=None,
         op = code[m.end(1):m.start(2)]
         if "||" in op or "&&" in op:
             continue  # conditional assignment: never clears
-        if (lhs in tainted and tainted_in_call(rhs, tainted) is None
-                and ind <= origin.get(lhs, 0)):
-            del tainted[lhs]
-            origin.pop(lhs, None)
+        # A tainted name that merely appears inside a string literal
+        # (`bson.M{"username": "fixed"}`, issue #222) is inert text, not
+        # a reference — so a mention that survives only inside a literal
+        # must not block clearing. The blanker runs only when the raw
+        # check blocks, keeping the common clean-reassignment path fast.
+        if lhs in tainted and ind <= origin.get(lhs, 0):
+            if tainted_in_call(rhs, tainted) is None:
+                del tainted[lhs]
+                origin.pop(lhs, None)
+            elif tainted_in_call(
+                    _blank_strings_keep_interp(rhs, lang),
+                    tainted) is None:
+                del tainted[lhs]
+                origin.pop(lhs, None)
         break
 
 

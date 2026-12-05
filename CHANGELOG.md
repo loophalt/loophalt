@@ -422,6 +422,21 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   back to `ReadTimeout` instead of silencing the rule, and same-line
   literals, assignments and declarations are judged by position.
 
+- **Taint flows through derived expressions (fixes #222)** — a value
+  built from a tainted variable now carries the taint into sink rules
+  (Python, JS, Go, PHP): concatenation (`"/data/" + u`, `"/data/" . $u`),
+  interpolation (f-strings, template literals, `fmt.Sprintf`),
+  method/attribute access on the tainted value (`u.strip()`,
+  `args.get("x")`), subscripting (`d["k"]`, `lst[0]`), conditionals
+  (`u if True else "safe"`), augmented assignment (`p += u`,
+  `$p .= $u`), and destructuring the request object itself
+  (`const {query} = req`). A bare call wrapping the value
+  (`sanitize(u)`, `escape(u)`, `path.resolve(BASE, f)`) still does not
+  propagate — the call may validate — while known-pure constructors
+  (`str(u)`, `String(u)`) and string-builders (`"...".format(u)`,
+  `fmt.Sprintf`) do. Fixtures extended and covered by selftest; no
+  rule or language list changes.
+
 ### Performance
 
 - **Minified / very long lines scan ~2.7x faster (fixes #141)** — a

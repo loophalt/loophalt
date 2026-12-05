@@ -231,3 +231,10 @@ import argon2
 
 strong_hash = bcrypt.hashpw(pw_bytes, bcrypt.gensalt(rounds=12))  # CRY007-safe: recommended cost
 strong_ph = argon2.PasswordHasher(time_cost=3, memory_cost=65536)  # CRY007-safe: at/above OWASP minimums
+
+# --- Issue #222: sanitized values stay clean ---
+raw_name = input()
+safe_path = sanitize(raw_name)
+open(safe_path)  # clean: sanitize() may validate
+escaped_path = escape(raw_name)
+open(escaped_path)  # clean: escape() may validate
