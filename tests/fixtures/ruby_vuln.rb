@@ -333,3 +333,16 @@ ERB.new("Hello " + params[:name]).result(binding) # SSTI001 (concat)
 render inline: params[:body] # SSTI001 (direct source)
 user_tpl = params[:tpl] # tainted
 render(inline: user_tpl) # SSTI001 (tainted var, paren form)
+
+# --- Issue #283: CORS002 ported to Ruby ---
+# Reflected Origin: the request Origin is echoed back as the allowed origin (CORS002).
+headers['Access-Control-Allow-Origin'] = request.headers['Origin'] # CORS002 (reflected Origin)
+response.headers['Access-Control-Allow-Origin'] = request.headers["Origin"] # CORS002 (reflected Origin)
+
+# rack-cors: credentials combined with a wildcard origin (CORS002).
+Rails.application.config.middleware.insert_before 0, Rack::Cors do
+  allow do
+    origins '*'
+    resource '*', headers: :any, methods: [:get, :post], credentials: true # CORS002 (credentials + wildcard)
+  end
+end

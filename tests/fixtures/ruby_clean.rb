@@ -248,3 +248,15 @@ render inline: "<b>Hello</b>" # safe: literal template
 render :show # safe: fixed template name
 render "users/index" # safe: fixed template name
 example = 'render inline: params[:body]' # safe: quoted example
+
+# --- Issue #283: explicit origin allowlist with credentials stays clean (CORS002-safe) ---
+# An explicit origin (not a reflected Origin) stays silent.
+headers['Access-Control-Allow-Origin'] = 'https://app.example.com' # CORS002-safe (explicit origin)
+
+# rack-cors with an explicit origin list and credentials stays clean.
+Rails.application.config.middleware.insert_before 0, Rack::Cors do
+  allow do
+    origins 'https://app.example.com', 'https://admin.example.com'
+    resource '*', headers: :any, methods: [:get, :post], credentials: true # CORS002-safe
+  end
+end

@@ -45,6 +45,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   non-upload params. Ruby fixtures extended and covered by
   selftest; `scan --rules` lists UPL001 with `rb`;
   `CACHE_VERSION` 24.
+
+- **CORS002 ported to Ruby (fixes #283)** — `headers['Access-Control-Allow-Origin']`
+  set from `request.headers['Origin']` (or `env['HTTP_ORIGIN']`) now
+  fires CORS002 (high) for a reflected Origin, and a rack-cors block
+  with `origins '*'` combined with `credentials: true` fires CORS002
+  for credentials with a wildcard origin. An explicit origin (or an
+  explicit origin list with credentials) stays silent. Ruby fixtures
+  extended and covered by selftest; `scan --rules` lists CORS002
+  with `rb`; `CACHE_VERSION` 31.
+
 - **CRY007 (fixes #484)** — flags an explicitly low bcrypt/argon2
   cost factor: `bcrypt.gensalt(rounds=N)` / `bcrypt.hash(pw, N)` /
   `BCrypt.HashPassword(pw, N)` with N < 10 (high at N <= 4, medium

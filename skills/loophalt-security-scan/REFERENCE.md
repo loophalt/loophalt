@@ -91,7 +91,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | RAND005 | CWE-338 | rb |
 | TLS003 | CWE-295 | js,py,php,rb |
 | TLS004 | CWE-295 | go |
-| CORS002 | CWE-942 | js,py,go,php |
+| CORS002 | CWE-942 | js,py,go,php,rb |
 | CRLF001 | CWE-113 | js,py,php,rb |
 | CRLF002 | CWE-113 | php |
 | CMP001 | CWE-208 | js,py,go,php |
