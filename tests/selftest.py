@@ -298,7 +298,7 @@ EXPECTED = {
                    "CSRF001", "UPL001", "REDOS001", "REDOS002", "JWT002", "TLS002",
                    "CRY005", "LOG001", "LDAP001", "HDR001", "XSS006",
                    "CRY003", "CRY004", "XPATH001", "CRY006", "EXTRACT001", "SSH001", "ASSERT001",
-                   "CLEAR001", "CRY007", "EXC001"},
+                   "CLEAR001", "CRY007", "EXC001", "MASS001"},
     "py_suppress_next.py": {"EVAL001", "SEC001"},
     "mktemp_vuln.py": {"PATH003"},
     "tf_vuln.tf": {"TF001", "TF002", "TF003", "TF004"},
@@ -356,7 +356,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-05 against current main (305 of 318 supported pairs).
+# 2026-12-05 against current main (307 of 320 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -409,7 +409,7 @@ PINNED_MATRIX = {
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
     ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
     ("LDAP001", "rb"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
-    ("LOG001", "py"), ("LOG001", "rb"), ("LS001", "js"), ("MASS001", "rb"), ("MSG001", "js"),
+    ("LOG001", "py"), ("LOG001", "rb"), ("LS001", "js"), ("MASS001", "py"), ("MASS001", "rb"), ("MSG001", "js"),
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
     ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
@@ -1276,12 +1276,14 @@ class TestFixtures(unittest.TestCase):
         with workflow-command escaping, and exit code unchanged."""
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"))
         self.assertEqual(code, 1)
-        # 74 = 72 before the SEC006 fixture line (issue #585) plus the two
-        # findings that line adds: SEC006 (critical) and SEC005 (medium).
-        self.assertEqual(len(lines), 74)
+        # 78 = 74 before the MASS001 fixture lines (issue #364) plus the
+        # four findings they add: MASS001 (high) on the
+        # **request.form.to_dict(), .update(request.json),
+        # .objects.create(**request.POST) and **data lines.
+        self.assertEqual(len(lines), 78)
         errors = [l for l in lines if l.startswith("::error ")]
         warnings = [l for l in lines if l.startswith("::warning ")]
-        self.assertEqual(len(errors), 49)
+        self.assertEqual(len(errors), 53)
         self.assertEqual(len(warnings), 25)
         for line in lines:
             self.assertRegex(
@@ -1315,9 +1317,10 @@ class TestFixtures(unittest.TestCase):
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"),
                                        "--severity", "high")
         self.assertEqual(code, 1)
-        # 49: the SEC006 fixture line adds one critical finding; its SEC005
-        # companion is medium and is filtered out here.
-        self.assertEqual(len(lines), 49)
+        # 53: the SEC006 fixture line adds one critical finding; its SEC005
+        # companion is medium and is filtered out here. MASS001
+        # (issue #364) adds four high findings.
+        self.assertEqual(len(lines), 53)
         self.assertFalse(any(l.startswith("::warning ") for l in lines))
 
     def test_severity_filters_whole_run(self):
@@ -5726,6 +5729,60 @@ class TestFixtures(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_mass001_python_mass_assignment(self):
+        """MASS001 (issue #364): Django/Flask model construction/update
+        with raw request data fires; explicit-field construction,
+        validated forms and literal mappings stay silent; a tainted
+        variable derived from request data fires; a sink named only
+        in a comment or a string stays silent; a spread on a
+        continuation line still counts."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "user = User(**request.form.to_dict())\n"         # 1 MASS001
+            "profile.update(request.json)\n"                   # 2 MASS001
+            "account = Account.objects.create(**request.POST)\n"  # 3 MASS001
+            "data = request.data\n"                            # 4
+            "member = Member(**data)\n"                        # 5 MASS001
+            "user = User(name=request.form[\"name\"], "
+            "email=request.form[\"email\"])\n"                  # 6 silent
+            "form = UserForm(request.POST)\n"                  # 7
+            "if form.is_valid():\n"                            # 8
+            "    form.save()\n"                                # 9 silent
+            "clean = {\"name\": \"x\"}\n"                       # 10
+            "User(**clean)\n"                                  # 11 silent
+            "User(**{\"name\": request.form[\"name\"]})\n"       # 12 silent
+            "profile.update({\"name\": request.json[\"name\"]})\n"  # 13 silent
+            "user = User(**request.GET)\n"                     # 14 MASS001
+            "profile.update(**request.data)\n"                 # 15 MASS001
+            "# user = User(**request.form)\n"                  # 16 silent
+            "s = \"User(**request.form)\"\n"                   # 17 silent
+            "user = User(\n"                                   # 18 MASS001
+            "    **request.form)\n"                            # 19
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".py", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophalt.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            for ln in (1, 2, 3, 5, 14, 15, 18):
+                self.assertIn(("MASS001", ln), by_key,
+                              f"MASS001 line {ln} missing")
+                self.assertEqual(by_key[("MASS001", ln)].severity, "high")
+            self.assertIn("request.form", by_key[("MASS001", 1)].taint)
+            self.assertIn("data", by_key[("MASS001", 5)].taint)
+            for ln in (6, 9, 11, 12, 13, 16, 17):
+                self.assertNotIn(ln, {f.line for f in findings},
+                                 f"line {ln}: safe counterpart flagged")
+            self.assertEqual(
+                [f.rule_id for f in findings if f.line == 6], [])
+            self.assertEqual(
+                [f.rule_id for f in findings if f.line == 16], [])
+        finally:
+            os.unlink(path)
+
     def test_disp001_ruby_dynamic_dispatch(self):
         """DISP001 (issue #215): send / public_send / __send__ with a
         tainted method name and .constantize on a tainted class name
@@ -8962,17 +9019,21 @@ class TestCache(unittest.TestCase):
         added for PHP mail() header injection (issue #486), and to 28
         when EXC001 was ported to C# (issue #592), and to 29 when
         CRY007 was ported to PHP (issue #589), and to 30 when
-        CSRF001 was ported to PHP (issue #165); the
+        CSRF001 was ported to PHP (issue #165), and to 31 when
+        MASS001 was ported to Python (issue #364); the
         version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 30,
-                         "CACHE_VERSION must be 30 after the CSRF001 PHP port "
-                         "(issue #165) landed on top of the CRY007 PHP port "
-                         "(issue #589), the EXC001 C# port (issue #592), "
-                         "CRLF002 (issue #486), the HDR001 C# port "
-                         "(issue #467) and the EXC001 Go port (#361)")
+        self.assertEqual(loophalt.CACHE_VERSION, 31,
+                         "CACHE_VERSION must be 31 after the MASS001 Python port "
+                         "(issue #364) landed on top of the CSRF001 PHP port "
+                         "(issue #165), the CRY007 PHP port "
+                         "(issue #589), "
+                         "the EXC001 C# port (issue #592), CRLF002 "
+                         "(issue #486), the HDR001 C# port "
+                         "(issue #467) "
+                         "and the EXC001 Go port (#361)")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.

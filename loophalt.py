@@ -113,6 +113,10 @@ VERSION = "1.4.0"
 # v30: CSRF001 now checks PHP files (issue #165), so POST handlers with
 # no CSRF token check are now reported.
 CACHE_VERSION = 30
+# v31: MASS001 now checks Python files (issue #364), so previously
+# silent model construction/update from raw request data is now
+# reported and caches need rescanning.
+CACHE_VERSION = 31
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -11613,9 +11617,108 @@ def _rb_var_permitted(ctx, var, lineno, _depth=0):
     return False
 
 
+def _py_call_args_guarded(ctx, start_line, func_pat):
+    """Yield (callee, args) for func_pat(...) calls starting on
+    start_line, skipping matches inside string literals or comments.
+
+    _iter_call_args collects a call across physical lines but scans
+    the raw line, so a sink named only in a comment or a string would
+    yield too; the comment-stripped line decides which matches are
+    real, and the two finditer passes run in the same order, so the
+    yielded argument lists zip onto the real matches.
+    """
+    line = ctx.lines[start_line - 1]
+    code = _strip_line_comment(line, ("#",), "py")
+    good = {m.start(): m.group(0)
+            for m in re.finditer(func_pat + r"\s*\(", code)
+            if not _in_string(code, m.start(), "py")}
+    if not good:
+        return
+    raw = list(re.finditer(func_pat + r"\s*\(", line))
+    args_list = list(_iter_call_args(ctx.lines, start_line, func_pat))
+    for m, args in zip(raw, args_list):
+        if m.start() in good:
+            yield good[m.start()], args
+
+
 def rule_MASS001(ctx):
     """Rails mass assignment — model construction/update with raw params."""
     out = []
+    if ctx.lang == "py":
+        # Python (issue #364): Django / Flask / SQLAlchemy mass
+        # assignment — Model(**request.<source>),
+        # Model.objects.create(**request.<source>) and
+        # model.update(request.<source>). Only a **-spread of raw
+        # request data (or a tainted variable holding it) is mass
+        # assignment: explicit-field construction
+        # (User(name=request.form["name"])) picks the attributes
+        # itself, and validated forms (form.save()) never reach a
+        # model constructor. A mapping literal with explicit keys is
+        # the same safe shape, so **{...} and .update({...}) stay
+        # silent, as do a sink-shaped call in a comment or a string.
+        for i, line in enumerate(ctx.lines, 1):
+            for callee, args in _py_call_args_guarded(
+                    ctx, i, r"(?:\b[A-Z][A-Za-z0-9_]*|\.create)"):
+                for part in _split_top_level_args(args):
+                    part = part.strip()
+                    if not part.startswith("**"):
+                        continue
+                    spread = part[2:].strip()
+                    if spread.startswith("{"):
+                        continue  # **{...}: explicit keys
+                    taint_var, taint_src = ctx.flow(spread, i)
+                    if not (taint_var or taint_src):
+                        continue
+                    out.append(ctx.hit(
+                        "MASS001", "high",
+                        "Mass assignment with raw request data", i,
+                        "Passing raw request data straight to a model "
+                        "lets an attacker set any attribute the model "
+                        "accepts — including admin flags — by adding it "
+                        "to the request. Django and Flask have no "
+                        "Strong Parameters equivalent, so the model "
+                        "takes every submitted field.",
+                        "Build the model from an explicit allowlist of "
+                        "fields — User(name=request.POST['name']) — or "
+                        "pass a Django form's cleaned_data / a DRF "
+                        "serializer's validated_data, never "
+                        "request.POST / request.form / request.data / "
+                        "request.json wholesale.",
+                        taint=_taint_note(
+                            taint_var, taint_src,
+                            callee.rstrip("(").strip().lstrip("."))))
+                    break  # one finding per call
+            for _callee, args in _py_call_args_guarded(
+                    ctx, i, r"\.update"):
+                first = _first_arg(args).strip()
+                if first.startswith("{"):
+                    continue  # .update({...}): explicit keys
+                if first.startswith("**"):
+                    spread = first[2:].strip()
+                    if spread.startswith("{"):
+                        continue
+                    taint_var, taint_src = ctx.flow(spread, i)
+                else:
+                    taint_var, taint_src = ctx.flow(first, i)
+                if not (taint_var or taint_src):
+                    continue
+                out.append(ctx.hit(
+                    "MASS001", "high",
+                    "Mass assignment with raw request data", i,
+                    "Passing raw request data straight to a model "
+                    "lets an attacker set any attribute the model "
+                    "accepts — including admin flags — by adding it "
+                    "to the request. Django and Flask have no "
+                    "Strong Parameters equivalent, so the model "
+                    "takes every submitted field.",
+                    "Build the model from an explicit allowlist of "
+                    "fields — User(name=request.POST['name']) — or "
+                    "pass a Django form's cleaned_data / a DRF "
+                    "serializer's validated_data, never "
+                    "request.POST / request.form / request.data / "
+                    "request.json wholesale.",
+                    taint=_taint_note(taint_var, taint_src, "update")))
+        return out
     for i, line in enumerate(ctx.lines, 1):
         for m, args in _rb_call_args(
                 ctx, i,
@@ -12895,7 +12998,7 @@ RULES = [
     ("XSS006", ("py",), rule_XSS006),
     ("DESER003", ("rb",), rule_DESER003),
     ("DESER004", ("cs",), rule_DESER004),
-    ("MASS001", ("rb",), rule_MASS001),
+    ("MASS001", ("rb", "py"), rule_MASS001),
     ("DISP001", ("rb", "php"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_SEC006),
     ("PERM001", ("js", "py", "go", "php", "rb", "rs"), rule_PERM001),

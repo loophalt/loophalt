@@ -358,3 +358,24 @@ def swallow_errors():
 
 # SEC006: a provider token in a known leaked format
 leaked_provider_token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+# --- Issue #364: MASS001 ported to Python (model built from raw request data) ---
+def create_user(request):
+    user = User(**request.form.to_dict())  # MASS001
+    return user
+
+
+def update_profile(request):
+    profile.update(request.json)  # MASS001
+    return profile
+
+
+def create_account(request):
+    account = Account.objects.create(**request.POST)  # MASS001
+    return account
+
+
+def create_member(request):
+    data = request.data  # tainted
+    member = Member(**data)  # MASS001 (tainted var)
+    return member
