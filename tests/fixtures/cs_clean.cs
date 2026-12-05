@@ -3,6 +3,7 @@ using System;
 using System.Data.SqlClient;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
@@ -46,12 +47,24 @@ public class Clean
         var first = args[0];
         Console.WriteLine(input);
         Console.WriteLine(first);
-
         // NOSQL001 clean (issue #473): literal filter only, no user input
         var client = new MongoClient("mongodb://localhost");
         var users = client.GetDatabase("app").GetCollection<User>("users");
         var safeUser = users.Find(Builders<User>.Filter.Eq(u => u.Id, "507f1f77bcf86cd799439011")).FirstOrDefault();
         var doc = BsonDocument.Parse("{ \"_id\": \"507f1f77bcf86cd799439011\" }");
+
+        // Guarded extraction: each entry's resolved path is checked
+        // against the destination before writing (ZIP001 stays silent).
+        var destDir = "/tmp/unpacked";
+        using (var archive = ZipFile.OpenRead("upload.zip"))
+        {
+            foreach (var entry in archive.Entries)
+            {
+                var target = Path.GetFullPath(Path.Combine(destDir, entry.FullName));
+                if (!target.StartsWith(Path.GetFullPath(destDir) + Path.DirectorySeparatorChar)) continue;
+                entry.ExtractToFile(target);
+            }
+        }
     }
 
     public void ConfigureApp(string[] args)

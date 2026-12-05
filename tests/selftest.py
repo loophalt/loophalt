@@ -334,7 +334,7 @@ EXPECTED = {
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "ZIP001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001"},
@@ -356,7 +356,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-05 against current main (305 of 318 supported pairs).
+# 2026-12-05 against current main (307 of 320 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -445,7 +445,7 @@ PINNED_MATRIX = {
     ("XSS004", "php"), ("XSS005", "go"), ("XSS005", "js"), ("XSS006", "py"),
     ("XSS007", "rb"), ("XSS008", "cs"), ("XXE001", "php"), ("XXE001", "py"), ("XXE002", "js"),
     ("ZIP001", "go"), ("ZIP001", "js"), ("ZIP001", "php"), ("ZIP001", "py"),
-    ("ZIP001", "rb"),
+    ("ZIP001", "rb"), ("ZIP001", "cs"),
 }
 
 EXEMPT_MATRIX = {
@@ -2914,6 +2914,146 @@ class TestFixtures(unittest.TestCase):
         expected_lines = {
             i for i, line in enumerate(lines, 1)
             if "# ZIP001" in line
+        }
+        self.assertEqual(
+            zip_lines, expected_lines,
+            "ZIP001 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - zip_lines)}, "
+            f"extra {sorted(zip_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "ZIP001"}, {"high"})
+
+    def test_zip001_cs(self):
+        """Issue #474: ZIP001 C# port — ZipFile.ExtractToDirectory
+        fires once, and ZipArchiveEntry.ExtractToFile fires once when
+        its target path is built from the entry name (entry.FullName,
+        directly, through a variable, via interpolation, or from a
+        ZipArchiveEntry parameter); a guarded extraction (resolved
+        path verified to stay inside the destination, or an
+        entry-name '..' check), a fixed destination, an entry.Name
+        target, read-only entry access, a sink named only in a
+        comment, and a file with no zip use stay silent."""
+        head = ("using System.IO.Compression;\nusing System.IO;\n")
+        # (source, text the single hit must land on, or None = silent)
+        cases = [
+            (head + "ZipFile.ExtractToDirectory(uploadPath, destDir);\n",
+             "ZipFile.ExtractToDirectory(uploadPath, destDir)"),
+            (head + "using (var archive = ZipFile.OpenRead(uploadPath))\n"
+             "{\n"
+             "    foreach (var entry in archive.Entries)\n"
+             "    {\n"
+             "        entry.ExtractToFile(Path.Combine(destDir, entry.FullName));\n"
+             "    }\n"
+             "}\n",
+             "entry.ExtractToFile(Path.Combine("),
+            (head + "foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    var target = Path.Combine(destDir, entry.FullName);\n"
+             "    entry.ExtractToFile(target);\n"
+             "}\n",
+             "entry.ExtractToFile(target)"),
+            (head + "var archive = ZipFile.OpenRead(uploadPath);\n"
+             "var entry = archive.GetEntry(\"file.txt\");\n"
+             "entry.ExtractToFile(Path.Combine(destDir, entry.FullName));\n",
+             "entry.ExtractToFile(Path.Combine("),
+            (head + "public void Extract(ZipArchiveEntry entry, string destDir)\n"
+             "{\n"
+             "    entry.ExtractToFile(Path.Combine(destDir, entry.FullName));\n"
+             "}\n",
+             "entry.ExtractToFile(Path.Combine("),
+            # sink call split across lines still fires on its first line
+            (head + "foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    entry.ExtractToFile(\n"
+             "        Path.Combine(destDir, entry.FullName));\n"
+             "}\n",
+             "entry.ExtractToFile("),
+            # interpolated entry name in the destination
+            (head + "foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    entry.ExtractToFile($\"{destDir}/{entry.FullName}\");\n"
+             "}\n",
+             "entry.ExtractToFile($\""),
+            # guarded extraction: GetFullPath + StartsWith stays silent
+            (head + "foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    var target = Path.GetFullPath(Path.Combine(destDir, entry.FullName));\n"
+             "    if (!target.StartsWith(Path.GetFullPath(destDir))) continue;\n"
+             "    entry.ExtractToFile(target);\n"
+             "}\n",
+             None),
+            # entry-name traversal check stays silent
+            (head + "foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    if (entry.FullName.Contains(\"..\")) continue;\n"
+             "    entry.ExtractToFile(Path.Combine(destDir, entry.FullName));\n"
+             "}\n",
+             None),
+            # fixed destination stays silent
+            (head + "foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    entry.ExtractToFile(\"/tmp/fixed.txt\");\n"
+             "}\n",
+             None),
+            # entry.Name alone cannot traverse, so it stays silent
+            (head + "foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    entry.ExtractToFile(Path.Combine(destDir, entry.Name));\n"
+             "}\n",
+             None),
+            # read-only entry access stays silent
+            (head + "foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    var name = entry.FullName;\n"
+             "    Console.WriteLine(name);\n"
+             "}\n",
+             None),
+            # sink named only in a comment stays silent
+            (head + "foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    // entry.ExtractToFile(Path.Combine(destDir, entry.FullName))\n"
+             "}\n",
+             None),
+            # no zip use: an .ExtractToFile call elsewhere is not an extraction
+            ("foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    entry.ExtractToFile(Path.Combine(destDir, entry.FullName));\n"
+             "}\n",
+             None),
+        ]
+        for source, want in cases:
+            findings = self._scan_source(source, ".cs")
+            hits = [f for f in findings if f["rule_id"] == "ZIP001"]
+            lines = source.splitlines()
+            if want is None:
+                self.assertEqual(
+                    hits, [],
+                    "ZIP001 must stay silent, got "
+                    f"{[(f['rule_id'], f['line']) for f in hits]}:\n{source}")
+            else:
+                self.assertEqual(
+                    len(hits), 1,
+                    "ZIP001 must fire exactly once, got "
+                    f"{[(f['rule_id'], f['line']) for f in hits]}:\n{source}")
+                hit_line = lines[hits[0]["line"] - 1]
+                self.assertIn(
+                    want, hit_line,
+                    "ZIP001 hit the wrong line "
+                    f"(want {want!r} on {hit_line!r}):\n{source}")
+
+    def test_csharp_zip001_fixture_lines(self):
+        """Issue #474: every ZIP001-marked line in cs_vuln.cs fires
+        ZIP001, and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "cs_vuln.cs"))
+        zip_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "ZIP001"}
+        with open(os.path.join(FIX, "cs_vuln.cs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// ZIP001" in line
         }
         self.assertEqual(
             zip_lines, expected_lines,
@@ -8962,17 +9102,19 @@ class TestCache(unittest.TestCase):
         added for PHP mail() header injection (issue #486), and to 28
         when EXC001 was ported to C# (issue #592), and to 29 when
         CRY007 was ported to PHP (issue #589), and to 30 when
-        CSRF001 was ported to PHP (issue #165); the
+        CSRF001 was ported to PHP (issue #165), and to 31 when
+        ZIP001 was ported to C# (issue #474); the
         version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 30,
-                         "CACHE_VERSION must be 30 after the CSRF001 PHP port "
-                         "(issue #165) landed on top of the CRY007 PHP port "
-                         "(issue #589), the EXC001 C# port (issue #592), "
-                         "CRLF002 (issue #486), the HDR001 C# port "
-                         "(issue #467) and the EXC001 Go port (#361)")
+        self.assertEqual(loophalt.CACHE_VERSION, 31,
+                         "CACHE_VERSION must be 31 after the ZIP001 C# port "
+                         "(issue #474) landed on top of the CSRF001 PHP port "
+                         "(issue #165), the CRY007 PHP port (issue #589), "
+                         "the EXC001 C# port (issue #592), CRLF002 "
+                         "(issue #486), the HDR001 C# port (issue #467) "
+                         "and the EXC001 Go port (#361)")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.

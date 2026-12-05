@@ -3,6 +3,7 @@ using System;
 using System.Data.SqlClient;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.Serialization.Formatters.Binary;
@@ -71,7 +72,6 @@ public class Vulnerable
         var des = DES.Create(); // CRY003
         var tripleDes = TripleDES.Create(); // CRY003
         var sha = SHA256.Create().ComputeHash(Encoding.UTF8.GetBytes("static-pepper")); // safe: SHA-256 of a static string, not a password
-
         // NOSQL001 (issue #473): MongoDB.Driver queries built from user input
         var client = new MongoClient("mongodb://localhost");
         var users = client.GetDatabase("app").GetCollection<User>("users");
@@ -82,6 +82,17 @@ public class Vulnerable
         var privateKey = "-----BEGIN PRIVATE KEY-----"; // SEC003
         var awsAccessKey = "AKIAIOSFODNN7EXAMPLE"; // SEC004
         var apiToken = "Zx9kQ2mV7pL4tR8wB3nF6yH1cJ5dG0sA"; // SEC005
+
+        var uploadPath = Request.Query["archive"]; // tainted
+        var destDir = "/tmp/unpacked";
+        ZipFile.ExtractToDirectory(uploadPath, destDir); // ZIP001
+        using (var archive = ZipFile.OpenRead(uploadPath))
+        {
+            foreach (var entry in archive.Entries)
+            {
+                entry.ExtractToFile(Path.Combine(destDir, entry.FullName)); // ZIP001
+            }
+        }
     }
 
     public void ConfigureApp(string[] args)

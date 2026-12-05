@@ -112,7 +112,10 @@ VERSION = "1.4.0"
 # password_hash() calls with a low cost are now reported.
 # v30: CSRF001 now checks PHP files (issue #165), so POST handlers with
 # no CSRF token check are now reported.
-CACHE_VERSION = 30
+# v31: ZIP001 now checks C# files (issue #474), so previously silent
+# ZipFile.ExtractToDirectory / ZipArchiveEntry.ExtractToFile calls are
+# now reported and caches need rescanning.
+CACHE_VERSION = 31
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -8520,6 +8523,136 @@ def _zip001_rb(ctx):
     return out
 
 
+def _zip001_cs_guarded(text):
+    """True when the file carries a C# destination-containment
+    guard: each entry's resolved path is verified to stay inside
+    the destination (Path.GetFullPath + StartsWith check), or the
+    entry name itself is rejected when it carries a traversal
+    ('..')."""
+    if re.search(r"\.(?:FullName|Name)\s*\.\s*Contains\s*\(\s*[\"']\.\.",
+                 text):
+        return True
+    return "GetFullPath" in text and re.search(
+        r"\.StartsWith\s*\(", text) is not None
+
+
+def _zip001_cs(ctx):
+    """C# (System.IO.Compression): ZipFile.ExtractToDirectory bulk
+    extraction, and ZipArchiveEntry.ExtractToFile whose target path
+    is built from the entry name (entry.FullName, directly or
+    through a variable). A guarded extraction (resolved path
+    verified to stay inside the destination) stays silent — the
+    file-level C# guard check covers it."""
+    code_lines = [_code_line(line, "cs") for line in ctx.lines]
+    text = "\n".join(code_lines)
+    if "ZipFile" not in text and "ZipArchive" not in text \
+            and "System.IO.Compression" not in text:
+        return []
+    if _zip001_cs_guarded(text):
+        return []
+    why_dir = ("ExtractToDirectory() writes archive member names "
+               "verbatim — entries with '../' escape the target "
+               "directory and can overwrite application files.")
+    fix = ("Extract entry-by-entry, resolve each target path with "
+           "Path.GetFullPath, and require it to stay inside the "
+           "destination directory (StartsWith check) before "
+           "writing.")
+    out = []
+    for i, line in enumerate(code_lines, 1):
+        if re.search(r"\bZipFile\s*\.\s*ExtractToDirectory\s*\(", line):
+            out.append(ctx.hit(
+                "ZIP001", "high",
+                "Archive extraction without path validation (Zip Slip)",
+                i, why_dir, fix))
+    # Entry variables: ZipArchiveEntry parameters, foreach loop
+    # variables over an archive's .Entries, and single entries
+    # pulled out of an archive (GetEntry / Entries.First / index).
+    zip_vars = set()
+    for m in re.finditer(
+            r"\b(\w+)\s*=\s*ZipFile\.(?:OpenRead|Open)\s*\(", text):
+        zip_vars.add(m.group(1))
+    collections = set()
+    for m in re.finditer(
+            r"(?<![=!<>])\b(\w+)\s*=(?![=>~])\s*([^\n;]*)", text):
+        if re.search(r"\.Entries\b", m.group(2)):
+            collections.add(m.group(1))
+    entry_vars = set()
+    for m in re.finditer(r"\bZipArchiveEntry\s+(\w+)\b", text):
+        entry_vars.add(m.group(1))
+    for line in code_lines:
+        m = re.search(
+            r"\bforeach\s*\(\s*(?:var|[\w.<>\[\], ]+?)\s+(\w+)\s+in\s+(.+)$",
+            line)
+        if m:
+            iterated = m.group(2)
+            root = re.split(r"[.(]", iterated.strip(), 1)[0]
+            if ".Entries" in iterated or root in zip_vars \
+                    or root in collections:
+                entry_vars.add(m.group(1))
+    for m in re.finditer(
+            r"(?<![=!<>])\b(\w+)\s*=(?![=>~])\s*[^\n;]*\.(?:GetEntry\s*\(|"
+            r"Entries\s*\.\s*(?:First|FirstOrDefault|Single|"
+            r"SingleOrDefault|Last|LastOrDefault)\s*\(|Entries\s*\[)",
+            text):
+        entry_vars.add(m.group(1))
+    if not entry_vars:
+        return out
+    entry_alt = "|".join(map(re.escape, sorted(entry_vars)))
+    name_pat = re.compile(
+        r"\b(?:" + entry_alt + r")\.FullName\b")
+    # Variables assigned from an entry name, directly or through a
+    # variable already built from one (e.g. target =
+    # Path.Combine(dest, entry.FullName)).
+    tainted = set()
+    assign_pat = re.compile(
+        r"(?<![=!<>])\b(\w+)\s*=(?![=>~])\s*([^\n;]*)")
+    for _ in range(3):
+        grew = False
+        for m in assign_pat.finditer(text):
+            name, rhs = m.group(1), m.group(2)
+            if name in tainted:
+                continue
+            if name_pat.search(rhs) or (tainted and re.search(
+                    r"\b(?:" + "|".join(map(re.escape, sorted(tainted)))
+                    + r")\b", rhs)):
+                tainted.add(name)
+                grew = True
+        if not grew:
+            break
+    var_pat = None
+    if tainted:
+        var_pat = re.compile(
+            r"\b(?:" + "|".join(map(re.escape, sorted(tainted))) + r")\b")
+
+    def _uses_entry_name(args, receiver_root):
+        if name_pat.search(args):
+            return True
+        if var_pat and var_pat.search(args):
+            return True
+        return re.search(r"\b" + re.escape(receiver_root)
+                         + r"\.FullName\b", args) is not None
+
+    why = ("ExtractToFile() writes the archive member name verbatim "
+           "— a crafted entry named '../../evil' escapes the "
+           "destination folder (Zip Slip).")
+    for i, line in enumerate(code_lines, 1):
+        receivers = [m.group(1) for m in re.finditer(
+            r"([\w.\[\]]+)\s*\.\s*ExtractToFile\s*\(", line)]
+        if not receivers:
+            continue
+        for receiver, args in zip(
+                receivers,
+                _iter_call_args(code_lines, i, r"\.\s*ExtractToFile")):
+            receiver_root = re.split(r"[.[]", receiver, 1)[0]
+            if _uses_entry_name(args, receiver_root):
+                out.append(ctx.hit(
+                    "ZIP001", "high",
+                    "Archive extraction without path validation "
+                    "(Zip Slip)",
+                    i, why, fix))
+    return out
+
+
 def rule_ZIP001(ctx):
     """Archive extraction without validating member paths."""
     text = "\n".join(ctx.lines)
@@ -8529,6 +8662,8 @@ def rule_ZIP001(ctx):
         return _zip001_go(ctx)
     if ctx.lang == "rb":
         return _zip001_rb(ctx)
+    if ctx.lang == "cs":
+        return _zip001_cs(ctx)
     if ctx.lang == "py":
         if guarded:
             return out
@@ -12866,7 +13001,7 @@ RULES = [
     ("NOSQL001", ("js", "py", "php", "go", "cs"), rule_NOSQL001),
     ("XXE001", ("py", "php"), rule_XXE001),
     ("REDIR001", ("js", "py", "go", "php", "rb"), rule_REDIR001),
-    ("ZIP001", ("js", "py", "php", "go", "rb"), rule_ZIP001),
+    ("ZIP001", ("js", "py", "php", "go", "rb", "cs"), rule_ZIP001),
     ("CSRF001", ("js", "py", "go", "php"), rule_CSRF001),
     ("UPL001", ("js", "py", "php", "go", "rb"), rule_UPL001),
     ("REDOS001", ("js", "py", "go", "php", "rb", "rs"), rule_REDOS001),
