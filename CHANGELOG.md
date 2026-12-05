@@ -6,6 +6,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **SEC001–SEC005 scan `.env` files (fixes #147)** — hardcoded secrets
+  in `.env` and `.env.*` files (AWS keys, DB passwords, API keys,
+  private-key blocks, high-entropy values) are now flagged via a
+  pseudo-language `env`; only the SEC family runs on config files, and
+  placeholder / example values (`.env.example`) stay clean. A live value
+  with a placeholder in a trailing comment still fires, and the AWS docs
+  example key ID (`AKIAIOSFODNN7EXAMPLE`) is treated as a placeholder.
+  `CACHE_VERSION` 31.
+
 - **CSRF001 ported to PHP (fixes #165)** — a `$_POST` handler (or a
   `REQUEST_METHOD === "POST"` check) with no CSRF token check anywhere
   in the file now fires CSRF001 (medium), mirroring the Flask branch.
