@@ -2205,6 +2205,49 @@ def tainted_in_call(arg_text, tainted):
     return None
 
 
+def _source_call_text(args, m):
+    r"""The full source call, not the pattern's prefix (issue #573).
+
+    TAINT_SOURCES patterns stop where the shape ends — ``input\s*\(`` ends at
+    the opening paren, and ``os\.environ\.get\s*\(\s*['"]HTTP_`` ends inside
+    the key string — so `m.group(0)` is a stub like `input(`. Left as-is it
+    reached the console and the JSON/SARIF `taint_flow` field as
+    `taint: input( -> system`. Extend to the balanced closing paren, tracking
+    quotes so a `)` inside the argument does not end the call early.
+
+    The scan starts at the match, not after it, so a pattern that ends inside a
+    string (`...HTTP_`) is recognised as already being inside one. Patterns
+    with no unbalanced paren (`request.args`, `sys.argv`) are returned
+    unchanged.
+    """
+    text = m.group(0)
+    if "(" not in args[m.start():m.end()]:
+        return text
+    depth = 0
+    quote = None
+    escaped = False
+    for j in range(m.start(), len(args)):
+        ch = args[j]
+        if escaped:
+            escaped = False
+            continue
+        if quote:
+            if ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+            continue
+        if ch in "\"'":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0 and j >= m.end() - 1:
+                return args[m.start():j + 1]
+    return text
+
+
 def _flow_in(args, tainted, lang):
     """Taint flow into call arguments against an explicit tainted map.
 
@@ -2227,7 +2270,7 @@ def _flow_in(args, tainted, lang):
     for pat in TAINT_SOURCES[lang]:
         m = re.search(pat, args)
         if m:
-            return None, m.group(0)
+            return None, _source_call_text(args, m)
     return None, None
 
 

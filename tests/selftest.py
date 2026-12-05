@@ -3430,6 +3430,44 @@ class TestFixtures(unittest.TestCase):
                         [f["rule_id"] for f in data["findings"]], [rule],
                         f"{name} was not scanned as expected")
 
+    def test_taint_note_names_the_full_inline_source(self):
+        """Issue #573: the note must show the call, not the pattern's prefix.
+
+        TAINT_SOURCES patterns end at the opening paren or inside the key
+        string, so `m.group(0)` is a stub: the console and the JSON
+        `taint_flow` field both said `taint: input( -> system`.
+        """
+        cases = [
+            ('import os\nos.system(input("direct: "))\n',
+             'input("direct: ") -> system'),
+            ("import os\nos.system(os.environ.get('HTTP_X'))\n",
+             "os.environ.get('HTTP_X') -> system"),
+            # a `)` inside the argument must not end the call early
+            ('import os\nos.system(input("a) trick"))\n',
+             'input("a) trick") -> system'),
+        ]
+        for source, expected in cases:
+            with self.subTest(note=expected):
+                with tempfile.TemporaryDirectory() as tmp:
+                    target = os.path.join(tmp, "t.py")
+                    with open(target, "w") as fh:
+                        fh.write(source)
+                    _code, findings = scan(target)
+                    notes = [f["taint_flow"] for f in findings
+                             if f["taint_flow"]]
+                    self.assertIn(expected, notes, notes)
+
+    def test_variable_taint_notes_are_unchanged(self):
+        """The assignment path already read correctly; keep it that way."""
+        source = 'import os\nx = input("cmd: ")\nos.system(x)\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "v.py")
+            with open(target, "w") as fh:
+                fh.write(source)
+            _code, findings = scan(target)
+            notes = [f["taint_flow"] for f in findings if f["taint_flow"]]
+            self.assertIn('input("cmd: ") -> system', notes, notes)
+
     def test_no_rule_metadata_leaks_a_format_placeholder(self):
         """Issue #581: the catalogue paths must not show `{name}`-style text.
 
