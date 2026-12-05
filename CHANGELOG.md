@@ -592,6 +592,12 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   be allowlisted. The allowlist patterns are precompiled literals,
   so the scanner no longer flags itself with REDOS002.
 
+- **COOKIE001 ported to Ruby** — flags Rails `cookies[...] = ...`
+  assignments (plain, `signed` and `encrypted` jars) set without
+  HttpOnly / Secure, or with either flag explicitly disabled
+  (fixes #209). A cookie with `httponly: true, secure: true,
+  same_site: :lax` stays clean.
+
 ## 1.4.0 — 2026-12-01
 
 ### Renamed

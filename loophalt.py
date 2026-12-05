@@ -10437,7 +10437,9 @@ _COOKIE_FIX = ("Set HttpOnly, Secure and SameSite on session cookies: "
                "sameSite: 'lax' }) / set_cookie(..., httponly=True, "
                "secure=True, samesite='Lax') / setcookie(..., "
                "['httponly' => true, 'secure' => true, "
-               "'samesite' => 'Lax']).")
+               "'samesite' => 'Lax']) / Rails cookies[...] = "
+               "{ value:, httponly: true, secure: true, "
+               "same_site: :lax }.")
 _COOKIE_SAMESITE_WHY = ("Without a SameSite flag the cookie is sent on "
                         "cross-site requests, so a CSRF attack can ride "
                         "the victim's session; SameSite=None additionally "
@@ -10479,6 +10481,17 @@ def rule_COOKIE001(ctx):
             heuristic = bool(re.search(r"\.set_cookie\s*\(", line))
         elif ctx.lang == "php":
             heuristic = bool(re.search(r"\bset(raw)?cookie\s*\(", line))
+        elif ctx.lang == "rb":
+            # Rails: cookies[:name] = ..., cookies.signed[...] = ...,
+            # cookies.encrypted[...] = ..., cookies.permanent[...] = ...
+            # (jar chains may combine, e.g. cookies.permanent.signed[...]).
+            # Only an assignment is a write: plain reads such as
+            # `token = cookies[:session]`, `if cookies[:remember]` or
+            # `session_id = cookies.encrypted[:token]` must not flag.
+            # The `=` must be a plain assignment, not ==, => or =~.
+            heuristic = bool(re.search(
+                r"\bcookies(?:\.(?:permanent|signed|encrypted))*\s*"
+                r"\[[^\]]*\]\s*=(?![=>~])", line))
         if heuristic and re.search(
                 r"(?i)secure['\"]?\s*(?::|=>|=)\s*false", line):
             out.append(ctx.hit(
@@ -10498,7 +10511,7 @@ def rule_COOKIE001(ctx):
             # SameSite=None without Secure is worse still — the cookie
             # then travels over plain HTTP too.
             if re.search(
-                    r"(?i)samesite['\"]?\s*(?::|=>|=)\s*['\"]?none\b",
+                    r"(?i)same_?site['\"]?\s*(?::|=>|=)\s*['\"]?:?none\b",
                     line) and not (
                     re.search(
                         r"(?i)secure['\"]?\s*(?::|=>|=)\s*true", line)
@@ -10507,7 +10520,7 @@ def rule_COOKIE001(ctx):
                     "COOKIE001", "medium",
                     "Cookie set with SameSite=None without Secure flag",
                     i, _COOKIE_SAMESITE_WHY, _COOKIE_FIX, cwe="CWE-352"))
-            elif "samesite" not in low:
+            elif "samesite" not in low and "same_site" not in low:
                 out.append(ctx.hit(
                     "COOKIE001", "medium",
                     "Cookie set without SameSite flag", i,
@@ -12801,7 +12814,7 @@ RULES = [
     ("LDAP001", ("js", "py", "php", "rb"), rule_LDAP001),
     ("HDR001", ("js", "py", "go", "php", "cs"), rule_HDR001),
     ("SSTI001", ("js", "py", "go", "php"), rule_SSTI001),
-    ("COOKIE001", ("js", "py", "php"), rule_COOKIE001),
+    ("COOKIE001", ("js", "py", "php", "rb"), rule_COOKIE001),
     ("RAND004", ("php",), rule_RAND004),
     ("RAND005", ("rb",), rule_RAND005),
     ("TLS003", ("js", "py", "php", "rb"), rule_TLS003),
