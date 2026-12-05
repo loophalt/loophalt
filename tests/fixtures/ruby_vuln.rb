@@ -333,3 +333,23 @@ ERB.new("Hello " + params[:name]).result(binding) # SSTI001 (concat)
 render inline: params[:body] # SSTI001 (direct source)
 user_tpl = params[:tpl] # tainted
 render(inline: user_tpl) # SSTI001 (tainted var, paren form)
+
+# Nokogiri defaults do not expand external entities, so only an explicit
+# opt-in (NOENT / DTDLOAD) or REXML on untrusted input fires (XXE001).
+xml_input = params[:xml] # tainted
+doc = Nokogiri::XML(xml_input, nil, nil, Nokogiri::XML::ParseOptions::NOENT) # XXE001
+doc2 = Nokogiri::XML::Document.parse(xml_input, nil, nil, Nokogiri::XML::ParseOptions::DTDLOAD) # XXE001
+doc3 = Nokogiri::XML(xml_input) { |config| config.noent } # XXE001
+doc4 = Nokogiri::XML(xml_input, nil, nil, Nokogiri::XML::ParseOptions::NOENT | Nokogiri::XML::ParseOptions::DTDLOAD) # XXE001
+doc5 = Nokogiri::XML(xml_input) do |config| # XXE001 (block opt-in)
+  config.dtdload
+end
+doc6 = Nokogiri::XML( # XXE001 (multi-line options)
+  xml_input, nil, nil, Nokogiri::XML::ParseOptions::DTDLOAD
+)
+rexml_doc = REXML::Document.new(params[:xml]) # XXE001 (direct source)
+rexml_doc2 = REXML::Document.new(xml_input) # XXE001 (tainted var)
+rexml_doc3 = REXML::Document.new("<root>#{params[:x]}</root>") # XXE001 (interpolation)
+rexml_doc4 = REXML::Document.new( # XXE001 (multi-line)
+  params[:xml]
+)
