@@ -110,7 +110,7 @@ VERSION = "1.4.0"
 # catch blocks are now reported and caches need rescanning.
 # v29: CRY007 now checks PHP files (issue #589), so previously silent
 # password_hash() calls with a low cost are now reported.
-CACHE_VERSION = 29
+CACHE_VERSION = 30
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -7818,6 +7818,14 @@ _NOSQL_SINKS = {
           r"FindOneAndReplace|UpdateOne|UpdateMany|DeleteOne|DeleteMany|"
           r"ReplaceOne|Aggregate|CountDocuments)\s*\(|"
           r"BsonDocument\.Parse\s*\(",
+    # Ruby (Mongoid / mongo driver, issue #291): the same method set
+    # in snake_case, plus Mongoid's where/find_by. find takes a filter
+    # document on a driver collection, and an id (or filter) on a
+    # Mongoid model.
+    "rb": r"\.(where|find_by|find|update_one|update_many|delete_one|"
+          r"delete_many|replace_one|find_one_and_update|"
+          r"find_one_and_delete|find_one_and_replace|aggregate|"
+          r"count_documents)\s*\(",
 }
 
 # PHP scalar casts of a superglobal read ((int)$_GET['x'], intval($_GET['x'])):
@@ -7842,6 +7850,23 @@ _GO_SCALAR_ONLY_RE = re.compile(
     r"\s*(?:strconv\.(?:Atoi|ParseInt|ParseUint|ParseFloat|ParseBool)"
     r"|(?:int|int8|int16|int32|int64|uint|uint8|uint16|uint32|uint64"
     r"|float32|float64|bool))\s*\(.*\)\s*;?\s*")
+
+
+# Ruby scalar casts of a request read (params[:id].to_i,
+# Integer(params[:id])): the value is a number, so it cannot smuggle
+# an operator hash or a $where expression — same idea as the PHP/Go
+# scalar handling above. .to_s is NOT a scalar cast here: a string
+# handed to Mongoid's where() is read as $where JavaScript, so a
+# stringified value stays in scope.
+_RB_SCALAR_SRC_RE = re.compile(
+    r"(?:\bparams\s*(?:\[[^\]]*\])?"
+    r"|\bcookies\s*(?:\[[^\]]*\])?"
+    r"|request\s*\.\s*(?:body|params|headers)\s*(?:\[[^\]]*\])?"
+    r"|\$stdin\s*\.\s*gets\b|(?<![\w.])gets\b)"
+    r"(?:\s*\.\s*(?:to_i|to_f)\b)+"
+    r"|(?:Integer|Float)\s*\(\s*[^)]*\)")
+_RB_SCALAR_ONLY_RE = re.compile(
+    r"\s*(?:" + _RB_SCALAR_SRC_RE.pattern + r")\s*;?\s*")
 
 
 def _go_strip_scalar(text):
@@ -8111,13 +8136,28 @@ def rule_NOSQL001(ctx):
             s in l for l in ctx.lines
             for s in ("MongoDB.Driver", "IMongoCollection<", "MongoClient")):
         return out
+    # Same gate for Ruby: .where/.find/... exist on ActiveRecord (and
+    # Enumerable) too, so only files using Mongoid or the mongo driver
+    # are in scope (issue #291).
+    if ctx.lang == "rb" and not any(
+            s in l for l in ctx.lines for s in ("Mongoid", "Mongo::")):
+        return out
     for i, line in enumerate(ctx.lines, 1):
-        m = re.search(sink, line)
+        if ctx.lang == "rb":
+            # A sink named in a comment or a string literal is not a
+            # call (issue #386): strip comments, then take the first
+            # match that does not start inside a string.
+            line = _code_line(line, "rb")
+            m = _assign_match(line, sink, "rb")
+        else:
+            m = re.search(sink, line)
         if not m:
             continue
         args = line[m.start():]
         if ctx.lang == "php":
             args = _PHP_SCALAR_SRC_RE.sub("0", args)
+        if ctx.lang == "rb":
+            args = _RB_SCALAR_SRC_RE.sub("0", args)
         checked = args
         taint_lineno = i
         if ctx.lang == "go":
@@ -8165,6 +8205,11 @@ def rule_NOSQL001(ctx):
                 and _PHP_SCALAR_ONLY_RE.fullmatch(
                     ctx.taint_asof(i).get(taint_var, ""))):
             # $uid = (int)$_GET['id'] carries a scalar, not a structure
+            taint_var = taint_src = None
+        if (ctx.lang == "rb" and taint_var
+                and _RB_SCALAR_ONLY_RE.fullmatch(
+                    ctx.taint_asof(i).get(taint_var, ""))):
+            # uid = params[:id].to_i carries a number, not a structure
             taint_var = taint_src = None
         if ctx.lang == "go" and taint_var:
             # n := strconv.Atoi(r.FormValue("n")) carries a scalar, not
@@ -12786,7 +12831,7 @@ RULES = [
     ("ERR001", ("js", "py", "go", "php", "rb"), rule_ERR001),
     ("PROTO001", ("js",), rule_PROTO001),
     ("DESER001", ("js", "py", "php"), rule_DESER001),
-    ("NOSQL001", ("js", "py", "php", "go", "cs"), rule_NOSQL001),
+    ("NOSQL001", ("js", "py", "php", "go", "cs", "rb"), rule_NOSQL001),
     ("XXE001", ("py", "php"), rule_XXE001),
     ("REDIR001", ("js", "py", "go", "php", "rb"), rule_REDIR001),
     ("ZIP001", ("js", "py", "php", "go", "rb"), rule_ZIP001),

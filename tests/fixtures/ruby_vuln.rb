@@ -324,3 +324,18 @@ WEBrick::HTTPServer.new(:Host => '0.0.0.0') # BIND001
 
 # SEC006: a provider token in a known leaked format
 leaked_provider_token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+# --- Issue #291: NOSQL001 ported to Ruby — Mongoid/mongo-driver queries from input ---
+class User
+  include Mongoid::Document
+end
+
+User.where(name: params[:u]) # NOSQL001 (tainted hash value)
+User.find_by(name: params[:u]) # NOSQL001 (tainted find_by)
+filter = params[:filter]
+collection = Mongo::Client.new('mongodb://localhost:27017')['app']['users']
+collection.find(params[:q]) # NOSQL001 (driver find with request filter)
+collection.find(filter) # NOSQL001 (tainted filter variable)
+collection.find({ '$where' => 'this.x > 1' }) # NOSQL001 (literal $where JavaScript)
+collection.update_one({ '_id' => params[:id] }, { '$set' => { 'name' => 'x' } }) # NOSQL001 (tainted filter, literal update)
+collection.aggregate([{ '$match' => params[:stage] }]) # NOSQL001 (tainted pipeline stage)
