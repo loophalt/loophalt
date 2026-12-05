@@ -260,3 +260,15 @@ Rails.application.config.middleware.insert_before 0, Rack::Cors do
     resource '*', headers: :any, methods: [:get, :post], credentials: true # CORS002-safe
   end
 end
+
+# Rails cookies with HttpOnly, Secure and SameSite all set stay silent.
+cookies[:session] = { value: token, httponly: true, secure: true, same_site: :lax }
+cookies.signed[:auth] = { value: token, httponly: true, secure: true, same_site: :lax }
+# Plain cookie reads are not writes and stay silent (issue #209).
+token = cookies[:session]
+if cookies[:remember]
+  puts 'remember me'
+end
+session_id = cookies.encrypted[:token]
+cookies.delete(:session)
+
