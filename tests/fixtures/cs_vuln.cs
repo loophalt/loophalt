@@ -57,6 +57,12 @@ public class Vulnerable
         var obj = formatter.Deserialize(stream); // DESER004 (tainted)
         var data = File.ReadAllBytes("data.bin");
         var obj2 = formatter.Deserialize(new MemoryStream(data)); // DESER004 (dynamic data, medium)
+        // Issue #505: the other unsafe .NET deserializers
+        var obj3 = new NetDataContractSerializer().ReadObject(Request.InputStream); // DESER004 (tainted)
+        var obj4 = new LosFormatter().Deserialize(Request["viewstate"]); // DESER004 (tainted)
+        var soap = new SoapFormatter();
+        var obj5 = soap.Deserialize(stream); // DESER004 (tainted)
+        var obj6 = new LosFormatter().Deserialize("aGVsbG8="); // safe: constant payload
 
         var handler = new HttpClientHandler();
         handler.ServerCertificateCustomValidationCallback = (sender, cert, chain, errors) => true; // TLS005
