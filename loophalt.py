@@ -110,6 +110,8 @@ VERSION = "1.4.0"
 # catch blocks are now reported and caches need rescanning.
 # v29: CRY007 now checks PHP files (issue #589), so previously silent
 # password_hash() calls with a low cost are now reported.
+# v29: HDR001 now checks Ruby files, so previously silent Rails
+# entrypoints are now reported and caches need rescanning.
 CACHE_VERSION = 29
 
 # Home of the rule docs: the README rules table carries one named anchor
@@ -10113,6 +10115,50 @@ def rule_HDR001(ctx):
                     "X-Frame-Options and X-Content-Type-Options — or "
                     "use the NWebsec.AspNetCore.Middleware package."))
                 break
+    elif ctx.lang == "rb":
+        # A Rails entrypoint (config.ru running the app, or
+        # config/application.rb defining it) with no security-header
+        # protection anywhere in the file fires once, at the
+        # entrypoint line (issue #356). Rails sets none of the
+        # baseline headers by default. The secure_headers gem, a
+        # default_headers config, force_ssl (HSTS), or middleware
+        # setting a baseline header name counts as protection — the
+        # shared marker regex already sees the header names.
+        if not re.search(r"Rails\.application\b|Rails::Application\b",
+                         text):
+            return out
+        if not _is_app_entrypoint(
+                ctx, r"run\s+Rails\.application\b|"
+                r"class\s+\w+\s*<\s*Rails::Application\b"):
+            return out
+        if _gated_search(
+                r"(?i)(SecureHeaders|secure_headers|"
+                r"action_dispatch\.default_headers|force_ssl\s*=\s*true)",
+                text):
+            return out
+        entry_re = re.compile(
+            r"run\s+Rails\.application\b|"
+            r"class\s+\w+\s*<\s*Rails::Application\b|"
+            r"Rails\.application\b")
+        for i, line in enumerate(ctx.lines, 1):
+            if entry_re.search(line):
+                out.append(ctx.hit(
+                    "HDR001", "medium",
+                    "No security headers configured (Rails)", i,
+                    "No secure_headers gem, action_dispatch default "
+                    "headers, force_ssl, or middleware setting "
+                    "Content-Security-Policy / X-Frame-Options / "
+                    "X-Content-Type-Options / HSTS anywhere in the "
+                    "file — the Rails app misses the baseline browser "
+                    "protections against clickjacking and MIME "
+                    "sniffing. Rails sets none of these by default. "
+                    "(Heuristic; only reported for app entrypoints.)",
+                    "Add the secure_headers gem, set "
+                    "config.action_dispatch.default_headers and "
+                    "config.force_ssl = true, or add middleware "
+                    "setting CSP, X-Frame-Options, "
+                    "X-Content-Type-Options and HSTS."))
+                break
     return out
 
 
@@ -12799,7 +12845,7 @@ RULES = [
     ("CRY005", ("js", "py", "php", "go"), rule_CRY005),
     ("LOG001", ("js", "py", "go", "php", "rb"), rule_LOG001),
     ("LDAP001", ("js", "py", "php", "rb"), rule_LDAP001),
-    ("HDR001", ("js", "py", "go", "php", "cs"), rule_HDR001),
+    ("HDR001", ("js", "py", "go", "php", "cs", "rb"), rule_HDR001),
     ("SSTI001", ("js", "py", "go", "php"), rule_SSTI001),
     ("COOKIE001", ("js", "py", "php"), rule_COOKIE001),
     ("RAND004", ("php",), rule_RAND004),

@@ -241,3 +241,11 @@ end
 
 # Localhost-only WEBrick binds stay silent (BIND001).
 WEBrick::HTTPServer.new(:Port => 8080, :Host => '127.0.0.1')
+
+# --- Issue #356: Rails app with security headers configured (HDR001-safe) ---
+# force_ssl (HSTS) plus default headers silence the rule.
+config.force_ssl = true
+config.action_dispatch.default_headers = {
+  'X-Frame-Options' => 'SAMEORIGIN',
+  'X-Content-Type-Options' => 'nosniff'
+}
