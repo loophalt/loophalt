@@ -14644,7 +14644,7 @@ def print_annotations(findings, min_sev="medium"):
 # ---------------------------------------------------------------------------
 
 def write_json(findings, out_path, ignored=0, cached=0, skipped=0,
-               rule_errors=0, files_scanned=0):
+               rule_errors=0, files_scanned=0, baseline_hidden=0):
     """Write findings and scan counters, including summary.files_scanned.
 
     files_scanned is the scanner's admitted-file count: it excludes
@@ -14667,6 +14667,7 @@ def write_json(findings, out_path, ignored=0, cached=0, skipped=0,
     data["summary"]["skipped"] = skipped
     data["summary"]["rule_errors"] = rule_errors
     data["summary"]["files_scanned"] = files_scanned
+    data["summary"]["baseline_hidden"] = baseline_hidden
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     return out_path
@@ -16123,6 +16124,7 @@ def main(argv=None):
         print(f"Baseline written: {args.write_baseline} "
               f"({len(findings)} findings recorded)")
         return 0
+    baseline_hidden = 0
     if args.baseline:
         try:
             known = load_baseline(args.baseline)
@@ -16136,13 +16138,17 @@ def main(argv=None):
             print(f"loophalt: cannot read baseline: {exc}",
                   file=sys.stderr)
             return 2
+        before = len(findings)
         findings = [f for f in findings
                     if not _baseline_covers(f, known, baseline_root)]
+        baseline_hidden = before - len(findings)
 
     if args.format == "annotations" or args.annotations:
         print_annotations(findings, args.severity)
     else:
         print_report(findings, color, args.severity)
+    if baseline_hidden:
+        print(color.dim(f"{baseline_hidden} finding(s) hidden by baseline"))
     if ignored:
         print(color.dim(f"{ignored} file(s) skipped by .loophaltignore"))
     if skipped:
@@ -16157,7 +16163,8 @@ def main(argv=None):
                 lambda: write_json(findings, args.json_out, ignored,
                                    cached=cached, skipped=skipped,
                                    rule_errors=len(_rule_errors),
-                                   files_scanned=stats.get("scanned", 0)),
+                                   files_scanned=stats.get("scanned", 0),
+                                   baseline_hidden=baseline_hidden),
                 args.json_out, "JSON report"):
             return 2
     if args.sarif_out:

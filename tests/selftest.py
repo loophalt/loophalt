@@ -3430,6 +3430,62 @@ class TestFixtures(unittest.TestCase):
                         [f["rule_id"] for f in data["findings"]], [rule],
                         f"{name} was not scanned as expected")
 
+    def test_baseline_hidden_findings_are_counted(self):
+        """Issue #579: a suppressed finding must not vanish silently.
+
+        With `--baseline` the console said "No loophalts found" and the JSON
+        summary was all zeros, so a clean scan and a scan whose findings were
+        all known were indistinguishable.
+        """
+        vuln = 'import os\nos.system(input("a"))\n'
+        with tempfile.TemporaryDirectory() as d:
+            target = os.path.join(d, "a.py")
+            with open(target, "w") as fh:
+                fh.write(vuln)
+            base = os.path.join(d, "base.json")
+            proc = subprocess.run(
+                [sys.executable, SCANNER, "scan", target,
+                 "--write-baseline", base, "--no-color"],
+                capture_output=True, text=True, cwd=ROOT)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
+            out = os.path.join(d, "out.json")
+            proc = subprocess.run(
+                [sys.executable, SCANNER, "scan", target,
+                 "--baseline", base, "--json", out, "--no-color"],
+                capture_output=True, text=True, cwd=ROOT)
+            with open(out, encoding="utf-8") as fh:
+                data = json.load(fh)
+            self.assertEqual(data["findings"], [])
+            self.assertEqual(data["summary"]["baseline_hidden"], 1,
+                             "the suppressed finding was not counted")
+            self.assertIn("1 finding(s) hidden by baseline", proc.stdout)
+
+    def test_empty_baseline_reports_nothing_hidden(self):
+        """The counterpart: nothing to hide means zero, not a missing key."""
+        with tempfile.TemporaryDirectory() as d:
+            clean = os.path.join(d, "clean.py")
+            with open(clean, "w") as fh:
+                fh.write("x = 1\n")
+            base = os.path.join(d, "base.json")
+            subprocess.run(
+                [sys.executable, SCANNER, "scan", clean,
+                 "--write-baseline", base, "--no-color"],
+                capture_output=True, text=True, cwd=ROOT)
+            target = os.path.join(d, "a.py")
+            with open(target, "w") as fh:
+                fh.write('import os\nos.system(input("a"))\n')
+            out = os.path.join(d, "out.json")
+            proc = subprocess.run(
+                [sys.executable, SCANNER, "scan", target,
+                 "--baseline", base, "--json", out, "--no-color"],
+                capture_output=True, text=True, cwd=ROOT)
+            with open(out, encoding="utf-8") as fh:
+                data = json.load(fh)
+            self.assertEqual(len(data["findings"]), 1)
+            self.assertEqual(data["summary"]["baseline_hidden"], 0)
+            self.assertNotIn("hidden by baseline", proc.stdout)
+
     def test_no_rule_metadata_leaks_a_format_placeholder(self):
         """Issue #581: the catalogue paths must not show `{name}`-style text.
 
