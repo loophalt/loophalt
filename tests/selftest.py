@@ -337,7 +337,7 @@ EXPECTED = {
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "CRY001", "CRY002", "CRY006",
-                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001"},
+                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "CORS001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005"},
 }
 
@@ -380,6 +380,7 @@ PINNED_MATRIX = {
     ("CMD007", "rs"), ("CMP001", "go"), ("CMP001", "js"), ("CMP001", "php"),
     ("CMP001", "py"), ("COOKIE001", "js"), ("COOKIE001", "php"), ("COOKIE001", "py"),
     ("CORS001", "go"), ("CORS001", "js"), ("CORS001", "php"), ("CORS001", "py"),
+    ("CORS001", "rs"),
     ("CORS002", "go"), ("CORS002", "js"), ("CORS002", "php"), ("CORS002", "py"),
     ("CRLF001", "js"), ("CRLF001", "php"), ("CRLF001", "py"), ("CRLF001", "rb"),
     ("CRLF002", "php"),
@@ -8967,12 +8968,13 @@ class TestCache(unittest.TestCase):
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 30,
-                         "CACHE_VERSION must be 30 after the CSRF001 PHP port "
-                         "(issue #165) landed on top of the CRY007 PHP port "
-                         "(issue #589), the EXC001 C# port (issue #592), "
-                         "CRLF002 (issue #486), the HDR001 C# port "
-                         "(issue #467) and the EXC001 Go port (#361)")
+        self.assertEqual(loophalt.CACHE_VERSION, 31,
+                         "CACHE_VERSION must be 31 after the CORS001 Rust port "
+                         "(issue #570) landed on top of the CSRF001 PHP port "
+                         "(issue #165), CRY007 PHP port (issue #589), "
+                         "EXC001 C# port (issue #592), CRLF002 (issue #486), "
+                         "the HDR001 C# port (issue #467) and the EXC001 Go "
+                         "port (#361)")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.

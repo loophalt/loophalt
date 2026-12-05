@@ -109,3 +109,7 @@ fn read_stdin_path() {
 }
 
 fn with_lifetime(_: &'static str) { let p = std::env::args().nth(1).unwrap(); let _d = fs::read(p).unwrap(); } // PATH001 (lifetime)
+
+fn permissive_cors() {
+    let _app = App::new().wrap(Cors::permissive()); // CORS001
+}

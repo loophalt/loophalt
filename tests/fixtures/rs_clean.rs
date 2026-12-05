@@ -68,3 +68,7 @@ fn main() {
     // Command::new("sh") with user input is dangerous — see the docs.
     // env::args() input is validated upstream.
 }
+
+fn explicit_cors() {
+    let _cors = CorsLayer::new().allow_origin("https://app.example.com"); // CORS001-safe
+}
