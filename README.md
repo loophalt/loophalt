@@ -452,7 +452,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-cmd005"></a>CMD005 | critical | Ruby `system`/backticks/`exec`/`Open3` with interpolated or tainted command (critical) or dynamic command of unknown origin (high) |
 | <a name="rule-cmd006"></a>CMD006 | critical | C# `Process.Start` / `ProcessStartInfo` with user-controlled input, especially `cmd.exe /c` / `powershell` (critical for a shell, high for a tainted argument) |
 | <a name="rule-cmd007"></a>CMD007 | critical | Rust `Command::new("sh").arg("-c", …)` with tainted input (critical) / tainted program or argument (high) |
-| <a name="rule-path001"></a>PATH001 | high | File operation on user-influenced path (JS/TS, Python `open()` / Flask `send_file` / `send_from_directory`, Go, PHP, Ruby `File.read`/`File.open`/`IO.read`/`send_file`, Rust `fs::read`/`File::open`) |
+| <a name="rule-path001"></a>PATH001 | high | File operation on user-influenced path (JS/TS, Python `open()` / Flask `send_file` / `send_from_directory`, Go, PHP, Ruby `File.read`/`File.open`/`IO.read`/`send_file`, Rust `fs::read`/`File::open`, C# `File.*`/`FileStream`) |
 | <a name="rule-path002"></a>PATH002 | medium | `..` traversal combined with user input |
 | <a name="rule-path003"></a>PATH003 | high | Predictable temp file name via `tempfile.mktemp()` (Python) |
 | <a name="rule-rand001"></a>RAND001 | medium | `Math.random()` for tokens/secrets (JS) |
