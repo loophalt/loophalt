@@ -334,7 +334,7 @@ EXPECTED = {
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001"},
+                   "CRY005", "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001"},
@@ -356,7 +356,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-05 against current main (305 of 318 supported pairs).
+# 2026-12-05 against current main (306 of 319 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -389,7 +389,7 @@ PINNED_MATRIX = {
     ("CRY002", "rb"), ("CRY002", "rs"), ("CRY003", "cs"), ("CRY003", "go"),
     ("CRY003", "js"), ("CRY003", "php"), ("CRY003", "py"), ("CRY004", "go"),
     ("CRY004", "js"), ("CRY004", "php"), ("CRY004", "py"), ("CRY005", "go"),
-    ("CRY005", "js"), ("CRY005", "php"), ("CRY005", "py"), ("CRY006", "cs"),
+    ("CRY005", "cs"), ("CRY005", "js"), ("CRY005", "php"), ("CRY005", "py"), ("CRY006", "cs"),
     ("CRY006", "go"), ("CRY006", "js"), ("CRY006", "php"), ("CRY006", "py"),
     ("CRY006", "rb"), ("CRY006", "rs"), ("CRY007", "cs"), ("CRY007", "js"),
     ("CRY007", "php"), ("CRY007", "py"), ("CSRF001", "go"), ("CSRF001", "js"),
@@ -662,6 +662,40 @@ class TestFixtures(unittest.TestCase):
                     f"{name}: clean fixture produced findings: "
                     f"{[(f['rule_id'], f['line']) for f in findings]}")
                 self.assertEqual(code, 0, f"{name}: exit code should be 0")
+
+    def test_cry005_cs(self):
+        """Issue #566: CRY005 ports to C# — CipherMode.ECB and a zero
+        IV (new byte[N] / new byte[] { 0, ... } assigned to .IV) fire
+        CRY005 (medium); CBC with a random IV and AES-GCM with a random
+        nonce stay silent."""
+        vuln = ("using System.Security.Cryptography;\n"
+                "var aes = Aes.Create();\n"
+                "aes.Mode = CipherMode.ECB;\n"
+                "aes.IV = new byte[16];\n"
+                "var aes2 = Aes.Create();\n"
+                "aes2.IV = new byte[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };\n")
+        found = [f for f in self._scan_source(vuln, ".cs")
+                 if f["rule_id"] == "CRY005"]
+        self.assertEqual([f["line"] for f in found], [3, 4, 6])
+        self.assertEqual({f["severity"] for f in found}, {"medium"})
+        clean = ("using System.Security.Cryptography;\n"
+                 "var aesSafe = Aes.Create();\n"
+                 "aesSafe.Mode = CipherMode.CBC;\n"
+                 "var safeIv = new byte[16];\n"
+                 "RandomNumberGenerator.Fill(safeIv);\n"
+                 "aesSafe.IV = safeIv;\n"
+                 "var gcmKey = new byte[32];\n"
+                 "RandomNumberGenerator.Fill(gcmKey);\n"
+                 "var nonce = new byte[12];\n"
+                 "RandomNumberGenerator.Fill(nonce);\n"
+                 "var gcm = new AesGcm(gcmKey);\n"
+                 "var plaintext = Encoding.UTF8.GetBytes(\"hello\");\n"
+                 "var ciphertext = new byte[plaintext.Length];\n"
+                 "var tag = new byte[16];\n"
+                 "gcm.Encrypt(nonce, plaintext, ciphertext, tag);\n")
+        found = [f for f in self._scan_source(clean, ".cs")
+                 if f["rule_id"] == "CRY005"]
+        self.assertEqual(found, [])
 
     def test_ruby_jwt002_each_vulnerable_call(self):
         _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
@@ -8962,17 +8996,19 @@ class TestCache(unittest.TestCase):
         added for PHP mail() header injection (issue #486), and to 28
         when EXC001 was ported to C# (issue #592), and to 29 when
         CRY007 was ported to PHP (issue #589), and to 30 when
-        CSRF001 was ported to PHP (issue #165); the
+        CSRF001 was ported to PHP (issue #165), and to 31 when
+        CRY005 was ported to C# (issue #566); the
         version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 30,
-                         "CACHE_VERSION must be 30 after the CSRF001 PHP port "
-                         "(issue #165) landed on top of the CRY007 PHP port "
-                         "(issue #589), the EXC001 C# port (issue #592), "
-                         "CRLF002 (issue #486), the HDR001 C# port "
-                         "(issue #467) and the EXC001 Go port (#361)")
+        self.assertEqual(loophalt.CACHE_VERSION, 31,
+                         "CACHE_VERSION must be 31 after the CRY005 C# port "
+                         "(issue #566) landed on top of the CSRF001 PHP port "
+                         "(issue #165), the CRY007 PHP port (issue #589), "
+                         "the EXC001 C# port (issue #592), CRLF002 "
+                         "(issue #486), the HDR001 C# port (issue #467) "
+                         "and the EXC001 Go port (#361)")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.

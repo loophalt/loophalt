@@ -37,6 +37,23 @@ public class Clean
 
         var sha = SHA256.Create().ComputeHash(Encoding.UTF8.GetBytes("static-pepper"));
         var strongHash = BCrypt.Net.BCrypt.HashPassword(password, 12); // CRY007-safe: recommended cost
+
+        // CRY005-safe (issue #566): CBC with a random IV, and AES-GCM
+        // with a random nonce — no ECB mode, no zero IV.
+        var aesSafe = Aes.Create();
+        aesSafe.Mode = CipherMode.CBC;
+        var safeIv = new byte[16];
+        RandomNumberGenerator.Fill(safeIv);
+        aesSafe.IV = safeIv;
+        var gcmKey = new byte[32];
+        RandomNumberGenerator.Fill(gcmKey);
+        var nonce = new byte[12];
+        RandomNumberGenerator.Fill(nonce);
+        var gcm = new AesGcm(gcmKey);
+        var plaintext = Encoding.UTF8.GetBytes("hello");
+        var ciphertext = new byte[plaintext.Length];
+        var tag = new byte[16];
+        gcm.Encrypt(nonce, plaintext, ciphertext, tag);
         var checksum = MD5.Create().ComputeHash(File.ReadAllBytes("logo.png"));
 
         var stream = Request.Body;

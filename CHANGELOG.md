@@ -13,6 +13,12 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   `VerifyCsrfToken` or Laravel `@csrf` stay silent. `scan --rules`
   now lists CSRF001 with `php`; `CACHE_VERSION` 30.
 
+- **CRY005 ported to C# (fixes #566)** — `CipherMode.ECB` and a zero
+  IV (`.IV = new byte[16]` / `new byte[] { 0, ... }`) now fire CRY005
+  (medium, CWE-327). CBC with a random IV and AES-GCM with a random
+  nonce stay silent. C# fixtures extended and covered by selftest;
+  `scan --rules` lists CRY005 with `cs`; `CACHE_VERSION` 31.
+
 - **HDR001 ported to C# (fixes #467)** — a minimal-API ASP.NET Core
   app (`WebApplication.CreateBuilder` / `Create` / `new
   WebApplicationBuilder` plus `app.Run` / `RunAsync`) with no
