@@ -231,3 +231,11 @@ import argon2
 
 strong_hash = bcrypt.hashpw(pw_bytes, bcrypt.gensalt(rounds=12))  # CRY007-safe: recommended cost
 strong_ph = argon2.PasswordHasher(time_cost=3, memory_cost=65536)  # CRY007-safe: at/above OWASP minimums
+
+# --- Issue #571: SEC007 safe counterparts (must stay silent) ---
+import requests
+
+headers = {"Authorization": "Bearer " + api_token}
+requests.get("https://api.example.com/data", headers=headers, timeout=10)  # SEC007-safe: credential in header, not URL
+requests.get("https://api.example.com/data?page=2", timeout=10)  # SEC007-safe: non-sensitive query param
+requests.post("https://api.example.com/login", data={"password": pw}, timeout=10)  # SEC007-safe: credential in POST body

@@ -11797,6 +11797,106 @@ def rule_SEC006(ctx):
         exclude=exclude)
 
 
+# Query-string parameter names that carry a credential. A URL such as
+# https://api.example.com/data?api_key=<value> puts the credential in
+# server access logs, browser history, Referer headers and shared links
+# (CWE-598). The name set is _LOG_SENSITIVE plus the SEC001 key/token
+# variants, anchored to a `?`/`&` and a `=` so `?page=` / `?q=` stay
+# silent.
+_SEC007_PARAM = re.compile(  # loophalt: skip=SEC005
+    r"(?i)[?&](password|passwd|pwd|token|secret|api[_-]?key|apikey|"
+    r"api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?key|"
+    r"client[_-]?secret|authorization|credential|private[_-]?key)=")
+
+# Outbound HTTP client calls (the SSRF001 sink shapes, py + js only
+# for the first version — go/php/cs/rb/rs are follow-ups, issue #571).
+# The legacy `request(` shape is left out: its SSRF001 pattern only
+# matches when the URL literal starts with http, which the param
+# check below does not need.
+_SEC007_SINKS = {
+    "py": [r"requests\.(get|post|put|delete|request)\s*\(",
+           r"httpx\.(get|post|put|delete|request|stream)\s*\(",
+           r"urllib\.request\.urlopen\s*\("],
+    "js": [r"(?<![\w.])fetch\s*\(",
+           r"axios\.(get|post|request)\s*\(",
+           r"(?<![\w.])https?\.(get|request)\s*\("],
+}
+
+
+def _sec007_url_expr(lines, sink_lineno, sink_prefix, url_arg):
+    """URL expression behind a client call's first argument.
+
+    A literal / concatenated / interpolated URL is returned as-is. A
+    bare variable is resolved to its most recent assignment before the
+    sink line (the sink line's own prefix is checked first, so
+    `url = "..."; requests.get(url)` on one line works), so a URL
+    built in a variable is still caught. Returns None when the
+    argument is not a resolvable URL expression. The backward search
+    is capped at 50 lines: the URL is virtually always built just
+    above the call, and an unbounded scan would be quadratic on
+    files full of client calls.
+    """
+    expr = url_arg.strip()
+    if not expr:
+        return None
+    if _SEC007_PARAM.search(expr):
+        return expr
+    m = re.fullmatch(r"[A-Za-z_$][\w$.]*", expr)
+    if not m:
+        return None
+    var = m.group(0)
+    assign = re.compile(
+        r"(?:^|[;{])\s*(?:const\s+|let\s+|var\s+)?"
+        + re.escape(var) + r"\s*\+?=(?!=)\s*(.+)$")
+    candidates = [sink_prefix]
+    candidates.extend(reversed(lines[max(0, sink_lineno - 51):
+                                     sink_lineno - 1]))
+    for line in candidates:
+        am = assign.search(line)
+        if am:
+            return am.group(1)
+    return None
+
+
+def rule_SEC007(ctx):
+    """Credential sent in a URL query string (fixes #571)."""
+    if ctx.lang not in _SEC007_SINKS:
+        return []
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        for pat in _SEC007_SINKS[ctx.lang]:
+            m = re.search(pat, line)
+            if not m:
+                continue
+            fname = re.sub(r"\s*\($", "", m.group(0))
+            args = call_args(line, re.escape(fname), lang=ctx.lang)
+            if args is None:
+                continue
+            parts = _split_top_level_args(args)
+            if not parts:
+                continue
+            url_expr = _sec007_url_expr(
+                ctx.lines, i, line[:m.start()], parts[0])
+            if url_expr is None:
+                continue
+            pm = _SEC007_PARAM.search(url_expr)
+            if not pm:
+                continue
+            taint_var, taint_src = ctx.flow(args, i)
+            out.append(ctx.hit(
+                "SEC007", "medium",
+                f"Credential in URL query string (?{pm.group(1)}=)", i,
+                "URLs are copied into server access logs, browser "
+                "history, Referer headers and shared links — a "
+                "credential in the query string is exposed to anyone "
+                "who can read those.",
+                "Move the credential out of the URL: send it in an "
+                "Authorization header (or a POST body) instead.",
+                taint=_taint_note(taint_var, taint_src, fname + "()")))
+            break
+    return out
+
+
 def rule_PERM001(ctx):
     """World-writable file permissions (0777 / 0666)."""
     pats = {
@@ -12805,7 +12905,7 @@ def rule_EXTRACT001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 116 rules
+# Rule registry — 117 rules
 
 # ---------------------------------------------------------------------------
 
@@ -12898,6 +12998,7 @@ RULES = [
     ("MASS001", ("rb",), rule_MASS001),
     ("DISP001", ("rb", "php"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_SEC006),
+    ("SEC007", ("py", "js"), rule_SEC007),
     ("PERM001", ("js", "py", "go", "php", "rb", "rs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb"), rule_SSH001),
@@ -12947,6 +13048,7 @@ RULE_CWE = {
     # Secrets / hardcoded credentials (CWE-798); private keys (CWE-321).
     "SEC001": "CWE-798", "SEC002": "CWE-798", "SEC003": "CWE-321",
     "SEC004": "CWE-798", "SEC005": "CWE-798", "SEC006": "CWE-798",
+    "SEC007": "CWE-598",
     # World-writable permissions (CWE-732); all-interfaces bind
     # (CWE-200); SSH host-key verification off (CWE-295); HTTP call
     # with no timeout (CWE-400); swallowed exception (CWE-703).
@@ -13091,6 +13193,7 @@ _CWE_NAMES = {
     "CWE-489": "Active Debug Code",
     "CWE-502": "Deserialization of Untrusted Data",
     "CWE-532": "Insertion of Sensitive Information into Log File",
+    "CWE-598": "Use of GET Request Method With Sensitive Query Strings",
     "CWE-601": "URL Redirection to Untrusted Site ('Open Redirect')",
     "CWE-611": "Improper Restriction of XML External Entity Reference",
     "CWE-614": "Sensitive Cookie in HTTPS Session Without 'Secure' "
@@ -13382,6 +13485,7 @@ CATALOGUE_TEXT = {
     "CMD004": {"title": "Command injection via a PHP shell function"},
     "CMD006": {"title": "Shell invocation via a C# process API"},
     "CRY007": {"title": "Weak bcrypt/argon2 cost factor"},
+    "SEC007": {"title": "Credential in URL query string"},
     "EVAL001": {
         "title": "eval()/exec() with dynamic input",
         "why": "Evaluating attacker-controlled strings runs them as code in "
@@ -13412,7 +13516,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 116 rules, fired or not) stays fast. Returns {} when the file
+    all 117 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META

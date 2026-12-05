@@ -168,3 +168,9 @@ const strongSalt = bcrypt.genSalt(12); // CRY007-safe: recommended cost
 const fsMod = require('fs'); // EVAL008-safe: literal module name
 const cfgMod = require('./config.js'); // EVAL008-safe: literal module name
 const cfgDyn = import('./config.js'); // EVAL008-safe: literal module name
+
+// --- Issue #571: SEC007 safe counterparts (must stay silent) ---
+const authHeaders = { Authorization: "Bearer " + authToken };
+fetch("https://api.example.com/v1/items", { headers: authHeaders }); // SEC007-safe: credential in header, not URL
+fetch("https://api.example.com/v1/items?page=2"); // SEC007-safe: non-sensitive query param
+fetch("https://api.example.com/v1/items", { method: "POST", body: JSON.stringify({ password: pw }) }); // SEC007-safe: credential in POST body

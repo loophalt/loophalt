@@ -287,7 +287,7 @@ EXPECTED = {
                    "REDOS001", "REDOS002", "LOG001", "ZIP001", "TLS002", "CRY001", "CRY005",
                    "LDAP001", "CSRF001", "HDR001", "DESER001", "DBG001",
                    "CRY002", "CRY003", "SEC003", "SEC004", "XPATH001", "CRY006", "EVAL005",
-                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "EVAL008"},
+                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "SEC007", "EVAL008"},
     "ts_vuln.ts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.mts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.cts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
@@ -298,7 +298,7 @@ EXPECTED = {
                    "CSRF001", "UPL001", "REDOS001", "REDOS002", "JWT002", "TLS002",
                    "CRY005", "LOG001", "LDAP001", "HDR001", "XSS006",
                    "CRY003", "CRY004", "XPATH001", "CRY006", "EXTRACT001", "SSH001", "ASSERT001",
-                   "CLEAR001", "CRY007", "EXC001"},
+                   "CLEAR001", "CRY007", "SEC007", "EXC001"},
     "py_suppress_next.py": {"EVAL001", "SEC001"},
     "mktemp_vuln.py": {"PATH003"},
     "tf_vuln.tf": {"TF001", "TF002", "TF003", "TF004"},
@@ -356,7 +356,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-05 against current main (305 of 318 supported pairs).
+# 2026-12-05 against current main (308 of 321 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -430,6 +430,7 @@ PINNED_MATRIX = {
     ("SEC005", "py"), ("SEC005", "rb"), ("SEC005", "rs"),
     ("SEC006", "cs"), ("SEC006", "go"), ("SEC006", "js"), ("SEC006", "php"),
     ("SEC006", "py"), ("SEC006", "rb"), ("SEC006", "rs"),
+    ("SEC007", "js"), ("SEC007", "py"),
     ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
     ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSH001", "py"),
     ("SSRF001", "go"), ("SSRF001", "js"), ("SSRF001", "php"), ("SSRF001", "py"),
@@ -1241,8 +1242,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 116, "SARIF should list all 116 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 116,
+        self.assertEqual(len(rules), 117, "SARIF should list all 117 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 117,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -1276,13 +1277,15 @@ class TestFixtures(unittest.TestCase):
         with workflow-command escaping, and exit code unchanged."""
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"))
         self.assertEqual(code, 1)
-        # 74 = 72 before the SEC006 fixture line (issue #585) plus the two
-        # findings that line adds: SEC006 (critical) and SEC005 (medium).
-        self.assertEqual(len(lines), 74)
+        # 79 = 74 before the SEC007 fixture block (issue #571) plus the
+        # five findings that block adds: SEC001 (high) on the api_key
+        # assignment, SSRF001 (high) on the tainted-URL line, and three
+        # SEC007 (medium) findings.
+        self.assertEqual(len(lines), 79)
         errors = [l for l in lines if l.startswith("::error ")]
         warnings = [l for l in lines if l.startswith("::warning ")]
-        self.assertEqual(len(errors), 49)
-        self.assertEqual(len(warnings), 25)
+        self.assertEqual(len(errors), 51)
+        self.assertEqual(len(warnings), 28)
         for line in lines:
             self.assertRegex(
                 line,
@@ -1315,9 +1318,12 @@ class TestFixtures(unittest.TestCase):
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"),
                                        "--severity", "high")
         self.assertEqual(code, 1)
-        # 49: the SEC006 fixture line adds one critical finding; its SEC005
-        # companion is medium and is filtered out here.
-        self.assertEqual(len(lines), 49)
+        # 51: the SEC006 fixture line adds one critical finding; its SEC005
+        # companion is medium and is filtered out here. The SEC007 block
+        # adds two more high findings (SEC001 on the api_key assignment,
+        # SSRF001 on the tainted-URL line); its SEC007 findings are
+        # medium and are filtered out here.
+        self.assertEqual(len(lines), 51)
         self.assertFalse(any(l.startswith("::warning ") for l in lines))
 
     def test_severity_filters_whole_run(self):
@@ -1474,12 +1480,12 @@ class TestFixtures(unittest.TestCase):
                     validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 116 rules with full        descriptions and help links (issue #7)."""
+        """A clean scan (0 results) still lists all 117 rules with full        descriptions and help links (issue #7)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
         self.assertEqual(code, 0)
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
-        self.assertEqual(len(rules), 116)
+        self.assertEqual(len(rules), 117)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -1843,7 +1849,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("116 rules total", proc.stdout)
+        self.assertIn("117 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2054,8 +2060,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 116,
-                         "--rules should list 116 rule IDs")
+        self.assertEqual(len(ids), 117,
+                         "--rules should list 117 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -5546,6 +5552,89 @@ class TestFixtures(unittest.TestCase):
                 self.assertNotIn(
                     "CRY007", [f.rule_id for f in findings],
                     f"{suffix}: CRY007 fired on a safe cost")
+            finally:
+                os.unlink(path)
+
+    def test_sec007_credential_in_url_query(self):
+        """SEC007 (fixes #571): a credential in a URL query string
+        fires — the variable, taint and literal shapes — while the
+        same credential in an Authorization header, a non-sensitive
+        query parameter or a POST body stays silent. The message
+        names the query parameter found."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        cases = {
+            ".py": ("import requests\n"
+                    "api_key = \"sk-live-9f2c4a7d1e5b8a3c\"\n"
+                    "url = \"https://api.example.com/data?api_key=\" + api_key\n"
+                    "requests.get(url, timeout=10)\n"
+                    "token = request.args.get(\"token\")\n"
+                    "requests.get(\"https://api.example.com/data?token=\" + token, timeout=10)\n"
+                    "requests.get(\"https://api.example.com/data?password=hunter2\", timeout=10)\n"
+                    "requests.get(\"https://api.example.com/data?api_key=\" + api_key, timeout=10)\n",
+                    {("SEC007", 4, "medium"), ("SEC007", 6, "medium"),
+                     ("SEC007", 7, "medium"), ("SEC007", 8, "medium")}),
+            ".js": ("const apiKey = \"sk-live-9f2c4a7d1e5b8a3c\";\n"
+                    "const keyUrl = \"https://api.example.com/data?api_key=\" + apiKey;\n"
+                    "fetch(keyUrl);\n"
+                    "const token = req.query.token;\n"
+                    "fetch(\"https://api.example.com/data?token=\" + token);\n"
+                    "await axios.get(`https://api.example.com/data?secret=${secret}`);\n"
+                    "fetch(\"https://api.example.com/data?password=hunter2\");\n",
+                    {("SEC007", 3, "medium"), ("SEC007", 5, "medium"),
+                     ("SEC007", 6, "medium"), ("SEC007", 7, "medium")}),
+        }
+        for suffix, (src, expected) in cases.items():
+            with tempfile.NamedTemporaryFile(
+                    suffix=suffix, mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                findings = loophalt.scan_file(path)
+                got = {(f.rule_id, f.line, f.severity) for f in findings
+                       if f.rule_id == "SEC007"}
+                self.assertEqual(
+                    got, expected,
+                    f"{suffix}: SEC007 mismatch (got {sorted(got)})")
+            finally:
+                os.unlink(path)
+        # The message names the query parameter found (issue #571 acceptance).
+        with tempfile.NamedTemporaryFile(
+                suffix=".py", mode="w", delete=False) as tmp:
+            tmp.write("import requests\n"
+                      "url = \"https://api.example.com/data?api_key=\" + api_key\n"
+                      "requests.get(url, timeout=10)\n")
+            path = tmp.name
+        try:
+            findings = loophalt.scan_file(path)
+            sec007 = [f for f in findings if f.rule_id == "SEC007"]
+            self.assertEqual(len(sec007), 1)
+            self.assertEqual(
+                sec007[0].title,
+                "Credential in URL query string (?api_key=)")
+        finally:
+            os.unlink(path)
+        clean = {
+            ".py": ("import requests\n"
+                    "headers = {\"Authorization\": \"Bearer \" + api_token}\n"
+                    "requests.get(\"https://api.example.com/data\", headers=headers, timeout=10)\n"
+                    "requests.get(\"https://api.example.com/data?page=2\", timeout=10)\n"
+                    "requests.post(\"https://api.example.com/login\", data={\"password\": pw}, timeout=10)\n"),
+            ".js": ("const authHeaders = { Authorization: \"Bearer \" + authToken };\n"
+                    "fetch(\"https://api.example.com/data\", { headers: authHeaders });\n"
+                    "fetch(\"https://api.example.com/data?page=2\");\n"
+                    "fetch(\"https://api.example.com/data\", { method: \"POST\", body: JSON.stringify({ password: pw }) });\n"),
+        }
+        for suffix, src in clean.items():
+            with tempfile.NamedTemporaryFile(
+                    suffix=suffix, mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                findings = loophalt.scan_file(path)
+                self.assertNotIn(
+                    "SEC007", [f.rule_id for f in findings],
+                    f"{suffix}: SEC007 fired on a safe credential placement")
             finally:
                 os.unlink(path)
 

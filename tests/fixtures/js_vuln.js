@@ -279,3 +279,12 @@ app.get('/plugin', (req, res) => {
 
 // SEC006: a provider token in a known leaked format
 const leakedProviderToken = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+// --- Issue #571: SEC007 credential in URL query string ---
+const apiKey = "sk-live-9f2c4a7d1e5b8a3c6d0f2a4b6";
+const keyUrl = "https://api.example.com/data?api_key=" + apiKey;
+fetch(keyUrl); // SEC007 (variable: sensitive param in query string)
+
+const token = req.query.token; // tainted
+fetch("https://api.example.com/data?token=" + token); // SEC007 (taint shape)
+fetch("https://api.example.com/data?password=hunter2"); // SEC007 (literal shape)

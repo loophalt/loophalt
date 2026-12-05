@@ -358,3 +358,14 @@ def swallow_errors():
 
 # SEC006: a provider token in a known leaked format
 leaked_provider_token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+# --- Issue #571: SEC007 credential in URL query string ---
+import requests
+
+api_key = "sk-live-9f2c4a7d1e5b8a3c6d0f2a4b6"
+url = "https://api.example.com/data?api_key=" + api_key
+requests.get(url, timeout=10)  # SEC007 (variable: sensitive param in query string)
+
+token = request.args.get("token")  # tainted
+requests.get("https://api.example.com/data?token=" + token, timeout=10)  # SEC007 (taint shape)
+requests.get("https://api.example.com/data?password=hunter2", timeout=10)  # SEC007 (literal shape)

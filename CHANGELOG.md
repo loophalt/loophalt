@@ -54,6 +54,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   (rounds 12) and a non-numeric cost stay silent. Python, JS and C#
   fixtures extended and covered by selftest; `scan --rules` lists
   CRY007 with `js,py,cs`.
+- **SEC007 — credential in a URL query string (fixes #571)** — a new
+  rule (medium, CWE-598) for an API key / token / password sent as a
+  `?name=` / `&name=` query parameter to an outbound HTTP call
+  (`requests.*` / `httpx.*` / `urllib.request.urlopen`, `fetch` /
+  `axios.*` / `https.get|request`): it fires on the literal shape
+  (`?api_key=` in the URL passed to the call), the taint shape (a
+  tainted value concatenated into the query string) and the variable
+  shape (the URL built in a variable, then passed to the call). The
+  same credential in an `Authorization` header, a non-sensitive query
+  parameter (`?page=2`) or a POST body stays silent. Python and JS
+  fixtures extended and covered by selftest; `scan --rules` lists
+  SEC007 with `py,js`.
 - **CRLF002 — PHP mail() header injection (fixes #486)** — a new
   rule (high, CWE-113) for PHP's `mail()`, whose 4th argument
   (`$additional_headers`) is written verbatim into the SMTP message
