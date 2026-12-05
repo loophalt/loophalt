@@ -6164,6 +6164,47 @@ def rule_EVAL004(ctx):
                 taint=_taint_note(taint_var, taint_src, f"{name}()")))
     return out
 
+# EVAL007 — Ruby require / require_relative / load with user-controlled path
+# ---------------------------------------------------------------------------
+
+def rule_EVAL007(ctx):
+    """Ruby require() / require_relative() / load() with a user-controlled path."""
+    out = []
+    # String-literal contents are inert: a call mentioned only inside
+    # one ("require plugin") must not fire, while live #{...}
+    # interpolation inside a string is code and is kept. Comment
+    # stripping comes first, so a commented-out call stays silent.
+    stripped = [_rb_strip_literals(_code_line(l, "rb")) for l in ctx.lines]
+    for i, line in enumerate(ctx.lines, 1):
+        pat = (r"(?:\bKernel\.|(?<![\w.]))"
+               r"(require_relative|require|load)\b")
+        for m, args in _rb_call_args(ctx, i, pat, stripped):
+            name = m.group(1)
+            first = _first_arg(args).strip()
+            if not first:
+                continue
+            # is_string_literal() does not know Ruby #{...}
+            # interpolation, so check it first: require "lib/#{x}" is
+            # dynamic, not a literal. A single-quoted '#{...}' is
+            # literal text, not interpolation.
+            if _rb_interp_present(first):
+                taint_var, taint_src = _rb_interp_flow(ctx, first, i)
+                if not (taint_var or taint_src):
+                    continue
+            elif is_single_string_literal(first):
+                continue  # require "json" — a literal path is not a flow
+            else:
+                taint_var, taint_src = ctx.flow(first, i)
+                if not (taint_var or taint_src):
+                    continue
+            out.append(ctx.hit(
+                "EVAL007", "critical", f"{name}() with user-controlled path", i,
+                f"{name}() loads and executes the file it is given — a "
+                "user-controlled path is arbitrary code execution.",
+                f"Never {name}() a user-controlled path. Resolve it "
+                "against an allowlist of known files instead.",
+                taint=_taint_note(taint_var, taint_src, f"{name}()")))
+    return out
 
 # ---------------------------------------------------------------------------
 # DISP001 — Ruby dynamic dispatch: send / public_send / __send__ /
@@ -12689,7 +12730,7 @@ def rule_EXTRACT001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 116 rules
+# Rule registry — 117 rules
 
 # ---------------------------------------------------------------------------
 
@@ -12736,6 +12777,7 @@ RULES = [
     ("EVAL004", ("rb",), rule_EVAL004),
     ("EVAL005", ("js",), rule_EVAL005),
     ("EVAL006", ("py",), rule_EVAL006),
+    ("EVAL007", ("rb",), rule_EVAL007),
     ("EVAL008", ("js",), rule_EVAL008),
     ("EVAL009", ("php",), rule_EVAL009),
     ("SSRF001", ("js", "py", "go", "php", "rb"), rule_SSRF001),
@@ -12882,7 +12924,7 @@ RULE_CWE = {
     "CRY004": "CWE-329", "CRY005": "CWE-327",
     # Code / eval injection (CWE-95); PHP external variable
     # modification (CWE-473); template injection (CWE-1336).
-    "EVAL001": "CWE-95", "EVAL002": "CWE-95", "EVAL003": "CWE-473", "EVAL004": "CWE-95", "EVAL005": "CWE-95", "EVAL006": "CWE-706", "EVAL008": "CWE-706", "EVAL009": "CWE-94", "SSTI001": "CWE-1336",
+    "EVAL001": "CWE-95", "EVAL002": "CWE-95", "EVAL003": "CWE-473", "EVAL004": "CWE-95", "EVAL005": "CWE-95", "EVAL006": "CWE-706", "EVAL007": "CWE-706", "EVAL008": "CWE-706", "EVAL009": "CWE-94", "SSTI001": "CWE-1336",
     "SSRF001": "CWE-918",
     "AUTH001": "CWE-306",
     "CORS001": "CWE-942", "CORS002": "CWE-942",
@@ -13263,7 +13305,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 116 rules, fired or not) stays fast. Returns {} when the file
+    all 117 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META

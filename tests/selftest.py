@@ -328,7 +328,7 @@ EXPECTED = {
     "v2_vuln.php": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
                     "CMP001", "RAND004", "HDR001"},
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
-    "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
+    "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "EVAL007", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
                      "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY006", "REDOS001", "ZIP001", "LOG001", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007"},
@@ -356,7 +356,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-05 against current main (303 of 316 supported pairs).
+# 2026-12-05 against current main (304 of 317 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -401,7 +401,7 @@ PINNED_MATRIX = {
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
-    ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
+    ("EVAL006", "py"), ("EVAL007", "rb"), ("EVAL008", "js"), ("EVAL009", "php"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
     ("HDR001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
@@ -1240,8 +1240,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 116, "SARIF should list all 116 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 116,
+        self.assertEqual(len(rules), 117, "SARIF should list all 117 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 117,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -1473,12 +1473,12 @@ class TestFixtures(unittest.TestCase):
                     validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 116 rules with full        descriptions and help links (issue #7)."""
+        """A clean scan (0 results) still lists all 117 rules with full        descriptions and help links (issue #7)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
         self.assertEqual(code, 0)
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
-        self.assertEqual(len(rules), 116)
+        self.assertEqual(len(rules), 117)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -1842,7 +1842,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("116 rules total", proc.stdout)
+        self.assertIn("117 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2053,8 +2053,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 116,
-                         "--rules should list 116 rule IDs")
+        self.assertEqual(len(ids), 117,
+                         "--rules should list 117 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -5597,6 +5597,53 @@ class TestFixtures(unittest.TestCase):
                 [f.rule_id for f in findings if f.line == 11], [])
             self.assertEqual(
                 [f.rule_id for f in findings if f.line == 19], [])
+        finally:
+            os.unlink(path)
+
+    def test_eval007_ruby_require_load(self):
+        """EVAL007 (issue #367): Ruby require / require_relative / load
+        with a user-controlled path fires; literal paths, constant
+        interpolation and a literal variable stay silent, as do a sink
+        named inside a string or a comment."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "plugin = params[:plugin]\n"                        # 1
+            "require plugin\n"                                  # 2 EVAL007
+            "require params[:plugin]\n"                          # 3 EVAL007
+            "load \"lib/#{params[:file]}.rb\"\n"               # 4 EVAL007
+            "require_relative \"plugins/#{params[:name]}\"\n"  # 5 EVAL007
+            "require(\"plugins/#{params[:mod]}\")\n"           # 6 EVAL007
+            "Kernel.require params[:plugin]\n"                   # 7 EVAL007
+            "require \"json\"\n"                               # 8 silent
+            "load \"lib/tasks.rake\"\n"                        # 9 silent
+            "require_relative \"lib/helper\"\n"                # 10 silent
+            "PLUGIN = \"json\"\n"                              # 11
+            "require \"plugins/#{PLUGIN}.rb\"\n"               # 12 silent
+            "clean = \"json\"\n"                               # 13
+            "require clean\n"                                   # 14 silent
+            "s = \"require plugin\"\n"                         # 15 silent
+            "# require plugin\n"                                # 16 silent
+            "require 'json'\n"                                  # 17 silent
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".rb", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophalt.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            for ln in (2, 3, 4, 5, 6, 7):
+                self.assertIn(("EVAL007", ln), by_key,
+                              f"EVAL007 line {ln} missing")
+                self.assertEqual(by_key[("EVAL007", ln)].severity, "critical")
+            self.assertIn("plugin", by_key[("EVAL007", 2)].taint)
+            self.assertIn("params", by_key[("EVAL007", 4)].taint)
+            for ln in (8, 9, 10, 12, 14, 15, 16, 17):
+                self.assertNotIn(ln, {f.line for f in findings},
+                                 f"line {ln}: safe counterpart flagged")
+            self.assertEqual(
+                [f.rule_id for f in findings if f.line == 8], [])
         finally:
             os.unlink(path)
 
