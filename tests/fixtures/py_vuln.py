@@ -358,3 +358,8 @@ def swallow_errors():
 
 # SEC006: a provider token in a known leaked format
 leaked_provider_token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+# --- MASS001: mass assignment from raw request data ---
+user = User(**request.form.to_dict())  # MASS001
+profile.update(request.json)  # MASS001
+admin = User.objects.create(**request.POST.dict())  # MASS001
