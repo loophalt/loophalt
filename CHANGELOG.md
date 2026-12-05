@@ -6,6 +6,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **PATH001 ported to C# (fixes #563)** — `File.*` helpers and the
+  `FileStream` constructor with a user-controlled first-argument
+  path now fire PATH001 (high). A fixed literal path, tainted file
+  contents with a fixed path, a sink named only in a comment or a
+  string literal, and a static verbatim path stay silent; live
+  `$"..."` interpolation fires. C# fixtures extended and covered
+  by selftest; `scan --rules` lists PATH001 with `cs`;
+  `CACHE_VERSION` 31.
+
 - **CSRF001 ported to PHP (fixes #165)** — a `$_POST` handler (or a
   `REQUEST_METHOD === "POST"` check) with no CSRF token check anywhere
   in the file now fires CSRF001 (medium), mirroring the Flask branch.
