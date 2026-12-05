@@ -225,6 +225,21 @@ import importlib
 mod_json = importlib.import_module("json")  # EVAL006-safe: literal module name
 mod_os = __import__("os")  # EVAL006-safe: literal module name
 
+
+# --- Issue #308: GQL001 safe forms (must stay silent) ---
+from gql import gql, Client
+
+
+def gql_user_safe(request):
+    uid = request.args.get('uid')
+    query = gql('query ($id: ID!) { user(id: $id) { name } }')
+    return client.execute(query, {"id": uid})  # GQL001-safe: parameterised
+
+
+def gql_user_lit():
+    query = gql('query { user(id: 1) { name } }')
+    return client.execute(query)  # GQL001-safe: literal document
+
 # --- Issue #484: CRY007 safe counterparts (must stay silent) ---
 import bcrypt
 import argon2
