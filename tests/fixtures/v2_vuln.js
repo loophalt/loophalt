@@ -38,3 +38,12 @@ app.post('/frag', (req, res) => {
   el.insertAdjacentHTML('beforeend', req.body.html);
   const obj = v8.deserialize(req.body.payload);
 });
+
+app.use((req, res, next) => {
+  res.setHeader('Strict-Transport-Security', 'max-age=60'); // HDR002
+  res.setHeader('Content-Security-Policy', "default-src 'self' 'unsafe-inline'"); // HDR002
+  res.setHeader('X-Frame-Options', 'ALLOWALL'); // HDR002
+  next();
+});
+
+app.listen(3000);

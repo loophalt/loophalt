@@ -320,14 +320,15 @@ EXPECTED = {
                      "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001"},
     "mail_php.php": {"CRLF002"},
     "mixed_vuln.py": {"SEC003", "SEC004", "SEC005", "PATH002", "CORS001",
-                      "DBG001"},
+                      "DBG001", "HDR002"},
     "v2_vuln.js": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
-                   "CMP001", "REDIR002", "XXE002", "XSS005", "DESER002"},
+                   "CMP001", "REDIR002", "XXE002", "XSS005", "DESER002",
+                   "HDR002", "CSRF001"},
     "v2_vuln.py": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
                    "CMP001", "DESER002"},
     "v2_vuln.php": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
                     "CMP001", "RAND004", "HDR001"},
-    "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
+    "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005", "HDR002"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
                      "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY006", "REDOS001", "ZIP001", "LOG001", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001"},
@@ -356,7 +357,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-05 against current main (305 of 318 supported pairs).
+# 2026-12-05 against current main (309 of 322 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -404,7 +405,8 @@ PINNED_MATRIX = {
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
     ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
-    ("HDR001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
+    ("HDR001", "cs"), ("HDR002", "go"), ("HDR002", "js"), ("HDR002", "py"),
+    ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
     ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
@@ -1241,8 +1243,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 116, "SARIF should list all 116 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 116,
+        self.assertEqual(len(rules), 117, "SARIF should list all 117 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 117,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -1474,12 +1476,12 @@ class TestFixtures(unittest.TestCase):
                     validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 116 rules with full        descriptions and help links (issue #7)."""
+        """A clean scan (0 results) still lists all 117 rules with full        descriptions and help links (issue #7)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
         self.assertEqual(code, 0)
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
-        self.assertEqual(len(rules), 116)
+        self.assertEqual(len(rules), 117)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -1843,7 +1845,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("116 rules total", proc.stdout)
+        self.assertIn("117 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2054,8 +2056,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 116,
-                         "--rules should list 116 rule IDs")
+        self.assertEqual(len(ids), 117,
+                         "--rules should list 117 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -2352,6 +2354,133 @@ class TestFixtures(unittest.TestCase):
             "var app = builder.Build();\n"
             "app.MapGet(\"/\", () => \"Hello World\");\n"), [],
             "ASP.NET app that never starts must stay silent")
+
+
+    def test_issue478_hdr002_weak_header_values(self):
+        """Issue #478: HDR002 — a security header that is set but
+        misconfigured fires (medium): an HSTS max-age below one year
+        (or missing entirely), a CSP containing 'unsafe-inline' /
+        'unsafe-eval', and an X-Frame-Options value other than DENY /
+        SAMEORIGIN. Strong values, a weak value named only in a
+        comment, a dynamic (variable) value, and a file that is not a
+        served app entrypoint stay silent. Same entrypoint gating as
+        HDR001 (js/py/go)."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def hdr002(source, suffix):
+            with tempfile.NamedTemporaryFile(
+                    suffix=suffix, mode="w", delete=False) as tmp:
+                tmp.write(source)
+                path = tmp.name
+            try:
+                return [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "HDR002"]
+            finally:
+                os.unlink(path)
+
+        # The issue's acceptance fixture: exactly two findings, one
+        # per weak header — and HDR001 stays silent, since headers
+        # are present.
+        weak_py = (
+            "from flask import Flask\n\n"
+            "app = Flask(__name__)\n\n\n"
+            "@app.after_request\n"
+            "def headers(resp):\n"
+            "    resp.headers[\"Content-Security-Policy\"] = "
+            "\"default-src 'self' 'unsafe-inline' 'unsafe-eval'\"\n"
+            "    resp.headers[\"Strict-Transport-Security\"] = "
+            "\"max-age=60\"\n"
+            "    return resp\n\n\n"
+            "if __name__ == \"__main__\":\n"
+            "    app.run()\n")
+        hits = hdr002(weak_py, ".py")
+        self.assertEqual(len(hits), 2,
+                         "the issue fixture must fire HDR002 twice")
+        self.assertEqual({h.line for h in hits}, {8, 9},
+                         "HDR002 must report on the weak-header lines")
+        self.assertTrue(all(h.severity == "medium" for h in hits))
+        # Strong values stay silent.
+        strong_py = (
+            "from flask import Flask\n\n"
+            "app = Flask(__name__)\n\n\n"
+            "@app.after_request\n"
+            "def headers(resp):\n"
+            "    resp.headers[\"Content-Security-Policy\"] = "
+            "\"default-src 'self'\"\n"
+            "    resp.headers[\"Strict-Transport-Security\"] = "
+            "\"max-age=31536000; includeSubDomains\"\n"
+            "    resp.headers[\"X-Frame-Options\"] = \"DENY\"\n"
+            "    return resp\n\n\n"
+            "if __name__ == \"__main__\":\n"
+            "    app.run()\n")
+        self.assertEqual(hdr002(strong_py, ".py"), [],
+                         "strong header values must stay silent")
+        # X-Frame-Options: ALLOWALL fires; a missing max-age fires;
+        # a commented-out weak value and a variable value stay silent.
+        self.assertEqual(len(hdr002(
+            "from flask import Flask\n\n"
+            "app = Flask(__name__)\n\n\n"
+            "@app.after_request\n"
+            "def headers(resp):\n"
+            "    resp.headers[\"X-Frame-Options\"] = \"ALLOWALL\"\n"
+            "    resp.headers[\"Strict-Transport-Security\"] = "
+            "\"includeSubDomains\"\n"
+            "    return resp\n\n\n"
+            "if __name__ == \"__main__\":\n"
+            "    app.run()\n", ".py")), 2,
+            "ALLOWALL and a missing max-age must each fire HDR002")
+        self.assertEqual(hdr002(
+            "from flask import Flask\n\n"
+            "app = Flask(__name__)\n\n\n"
+            "@app.after_request\n"
+            "def headers(resp):\n"
+            "    # resp.headers[\"Content-Security-Policy\"] = "
+            "\"default-src 'self' 'unsafe-inline'\"\n"
+            "    resp.headers[\"Strict-Transport-Security\"] = hsts\n"
+            "    return resp\n\n\n"
+            "if __name__ == \"__main__\":\n"
+            "    app.run()\n", ".py"), [],
+            "a commented-out weak value and a variable value must "
+            "stay silent")
+        # Not a served app entrypoint: no app.run() stays silent.
+        self.assertEqual(hdr002(
+            "from flask import Flask\n\n"
+            "app = Flask(__name__)\n\n\n"
+            "@app.after_request\n"
+            "def headers(resp):\n"
+            "    resp.headers[\"Strict-Transport-Security\"] = "
+            "\"max-age=60\"\n"
+            "    return resp\n", ".py"), [],
+            "a Flask file that never runs must stay silent")
+        # JavaScript (Express + listen) and Go (handler registration)
+        # fire the same three checks.
+        self.assertEqual(len(hdr002(
+            "const express = require('express');\n"
+            "const app = express();\n"
+            "app.use((req, res, next) => {\n"
+            "  res.setHeader('Strict-Transport-Security', 'max-age=60');\n"
+            "  res.setHeader('Content-Security-Policy', "
+            "\"default-src 'self' 'unsafe-eval'\");\n"
+            "  res.setHeader('X-Frame-Options', 'SAMEORIGIN');\n"
+            "  next();\n"
+            "});\n"
+            "app.listen(3000);\n", ".js")), 2,
+            "Express app must fire HDR002 for HSTS and CSP, "
+            "not for SAMEORIGIN")
+        self.assertEqual(len(hdr002(
+            "package main\n\n"
+            "import \"net/http\"\n\n"
+            "func secureHeaders(w http.ResponseWriter, r *http.Request) {\n"
+            "\tw.Header().Set(\"Strict-Transport-Security\", "
+            "\"max-age=31536000; includeSubDomains\")\n"
+            "\tw.Header().Set(\"X-Frame-Options\", \"ALLOWALL\")\n"
+            "}\n\n"
+            "func main() {\n"
+            "\thttp.HandleFunc(\"/\", secureHeaders)\n"
+            "}\n", ".go")), 1,
+            "Go app must fire HDR002 for ALLOWALL, not for a "
+            "one-year max-age")
 
     def test_issue368_dos001_unbounded_body_read(self):
         """Issue #368: DOS001 — io.ReadAll / ioutil.ReadAll on a
@@ -9054,13 +9183,14 @@ class TestCache(unittest.TestCase):
         added for PHP mail() header injection (issue #486), and to 28
         when EXC001 was ported to C# (issue #592), and to 29 when
         CRY007 was ported to PHP (issue #589), and to 30 when
-        CSRF001 was ported to PHP (issue #165); the
+        CSRF001 was ported to PHP (issue #165), and to 31 when
+        HDR002 was added for weak security-header values (issue #478); the
         version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 30,
-                         "CACHE_VERSION must be 30 after the CSRF001 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 31,
+                         "CACHE_VERSION must be 31 after HDR002 landed "
                          "(issue #165) landed on top of the CRY007 PHP port "
                          "(issue #589), the EXC001 C# port (issue #592), "
                          "CRLF002 (issue #486), the HDR001 C# port "

@@ -25,4 +25,14 @@ def add_cors(resp):
     return resp
 
 
+@app.after_request
+def headers(resp):
+    resp.headers["Content-Security-Policy"] = "default-src 'self' 'unsafe-inline' 'unsafe-eval'"  # HDR002
+    resp.headers["Strict-Transport-Security"] = "max-age=60"  # HDR002
+    return resp
+
+
 DEBUG = True  # DBG001
+
+if __name__ == "__main__":
+    app.run()
