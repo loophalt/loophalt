@@ -112,7 +112,10 @@ VERSION = "1.4.0"
 # password_hash() calls with a low cost are now reported.
 # v30: CSRF001 now checks PHP files (issue #165), so POST handlers with
 # no CSRF token check are now reported.
-CACHE_VERSION = 30
+# v31: HDR001 now checks Rust files (issue #598), so previously silent
+# axum/actix apps with no security-header middleware are now reported
+# and caches need rescanning.
+CACHE_VERSION = 31
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -10145,6 +10148,62 @@ def rule_HDR001(ctx):
                     "X-Frame-Options and X-Content-Type-Options — or "
                     "use the NWebsec.AspNetCore.Middleware package."))
                 break
+    elif ctx.lang == "rs":
+        # Rust sets none of the baseline headers by default either:
+        # an axum app served via axum::serve, an actix-web app built
+        # with HttpServer::new, or a Router with routes, with no
+        # header-setting middleware anywhere fires once, at the server
+        # setup line (issue #598). tower-http's SetResponseHeaderLayer
+        # / DefaultHeaders, actix-web's DefaultHeaders middleware, or
+        # middleware setting a baseline header counts as protection —
+        # the shared marker regex already sees the header-name
+        # strings, while the layer/middleware names and the http
+        # crate's header constants carry no header name, so they are
+        # checked here.
+        has_serve = re.search(
+            r"axum::serve\s*\(|HttpServer::new\b", text)
+        has_router = re.search(r"Router::new\s*\(", text)
+        if not has_serve and not has_router:
+            return out
+        if not has_serve and not _gated_search(
+                r"\.\s*route\s*\(", text):
+            return out
+        if _gated_search(
+                r"(?i)(SetResponseHeaderLayer|DefaultHeaders|"
+                r"CONTENT_SECURITY_POLICY|X_FRAME_OPTIONS|"
+                r"X_CONTENT_TYPE_OPTIONS|STRICT_TRANSPORT_SECURITY)",
+                text):
+            return out
+        # Report once, at the server setup line (axum::serve /
+        # HttpServer::new); fall back to the Router construction.
+        setup_re = re.compile(r"axum::serve\s*\(|HttpServer::new\b")
+        router_re = re.compile(r"Router::new\s*\(")
+        target = None
+        for i, line in enumerate(ctx.lines, 1):
+            if setup_re.search(line):
+                target = i
+                break
+        if target is None:
+            for i, line in enumerate(ctx.lines, 1):
+                if router_re.search(line):
+                    target = i
+                    break
+        if target is not None:
+            out.append(ctx.hit(
+                "HDR001", "medium",
+                "No security headers configured (Rust axum/actix)", target,
+                "No tower-http SetResponseHeaderLayer / DefaultHeaders, "
+                "actix-web DefaultHeaders middleware, or middleware "
+                "setting Content-Security-Policy / X-Frame-Options / "
+                "X-Content-Type-Options / HSTS anywhere in the file — "
+                "the Rust service misses the baseline browser "
+                "protections against clickjacking and MIME sniffing. "
+                "Axum and actix-web set none of these by default. "
+                "(Heuristic.)",
+                "Add a tower-http SetResponseHeaderLayer (or "
+                "DefaultHeaders) middleware setting CSP, "
+                "X-Frame-Options, X-Content-Type-Options and HSTS — "
+                "or actix-web's DefaultHeaders middleware."))
     return out
 
 
@@ -12876,7 +12935,7 @@ RULES = [
     ("CRY005", ("js", "py", "php", "go"), rule_CRY005),
     ("LOG001", ("js", "py", "go", "php", "rb"), rule_LOG001),
     ("LDAP001", ("js", "py", "php", "rb"), rule_LDAP001),
-    ("HDR001", ("js", "py", "go", "php", "cs"), rule_HDR001),
+    ("HDR001", ("js", "py", "go", "php", "cs", "rs"), rule_HDR001),
     ("SSTI001", ("js", "py", "go", "php", "rb"), rule_SSTI001),
     ("COOKIE001", ("js", "py", "php"), rule_COOKIE001),
     ("RAND004", ("php",), rule_RAND004),

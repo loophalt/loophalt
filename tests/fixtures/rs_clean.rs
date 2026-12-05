@@ -68,3 +68,15 @@ fn main() {
     // Command::new("sh") with user input is dangerous — see the docs.
     // env::args() input is validated upstream.
 }
+
+// HDR001-safe: tower-http SetResponseHeaderLayer sets the baseline headers.
+async fn serve_app() {
+    let app = Router::new()
+        .route("/", get(|| async { "Hello" }))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("default-src 'self'"),
+        ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await.unwrap();
+    axum::serve(listener, app).await.unwrap();
+}

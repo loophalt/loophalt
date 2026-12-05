@@ -337,7 +337,8 @@ EXPECTED = {
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "CRY001", "CRY002", "CRY006",
-                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001"},
+                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001",
+                   "HDR001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005"},
 }
 
@@ -404,7 +405,7 @@ PINNED_MATRIX = {
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
     ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
-    ("HDR001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
+    ("HDR001", "cs"), ("HDR001", "rs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
     ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
@@ -2352,6 +2353,112 @@ class TestFixtures(unittest.TestCase):
             "var app = builder.Build();\n"
             "app.MapGet(\"/\", () => \"Hello World\");\n"), [],
             "ASP.NET app that never starts must stay silent")
+
+    def test_issue598_hdr001_rs(self):
+        """Issue #598: HDR001 ports to Rust — an axum app served via
+        axum::serve, an actix-web app built with HttpServer::new, or
+        a Router with routes, with no security-header middleware
+        anywhere fires HDR001 exactly once, at the server setup line.
+        tower-http's SetResponseHeaderLayer / DefaultHeaders, actix
+        DefaultHeaders, or middleware setting a baseline header
+        (including via the http crate's header constants) silences
+        it, as does a Router with no routes."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def hdr001(source):
+            with tempfile.NamedTemporaryFile(
+                    suffix=".rs", mode="w", delete=False) as tmp:
+                tmp.write(source)
+                path = tmp.name
+            try:
+                return [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "HDR001"]
+            finally:
+                os.unlink(path)
+
+        bare = ("use axum::{Router, routing::get};\n"
+                "async fn serve_app() {\n"
+                "    let app = Router::new().route(\"/\", get(|| async { \"Hello\" }));\n"
+                "    let listener = tokio::net::TcpListener::bind(\"0.0.0.0:3000\").await.unwrap();\n"
+                "    axum::serve(listener, app).await.unwrap();\n"
+                "}\n")
+        hits = hdr001(bare)
+        self.assertEqual(len(hits), 1,
+                         "bare axum app must fire HDR001 exactly once")
+        self.assertEqual(hits[0].line, 5,
+                         "HDR001 must report at the axum::serve line")
+        self.assertEqual(hits[0].severity, "medium")
+        # An actix-web HttpServer::new app is the same entrypoint shape.
+        self.assertEqual(len(hdr001(
+            "use actix_web::{App, HttpServer};\n"
+            "async fn main() -> std::io::Result<()> {\n"
+            "    HttpServer::new(|| App::new())\n"
+            "        .bind((\"127.0.0.1\", 8080))?\n"
+            "        .run()\n"
+            "        .await\n"
+            "}\n")), 1,
+            "actix HttpServer::new app must fire HDR001 once")
+        # A Router with routes but no serve call still counts as a
+        # served app (issue #598 detection design).
+        self.assertEqual(len(hdr001(
+            "use axum::{Router, routing::get};\n"
+            "fn app() -> Router {\n"
+            "    Router::new().route(\"/\", get(|| async { \"Hello\" }))\n"
+            "}\n")), 1,
+            "Router with routes must fire HDR001 once")
+        # tower-http SetResponseHeaderLayer silences the rule.
+        self.assertEqual(hdr001(
+            "use axum::{Router, routing::get};\n"
+            "use tower_http::set_header::SetResponseHeaderLayer;\n"
+            "async fn serve_app() {\n"
+            "    let app = Router::new()\n"
+            "        .route(\"/\", get(|| async { \"Hello\" }))\n"
+            "        .layer(SetResponseHeaderLayer::overriding(\n"
+            "            header::CONTENT_SECURITY_POLICY,\n"
+            "            HeaderValue::from_static(\"default-src 'self'\"),\n"
+            "        ));\n"
+            "    let listener = tokio::net::TcpListener::bind(\"127.0.0.1:3000\").await.unwrap();\n"
+            "    axum::serve(listener, app).await.unwrap();\n"
+            "}\n"), [],
+            "axum app with SetResponseHeaderLayer must stay silent")
+        # actix-web DefaultHeaders middleware silences the rule too.
+        self.assertEqual(hdr001(
+            "use actix_web::{App, HttpServer, middleware::DefaultHeaders};\n"
+            "async fn main() -> std::io::Result<()> {\n"
+            "    HttpServer::new(|| {\n"
+            "        App::new().wrap(DefaultHeaders::new().add((\"X-Frame-Options\", \"DENY\")))\n"
+            "    })\n"
+            "        .bind((\"127.0.0.1\", 8080))?\n"
+            "        .run()\n"
+            "        .await\n"
+            "}\n"), [],
+            "actix app with DefaultHeaders middleware must stay silent")
+        # Setting a baseline header via the http crate's constants
+        # counts as protection even without a named layer.
+        self.assertEqual(hdr001(
+            "use axum::{Router, routing::get};\n"
+            "async fn serve_app() {\n"
+            "    let app = Router::new().route(\"/\", get(|| async { \"Hello\" }));\n"
+            "    let mut response = app.oneshot(request).await;\n"
+            "    response.headers_mut().insert(header::X_FRAME_OPTIONS, HeaderValue::from_static(\"DENY\"));\n"
+            "    let listener = tokio::net::TcpListener::bind(\"127.0.0.1:3000\").await.unwrap();\n"
+            "    axum::serve(listener, app).await.unwrap();\n"
+            "}\n"), [],
+            "axum app setting a header constant must stay silent")
+        # A Router with no routes is not a served app.
+        self.assertEqual(hdr001(
+            "use axum::Router;\n"
+            "fn app() -> Router {\n"
+            "    Router::new()\n"
+            "}\n"), [],
+            "Router with no routes must stay silent")
+        # A file that never serves anything stays silent.
+        self.assertEqual(hdr001(
+            "fn add(a: i32, b: i32) -> i32 {\n"
+            "    a + b\n"
+            "}\n"), [],
+            "plain Rust file must stay silent")
 
     def test_issue368_dos001_unbounded_body_read(self):
         """Issue #368: DOS001 — io.ReadAll / ioutil.ReadAll on a
@@ -8962,14 +9069,16 @@ class TestCache(unittest.TestCase):
         added for PHP mail() header injection (issue #486), and to 28
         when EXC001 was ported to C# (issue #592), and to 29 when
         CRY007 was ported to PHP (issue #589), and to 30 when
-        CSRF001 was ported to PHP (issue #165); the
+        CSRF001 was ported to PHP (issue #165), and to 31 when
+        HDR001 was ported to Rust (issue #598); the
         version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 30,
-                         "CACHE_VERSION must be 30 after the CSRF001 PHP port "
-                         "(issue #165) landed on top of the CRY007 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 31,
+                         "CACHE_VERSION must be 31 after the HDR001 Rust port "
+                         "(issue #598) landed on top of the CSRF001 PHP port "
+                         "(issue #165), the CRY007 PHP port "
                          "(issue #589), the EXC001 C# port (issue #592), "
                          "CRLF002 (issue #486), the HDR001 C# port "
                          "(issue #467) and the EXC001 Go port (#361)")
