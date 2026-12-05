@@ -416,6 +416,21 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Performance
 
+- **_formatted_sites no longer goes quadratic on long lines (fixes #489)** —
+  the formatted-string patterns shared the unanchored `NAME\s*=`
+  prefix that commit 6cb1e3c already guarded in `ASSIGN_PATTERNS`,
+  so a long string literal that passes the DNF pre-filter (it
+  contains `=` and a format marker) still backtracked across the
+  whole line: a 10 KB line cost ~2 s, 50 KB ~48 s, and a 1 MB line
+  never finished. The same `(?<!\w)` word-boundary guard now
+  anchors every `_formatted_sites` pattern (JS uses `(?<![\w$])`
+  since `$` can start a name), so a word run is entered once and
+  the scan is linear: the 50 KB line takes ~0.06 s and the 1 MB
+  line ~1.4 s end to end, with no findings dropped — a real
+  formatted assignment after a 50 KB line is still detected and
+  SQLI002 still fires. Covered by `TestIssue489FormattedSitesLongLine`
+  in selftest.
+
 - **Minified / very long lines scan ~2.7x faster (fixes #141)** — a
   983 KB one-line JS bundle took ~3.6 s and now takes ~1.3 s on the
   same machine, with findings byte-identical on the full fixture

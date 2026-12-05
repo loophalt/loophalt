@@ -11642,7 +11642,7 @@ class TestIssue141LongLines(unittest.TestCase):
 
 class TestIssue489AssignPatternLongLine(unittest.TestCase):
     """Issue #489: the assignment patterns must not go quadratic on a long
-    line. `([A-Za-z_]\w*)\s*=\s*(.+)` was retried from every start position
+    line. `([A-Za-z_]\\w*)\\s*=\\s*(.+)` was retried from every start position
     of a long run of word characters, so one 10 KB line cost seconds."""
 
     def test_single_long_line_scans_quickly(self):
@@ -11692,6 +11692,94 @@ class TestIssue489AssignPatternLongLine(unittest.TestCase):
                 found = [m.group(1) for m in
                          re.finditer(loophalt.ASSIGN_PATTERNS[lang][idx], line)]
                 self.assertIn(expected, found)
+
+
+class TestIssue489FormattedSitesLongLine(unittest.TestCase):
+    """Issue #489 (continued): the _formatted_sites patterns shared the
+    same unanchored NAME\\s*= prefix as ASSIGN_PATTERNS, so a long
+    string literal that passes the DNF pre-filter (it contains `=` and
+    a format marker) still went quadratic — a 50 KB line cost ~48 s.
+    The same (?<!\\w) word-boundary guard now anchors them."""
+
+    def test_long_string_line_is_fast(self):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        line = 'y = "' + "a" * 50000 + 'f"'
+        start = time.monotonic()
+        sites = loophalt._formatted_sites([line], "py")
+        self.assertLess(time.monotonic() - start, 5.0,
+                        "a 50 KB string line must not go quadratic in "
+                        "_formatted_sites")
+        self.assertEqual(sites, [])
+
+    def test_long_comment_line_scans_fast(self):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as fh:
+            fh.write("x = 1\n#" + "a" * 50000 + "\n")
+            path = fh.name
+        try:
+            start = time.monotonic()
+            findings = loophalt.scan_file(path)
+            self.assertLess(time.monotonic() - start, 5.0,
+                            "a 50 KB comment line must scan in well under "
+                            "a second per the issue's acceptance criteria")
+        finally:
+            os.unlink(path)
+        self.assertEqual([f.rule_id for f in findings], [],
+                         "a plain comment line must not produce findings")
+
+    def test_real_site_after_long_line_still_found(self):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = ('import sqlite3\n'
+               'x = "' + "a" * 50000 + 'f"\n'
+               'q = f"SELECT * FROM users WHERE id = {user_id}"\n'
+               'cursor.execute(q)\n')
+        self.assertEqual(loophalt._formatted_sites(src.splitlines(), "py"),
+                         [("q", 2)])
+        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as fh:
+            fh.write(src)
+            path = fh.name
+        try:
+            findings = loophalt.scan_file(path)
+        finally:
+            os.unlink(path)
+        self.assertIn("SQLI002", [f.rule_id for f in findings],
+                      "the formatted var after a long line must still "
+                      "taint the sink")
+
+    def test_formatted_sites_across_languages(self):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        cases = [
+            ("py", 'q = f"SELECT {x}"', [("q", 0)]),
+            ("py", 'q = "SELECT %s" % uid', [("q", 0)]),
+            ("py", 'q = "SELECT {}".format(x)', [("q", 0)]),
+            ("py", 'q = "SELECT " + x', [("q", 0)]),
+            ("py", 'q = prefix + "SELECT"', [("q", 0)]),
+            ("py", 'self.q = f"SELECT {x}"', [("q", 0)]),
+            ("py", '    total = f"{n}"', [("total", 0)]),
+            ("js", 'let q = `SELECT ${x}`', [("q", 0)]),
+            ("js", 'q = "SELECT " + x', [("q", 0)]),
+            ("js", 'q = prefix + "SELECT"', [("q", 0)]),
+            ("go", 'q := fmt.Sprintf("SELECT %d", x)', [("q", 0)]),
+            ("go", 'q = "SELECT " + x', [("q", 0)]),
+            ("php", '$q = "SELECT $x"', [("$q", 0)]),
+            ("php", '$q = "SELECT " . $x', [("$q", 0)]),
+            ("cs", 'var q = $"SELECT {x}"', [("q", 0)]),
+            ("cs", 'q = string.Format("SELECT {0}", x)', [("q", 0)]),
+            ("rs", 'let q = format!("SELECT {}", x);', [("q", 0)]),
+            ("rs", 'let q: String = format!("SELECT {}", x);',
+             [("q", 0)]),
+            ("rs", 'q = format!("SELECT {}", x);', [("q", 0)]),
+            ("py", 'x = "plain"', []),
+            ("py", 'q == f"x"', []),
+        ]
+        for lang, line, expected in cases:
+            with self.subTest(lang=lang, line=line):
+                self.assertEqual(
+                    loophalt._formatted_sites([line], lang), expected)
 
 
 class TestIssue580Bind001RubyHost(unittest.TestCase):
