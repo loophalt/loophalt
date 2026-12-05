@@ -12,6 +12,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   Files guarded by `csrf_token`, `hash_equals` with a session token,
   `VerifyCsrfToken` or Laravel `@csrf` stay silent. `scan --rules`
   now lists CSRF001 with `php`; `CACHE_VERSION` 30.
+- **DBG001 ported to Ruby (fixes #295)** — Rails'
+  `config.consider_all_requests_local = true` and debugger entry
+  points (`binding.pry`, `binding.irb`, `byebug`, `debugger`) left
+  in shipped code now fire DBG001 (medium, CWE-489). A `false` or
+  env-gated setting (`Rails.env.development?`, `ENV[...]`, a trailing
+  if/unless modifier), the development/test environment configs,
+  debugger calls in test/spec files, and commented-out or quoted
+  debugger calls stay silent. Ruby fixtures extended and covered by
+  selftest; `scan --rules` lists DBG001 with `rb`;
+  `CACHE_VERSION` 31.
 
 - **HDR001 ported to C# (fixes #467)** — a minimal-API ASP.NET Core
   app (`WebApplication.CreateBuilder` / `Create` / `new

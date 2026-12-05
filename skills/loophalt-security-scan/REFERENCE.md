@@ -66,7 +66,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | CORS001 | CWE-942 | js,py,go,php |
 | JWT001 | CWE-347 | js,py,php |
 | TLS001 | CWE-295 | js,py,php,rb |
-| DBG001 | CWE-489 | js,py,go,php |
+| DBG001 | CWE-489 | js,py,go,php,rb |
 | ERR001 | CWE-209 | js,py,go,php,rb |
 | PROTO001 | CWE-1321 | js |
 | DESER001 | CWE-502 | js,py,php |

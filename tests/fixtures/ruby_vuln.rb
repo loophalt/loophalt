@@ -333,3 +333,9 @@ ERB.new("Hello " + params[:name]).result(binding) # SSTI001 (concat)
 render inline: params[:body] # SSTI001 (direct source)
 user_tpl = params[:tpl] # tainted
 render(inline: user_tpl) # SSTI001 (tainted var, paren form)
+
+# DBG001: Rails debug mode left on, plus debugger calls in shipped code.
+config.consider_all_requests_local = true # DBG001
+binding.pry # DBG001
+byebug # DBG001
+debugger # DBG001
