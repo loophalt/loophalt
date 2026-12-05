@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **NOSQL001 ported to Ruby (fixes #291)** — Mongoid
+  (`User.where` / `find_by` with request data) and mongo-driver
+  collection calls (`find`, `update_one`, `aggregate`, ...) now
+  fire NOSQL001 (high) when the query carries tainted input or a
+  `$where` expression, gated on the file using Mongoid or
+  `Mongo::Client` so ActiveRecord `where` stays silent. Numeric
+  casts (`params[:id].to_i`, `Integer(params[:id])`) stay silent,
+  as do literal filters. Ruby fixtures extended and covered by
+  selftest; `scan --rules` lists NOSQL001 with `rb`;
+  `CACHE_VERSION` 30.
+
 - **HDR001 ported to C# (fixes #467)** — a minimal-API ASP.NET Core
   app (`WebApplication.CreateBuilder` / `Create` / `new
   WebApplicationBuilder` plus `app.Run` / `RunAsync`) with no

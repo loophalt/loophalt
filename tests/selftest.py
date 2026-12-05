@@ -330,7 +330,7 @@ EXPECTED = {
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
-                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY006", "REDOS001", "ZIP001", "LOG001", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001"},
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY006", "REDOS001", "ZIP001", "LOG001", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "NOSQL001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007"},
     "cs_vuln.cs": {"SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
@@ -356,7 +356,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-05 against current main (304 of 317 supported pairs).
+# 2026-12-05 against current main (305 of 318 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -410,6 +410,7 @@ PINNED_MATRIX = {
     ("LDAP001", "rb"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LS001", "js"), ("MASS001", "rb"), ("MSG001", "js"),
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
+    ("NOSQL001", "rb"),
     ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
     ("PATH002", "py"), ("PATH002", "rs"), ("PATH003", "py"), ("PERM001", "rs"),
@@ -676,6 +677,27 @@ class TestFixtures(unittest.TestCase):
                         f"JWT002 missing from fixture lines {sorted(expected_lines - jwt_lines)}")
         self.assertGreaterEqual(len(jwt_lines), 5,
                                 "Ruby JWT checks should catch each risky form")
+
+    def test_ruby_nosql001_each_vulnerable_line(self):
+        """Issue #291: every NOSQL001-marked line in ruby_vuln.rb fires
+        NOSQL001 (Mongoid where/find_by and mongo-driver collection
+        calls with request data, plus the literal $where line)."""
+        _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
+        nosql_lines = {f["line"] for f in findings
+                       if f["rule_id"] == "NOSQL001"}
+        with open(os.path.join(FIX, "ruby_vuln.rb"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "NOSQL001 (" in line
+        }
+        self.assertTrue(expected_lines.issubset(nosql_lines),
+                        f"NOSQL001 missing from fixture lines "
+                        f"{sorted(expected_lines - nosql_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "NOSQL001"}, {"high"})
 
     def test_ruby_sec001_sec005_each_vulnerable_line(self):
         """SEC001–SEC005 (issue #281): Ruby secret assignments fire on
@@ -8058,6 +8080,112 @@ class TestNosqlGo(unittest.TestCase):
             "func b(filter bson.M) {\n"
             "\tusers.FindOne(context.Background(), filter)\n"
             "}\n")
+        self.assertNotIn("NOSQL001", got)
+
+
+class TestNosqlRb(unittest.TestCase):
+    """NOSQL001 on Ruby (issue #291): Mongoid / mongo-driver queries
+    only, numeric casts silent."""
+
+    def _nosql_ids(self, source):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "app.rb")
+            with open(path, "w") as fh:
+                fh.write(source)
+            _, findings = scan(path)
+        return rule_ids(findings)
+
+    _MONGOID = ("class User\n"
+                "  include Mongoid::Document\n"
+                "end\n")
+    _DRIVER = ("client = Mongo::Client.new('mongodb://localhost:27017')\n"
+               "collection = client['app']['users']\n")
+
+    def test_where_tainted_hash_value_flagged(self):
+        got = self._nosql_ids(
+            self._MONGOID +
+            "User.where(name: params[:u])\n")
+        self.assertIn("NOSQL001", got,
+                      f"expected NOSQL001 (got {sorted(got)})")
+
+    def test_whole_filter_flagged(self):
+        got = self._nosql_ids(
+            self._MONGOID +
+            "User.where(params[:filter])\n")
+        self.assertIn("NOSQL001", got)
+
+    def test_find_by_flagged(self):
+        got = self._nosql_ids(
+            self._MONGOID +
+            "User.find_by(name: params[:u])\n")
+        self.assertIn("NOSQL001", got)
+
+    def test_driver_find_flagged(self):
+        got = self._nosql_ids(
+            self._DRIVER +
+            "collection.find(params[:q])\n")
+        self.assertIn("NOSQL001", got)
+
+    def test_filter_variable_flagged(self):
+        got = self._nosql_ids(
+            self._DRIVER +
+            "filter = params[:filter]\n"
+            "collection.find(filter)\n")
+        self.assertIn("NOSQL001", got)
+
+    def test_where_expression_flagged(self):
+        got = self._nosql_ids(
+            self._DRIVER +
+            "collection.find({ '$where' => 'this.x > 1' })\n")
+        self.assertIn("NOSQL001", got)
+
+    def test_update_one_tainted_filter_flagged(self):
+        got = self._nosql_ids(
+            self._DRIVER +
+            "collection.update_one({ '_id' => params[:id] }, "
+            "{ '$set' => { 'name' => 'x' } })\n")
+        self.assertIn("NOSQL001", got)
+
+    def test_scalar_cast_inline_not_flagged(self):
+        got = self._nosql_ids(
+            self._MONGOID +
+            "User.where(_id: params[:id].to_i)\n"
+            "User.where(age: params[:age].to_f)\n")
+        self.assertNotIn("NOSQL001", got)
+
+    def test_integer_cast_inline_not_flagged(self):
+        got = self._nosql_ids(
+            self._MONGOID +
+            "User.where(_id: Integer(params[:id]))\n")
+        self.assertNotIn("NOSQL001", got)
+
+    def test_scalar_cast_var_not_flagged(self):
+        got = self._nosql_ids(
+            self._MONGOID +
+            "uid = params[:id].to_i\n"
+            "User.where(_id: uid)\n")
+        self.assertNotIn("NOSQL001", got)
+
+    def test_literal_filter_not_flagged(self):
+        got = self._nosql_ids(
+            self._MONGOID +
+            "User.where(name: 'fixed')\n"
+            "collection = Mongo::Client.new('mongodb://localhost:27017')['app']['users']\n"
+            "collection.find({ 'name' => 'fixed' })\n")
+        self.assertNotIn("NOSQL001", got)
+
+    def test_non_mongo_where_not_flagged(self):
+        # Same call with no Mongoid/mongo-driver marker in the file is
+        # ActiveRecord, not a NoSQL query.
+        got = self._nosql_ids(
+            "User.where(name: params[:u])\n")
+        self.assertNotIn("NOSQL001", got)
+
+    def test_comment_and_string_sink_not_flagged(self):
+        got = self._nosql_ids(
+            self._MONGOID +
+            "# User.where(params[:filter])\n"
+            "note = 'User.where(params[:filter])'\n")
         self.assertNotIn("NOSQL001", got)
 
 
