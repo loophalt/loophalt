@@ -324,3 +324,8 @@ WEBrick::HTTPServer.new(:Host => '0.0.0.0') # BIND001
 
 # SEC006: a provider token in a known leaked format
 leaked_provider_token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+# --- Issue #356: HDR001 ported to Ruby ---
+# Rails entrypoint with no security headers configured (HDR001).
+require_relative "config/environment"
+run Rails.application # HDR001

@@ -84,7 +84,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | CRY005 | CWE-327 | js,py,php,go |
 | LOG001 | CWE-532 | js,py,go,php |
 | LDAP001 | CWE-90 | js,py,php |
-| HDR001 | CWE-693 | js,py,go,php,cs |
+| HDR001 | CWE-693 | js,py,go,php,cs,rb |
 | SSTI001 | CWE-1336 | js,py,go,php |
 | COOKIE001 | CWE-614 | js,py,php |
 | RAND004 | CWE-338 | php |
