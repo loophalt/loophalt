@@ -6,6 +6,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **GQL001 (fixes #308)** — flags GraphQL queries built from user input
+  (high, CWE-943): an interpolated `gql` template, a `graphql()` /
+  `gql()` call whose query argument is dynamic (template literal,
+  f-string, or string concatenation), or a `client.execute()` passed a
+  tainted query document (JS/Python). Literal queries and the
+  parameterised form — a fixed document plus a separate variables dict —
+  stay silent. SQLI001/SQLI002 no longer fire on GraphQL documents
+  passed to a client, so a parameterised `client.execute(query, {...})`
+  is no longer misreported as SQL injection. JS/Python fixtures extended
+  and covered by selftest.
 - **CSRF001 ported to PHP (fixes #165)** — a `$_POST` handler (or a
   `REQUEST_METHOD === "POST"` check) with no CSRF token check anywhere
   in the file now fires CSRF001 (medium), mirroring the Flask branch.

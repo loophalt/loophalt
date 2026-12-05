@@ -327,6 +327,29 @@ import ftplib
 
 ftp = ftplib.FTP('ftp.example.com')  # CLEAR001
 
+# --- Issue #308: GQL001 — GraphQL query built from user input ---
+from gql import gql, Client
+
+
+@app.route('/gql-user')
+def gql_user():
+    uid = request.args.get('uid')  # tainted
+    query = gql(f'query {{ user(id: "{uid}") {{ name }} }}')  # GQL001 (f-string query)
+    return client.execute(query)  # GQL001 (tainted document)
+
+
+@app.route('/gql-user-safe')
+def gql_user_safe():
+    uid = request.args.get('uid')  # tainted
+    query = gql('query ($id: ID!) { user(id: $id) { name } }')
+    return client.execute(query, {"id": uid})  # clean — parameterised
+
+
+@app.route('/gql-user-lit')
+def gql_user_lit():
+    query = gql('query { user(id: 1) { name } }')
+    return client.execute(query)  # clean — literal document
+
 # --- Issue #484: CRY007 weak bcrypt/argon2 cost factor ---
 import bcrypt
 import argon2

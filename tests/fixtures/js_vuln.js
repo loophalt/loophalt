@@ -264,6 +264,21 @@ window.postMessage({ token: token }, '*'); // MSG001
 // --- Issue #497: CLEAR001 cleartext FTP (was Ruby-only) ---
 const ftp = require('ftp'); // CLEAR001
 
+// --- Issue #308: GQL001 — GraphQL query built from user input ---
+const { gql } = require('graphql-tag');
+const { graphql } = require('graphql');
+
+app.get('/gql-user', (req, res) => {
+  const userId = req.query.id;
+  const userQuery = gql`query { user(id: ${userId}) { name } }`; // GQL001
+  client.execute(userQuery, { id: userId }); // GQL001 (tainted document)
+  graphql(schema, `query { user(id: ${userId}) { name } }`); // GQL001 (template query arg)
+  const litQuery = gql`query { user(id: 1) { name } }`;
+  const paramQuery = gql`query ($id: ID!) { user(id: $id) { name } }`;
+  client.execute(paramQuery, { id: userId }); // clean — parameterised
+  client.execute(litQuery); // clean — literal document
+});
+
 // --- Issue #484: CRY007 weak bcrypt cost factor ---
 const weakHash = bcrypt.hash(password, 4); // CRY007
 
