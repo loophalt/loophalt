@@ -210,3 +210,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     update_profile($email);
     echo "saved";
 }
+
+// BIND001: service bound to all interfaces (issue #583)
+$s = stream_socket_server('tcp://0.0.0.0:8000'); // BIND001

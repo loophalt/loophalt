@@ -358,3 +358,6 @@ def swallow_errors():
 
 # SEC006: a provider token in a known leaked format
 leaked_provider_token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+# BIND001: service bound to all interfaces (issue #583)
+app.run(host="0.0.0.0", port=5000)  # BIND001

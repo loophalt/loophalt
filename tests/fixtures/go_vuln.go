@@ -388,3 +388,8 @@ func readSwallowedReadErr() {
 
 // SEC006: a provider token in a known leaked format
 var leakedProviderToken = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+// BIND001: service bound to all interfaces (issue #583)
+func bindAllInterfaces() {
+	log.Fatal(http.ListenAndServe("0.0.0.0:8080", nil)) // BIND001
+}
