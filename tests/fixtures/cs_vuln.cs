@@ -92,6 +92,15 @@ public class Vulnerable
         app.Run();
     }
 
+    // CORS001 (issue #564): wildcard CORS origin
+    public void ConfigureCors(string[] args)
+    {
+        var builder = WebApplication.CreateBuilder(args);
+        builder.Services.AddCors(options =>
+            options.AddPolicy("open", policy =>
+                policy.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader()));
+    }
+
     public static void Main(string[] args)
     {
         var input = Console.ReadLine(); // tainted

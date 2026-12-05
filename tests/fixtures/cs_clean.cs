@@ -70,6 +70,15 @@ public class Clean
         app.MapGet("/", () => "Hello World");
         app.Run();
     }
+
+    // CORS001-safe (issue #564): explicit allow-listed origin only
+    public void ConfigureCorsSafe(string[] args)
+    {
+        var builder = WebApplication.CreateBuilder(args);
+        builder.Services.AddCors(options =>
+            options.AddPolicy("strict", policy =>
+                policy.WithOrigins("https://app.example.com")));
+    }
 }
 
 // AUTH001 clean: authorized controller on a sensitive route
