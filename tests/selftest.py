@@ -334,7 +334,7 @@ EXPECTED = {
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "COOKIE001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001"},
@@ -356,7 +356,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-05 against current main (304 of 317 supported pairs).
+# 2026-12-05 against current main (306 of 319 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -379,6 +379,7 @@ PINNED_MATRIX = {
     ("CMD003", "go"), ("CMD004", "php"), ("CMD005", "rb"), ("CMD006", "cs"),
     ("CMD007", "rs"), ("CMP001", "go"), ("CMP001", "js"), ("CMP001", "php"),
     ("CMP001", "py"), ("COOKIE001", "js"), ("COOKIE001", "php"), ("COOKIE001", "py"),
+    ("COOKIE001", "cs"),
     ("CORS001", "go"), ("CORS001", "js"), ("CORS001", "php"), ("CORS001", "py"),
     ("CORS002", "go"), ("CORS002", "js"), ("CORS002", "php"), ("CORS002", "py"),
     ("CRLF001", "js"), ("CRLF001", "php"), ("CRLF001", "py"), ("CRLF001", "rb"),
@@ -8457,6 +8458,18 @@ class TestCookieSecureExplicitOff(unittest.TestCase):
         self.assertEqual([(f["title"], f["line"]) for f in got],
                          [("Cookie Secure explicitly off", 2)])
 
+    def test_secure_explicitly_off_cs(self):
+        got = self._cookie_findings(
+            "using Microsoft.AspNetCore.Http;\n"
+            "public class C {\n"
+            "public void M(HttpResponse Response, string token) {\n"
+            "Response.Cookies.Append(\"session\", token, "
+            "new CookieOptions { HttpOnly = true, Secure = false });\n"
+            "}\n"
+            "}\n", ".cs")
+        self.assertEqual([(f["title"], f["line"]) for f in got],
+                         [("Cookie Secure explicitly off", 4)])
+
     def test_secure_true_controls_stay_silent(self):
         for source, suffix in (
                 ("const express = require('express');\n"
@@ -8476,7 +8489,15 @@ class TestCookieSecureExplicitOff(unittest.TestCase):
                 ("<?php\n"
                  "setcookie('session', $sid, "
                  "['httponly' => true, 'secure' => true, "
-                 "'samesite' => 'Lax']);\n", ".php")):
+                 "'samesite' => 'Lax']);\n", ".php"),
+                ("using Microsoft.AspNetCore.Http;\n"
+                 "public class C {\n"
+                 "public void M(HttpResponse Response, string token) {\n"
+                 "Response.Cookies.Append(\"session\", token, "
+                 "new CookieOptions { HttpOnly = true, Secure = true, "
+                 "SameSite = SameSiteMode.Lax });\n"
+                 "}\n"
+                 "}\n", ".cs")):
             with self.subTest(suffix=suffix):
                 self.assertEqual(self._cookie_findings(source, suffix), [])
 
@@ -8497,6 +8518,18 @@ class TestCookieSecureExplicitOff(unittest.TestCase):
             "    return resp\n", ".py")
         self.assertEqual([(f["title"], f["line"]) for f in got],
                          [("Cookie HttpOnly explicitly off", 6)])
+
+    def test_httponly_explicitly_off_cs(self):
+        got = self._cookie_findings(
+            "using Microsoft.AspNetCore.Http;\n"
+            "public class C {\n"
+            "public void M(HttpResponse Response, string token) {\n"
+            "Response.Cookies.Append(\"session\", token, "
+            "new CookieOptions { HttpOnly = false, Secure = true });\n"
+            "}\n"
+            "}\n", ".cs")
+        self.assertEqual([(f["title"], f["line"]) for f in got],
+                         [("Cookie HttpOnly explicitly off", 4)])
 
 
 class TestCookieSameSite(unittest.TestCase):
@@ -8544,6 +8577,18 @@ class TestCookieSameSite(unittest.TestCase):
             "['httponly' => true, 'secure' => true]);\n", ".php")
         self.assertEqual([(f["title"], f["line"]) for f in got],
                          [("Cookie set without SameSite flag", 2)])
+
+    def test_missing_samesite_cs(self):
+        got = self._cookie_findings(
+            "using Microsoft.AspNetCore.Http;\n"
+            "public class C {\n"
+            "public void M(HttpResponse Response, string token) {\n"
+            "Response.Cookies.Append(\"session\", token, "
+            "new CookieOptions { HttpOnly = true, Secure = true });\n"
+            "}\n"
+            "}\n", ".cs")
+        self.assertEqual([(f["title"], f["line"]) for f in got],
+                         [("Cookie set without SameSite flag", 4)])
 
     def test_samesite_none_without_secure_py(self):
         got = self._cookie_findings(

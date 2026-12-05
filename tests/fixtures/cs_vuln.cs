@@ -53,6 +53,12 @@ public class Vulnerable
         Response.Write("Hello, world!"); // safe: literal
         Response.Write(HttpUtility.HtmlEncode(name)); // safe: encoded
 
+        // COOKIE001 (issue #465): ASP.NET cookies missing flags
+        Response.Cookies.Append("session", "abc123", new CookieOptions { Secure = true }); // COOKIE001 (only one flag set)
+        Response.Cookies.Append("session", "abc123"); // COOKIE001 (bare Append, no options)
+        Response.Cookies.Append("session", "abc123", new CookieOptions { HttpOnly = false }); // COOKIE001 (explicit off)
+        Response.Headers.Append("Set-Cookie", "session=abc123; Path=/"); // COOKIE001 (hand-built header)
+
         var formatter = new BinaryFormatter();
         var obj = formatter.Deserialize(stream); // DESER004 (tainted)
         var data = File.ReadAllBytes("data.bin");

@@ -10524,6 +10524,18 @@ def rule_COOKIE001(ctx):
             heuristic = bool(re.search(r"\.set_cookie\s*\(", line))
         elif ctx.lang == "php":
             heuristic = bool(re.search(r"\bset(raw)?cookie\s*\(", line))
+        elif ctx.lang == "cs":
+            # ASP.NET Core: Response.Cookies.Append(...) with no
+            # CookieOptions (HttpOnly defaults to false), a bare
+            # new Cookie / HttpCookie, or a hand-built Set-Cookie
+            # header. CookieOptions on its own line is not seen here —
+            # the same single-line caveat as the other languages.
+            heuristic = bool(
+                re.search(r"\.Cookies\.Append\s*\(", line)
+                or re.search(r"\bnew\s+Cookie\s*\(", line)
+                or re.search(r"\bnew\s+HttpCookie\s*\(", line)
+                or re.search(r"Headers\s*(?:\.Append\s*\(\s*[\"']Set-Cookie"
+                             r"|\[\s*[\"']Set-Cookie)", line))
         if heuristic and re.search(
                 r"(?i)secure['\"]?\s*(?::|=>|=)\s*false", line):
             out.append(ctx.hit(
@@ -12846,7 +12858,7 @@ RULES = [
     ("LDAP001", ("js", "py", "php", "rb"), rule_LDAP001),
     ("HDR001", ("js", "py", "go", "php", "cs"), rule_HDR001),
     ("SSTI001", ("js", "py", "go", "php", "rb"), rule_SSTI001),
-    ("COOKIE001", ("js", "py", "php"), rule_COOKIE001),
+    ("COOKIE001", ("js", "py", "php", "cs"), rule_COOKIE001),
     ("RAND004", ("php",), rule_RAND004),
     ("RAND005", ("rb",), rule_RAND005),
     ("TLS003", ("js", "py", "php", "rb"), rule_TLS003),

@@ -32,6 +32,9 @@ public class Clean
         Response.Write("Hello, world!");
         Response.Write(HttpUtility.HtmlEncode(name));
 
+        // COOKIE001-safe (issue #465): all flags set on one line
+        Response.Cookies.Append("session", "abc123", new CookieOptions { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax });
+
         var handler = new HttpClientHandler();
         handler.ServerCertificateCustomValidationCallback = (sender, cert, chain, errors) => errors == SslPolicyErrors.None;
 
