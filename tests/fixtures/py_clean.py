@@ -231,3 +231,10 @@ import argon2
 
 strong_hash = bcrypt.hashpw(pw_bytes, bcrypt.gensalt(rounds=12))  # CRY007-safe: recommended cost
 strong_ph = argon2.PasswordHasher(time_cost=3, memory_cost=65536)  # CRY007-safe: at/above OWASP minimums
+
+
+# --- MASS001-safe: explicit fields and validated forms ---
+user = User(name=request.form["name"], email=request.form["email"])
+form = UserForm(request.POST)
+if form.is_valid():
+    form.save()
