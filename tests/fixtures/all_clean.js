@@ -24,7 +24,7 @@ function hashForCache(s) {
 }
 
 async function fetchStatus() {
-  const res = await fetch('https://status.example.com/health');
+  const res = await fetch('https://status.example.com/health', { signal: AbortSignal.timeout(5000) });
   return res.ok;
 }
 

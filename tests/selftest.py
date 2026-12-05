@@ -287,7 +287,7 @@ EXPECTED = {
                    "REDOS001", "REDOS002", "LOG001", "ZIP001", "TLS002", "CRY001", "CRY005",
                    "LDAP001", "CSRF001", "HDR001", "DESER001", "DBG001",
                    "CRY002", "CRY003", "SEC003", "SEC004", "XPATH001", "CRY006", "EVAL005",
-                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "EVAL008"},
+                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "EVAL008", "TIMEOUT001"},
     "ts_vuln.ts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.mts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.cts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
@@ -434,7 +434,7 @@ PINNED_MATRIX = {
     ("SSRF001", "go"), ("SSRF001", "js"), ("SSRF001", "php"), ("SSRF001", "py"),
     ("SSRF001", "rb"), ("SSTI001", "go"), ("SSTI001", "js"), ("SSTI001", "php"),
     ("SSTI001", "py"), ("TF001", "tf"), ("TF002", "tf"), ("TF003", "tf"), ("TF004", "tf"),
-    ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"),
+    ("TIMEOUT001", "js"), ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"),
     ("TLS001", "rb"), ("TLS001", "rs"), ("TLS002", "go"), ("TLS002", "js"),
     ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS003", "js"),
     ("TLS003", "php"), ("TLS003", "py"), ("TLS003", "rb"), ("TLS004", "go"),
@@ -4897,6 +4897,48 @@ class TestFixtures(unittest.TestCase):
                          "same-line timeout assignment before the "
                          "start call must stay silent")
 
+    def test_issue302_timeout001_js(self):
+        """Issue #302: TIMEOUT001 ported to JavaScript — a bare
+        fetch() / axios call fires, the same call with an explicit
+        timeout stays silent. A call spanning lines fires on its
+        opening line, exactly like the Python branch does for
+        requests.get( — a line scanner cannot see the timeout on
+        the later lines."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def js_findings(src, rule="TIMEOUT001"):
+            with tempfile.NamedTemporaryFile(
+                    suffix=".js", mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                out = loophalt.scan_file(path)
+                return [f for f in out if f.rule_id == rule]
+            finally:
+                os.unlink(path)
+
+        vuln = js_findings(
+            "fetch(\"/api/data\");\n"
+            "axios.get(\"/api/data\");\n"
+            "axios.post(\"/api/data\", { item: 1 });\n"
+            "axios.request({ url: \"/api/data\" });\n"
+            "axios(\"/api/data\");\n"
+            "fetch(\n"
+            "  \"/api/data\"\n"
+            ");\n")
+        self.assertEqual({f.line for f in vuln}, {1, 2, 3, 4, 5, 6},
+                         "bare fetch/axios calls must fire TIMEOUT001")
+        clean = js_findings(
+            "fetch(\"/api/data\", { signal: AbortSignal.timeout(5000) });\n"
+            "const c = new AbortController();\n"
+            "fetch(\"/api/data\", { signal: c.signal });\n"
+            "axios.get(\"/api/data\", { timeout: 5000 });\n"
+            "axios.get(\"/api/data\", { signal: AbortSignal.timeout(5000) });\n"
+            "axios.post(\"/api/data\", { item: 1 }, { timeout: 5000 });\n")
+        self.assertEqual(clean, [],
+                         "calls with an explicit timeout must stay silent")
+
     def test_issue43_rust(self):
         """Issue #43: Rust support — detection, taint sources, and core
         sink rules. env::args() / stdin taint flows into Command::new
@@ -8906,14 +8948,16 @@ class TestCache(unittest.TestCase):
         (issues #467 and #361), and to 27 when CRLF002 was
         added for PHP mail() header injection (issue #486), and to 28
         when EXC001 was ported to C# (issue #592), and to 29 when
-        CRY007 was ported to PHP (issue #589); the
+        CRY007 was ported to PHP (issue #589) and TIMEOUT001 was
+        ported to JavaScript (issue #302); the
         version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
         self.assertEqual(loophalt.CACHE_VERSION, 29,
                          "CACHE_VERSION must be 29 after the CRY007 PHP port "
-                         "(issue #589) landed on top of the EXC001 C# port "
+                         "(issue #589) and TIMEOUT001 was ported to JavaScript "
+                         "(issue #302), landed on top of the EXC001 C# port "
                          "(issue #592), CRLF002 (issue #486), the HDR001 C# "
                          "port (issue #467) and the EXC001 Go port (#361)")
         # The original guard pinned VERSION to the release current when
