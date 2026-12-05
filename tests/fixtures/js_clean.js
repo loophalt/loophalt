@@ -168,3 +168,8 @@ const strongSalt = bcrypt.genSalt(12); // CRY007-safe: recommended cost
 const fsMod = require('fs'); // EVAL008-safe: literal module name
 const cfgMod = require('./config.js'); // EVAL008-safe: literal module name
 const cfgDyn = import('./config.js'); // EVAL008-safe: literal module name
+
+// --- Issue #369: TLS006 safe counterparts (must stay silent) ---
+const secureMailer = nodemailer.createTransport({ host: 'smtp.example.com', port: 465, secure: true }); // TLS006-safe: implicit TLS
+const starttlsMailer = nodemailer.createTransport({ host: 'smtp.example.com', port: 587, secure: false }); // TLS006-safe: STARTTLS upgrade
+const secure25Mailer = nodemailer.createTransport({ host: 'smtp.example.com', port: 25, secure: true }); // TLS006-safe: TLS on

@@ -358,3 +358,10 @@ def swallow_errors():
 
 # SEC006: a provider token in a known leaked format
 leaked_provider_token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+# --- Issue #369: TLS006 SMTP without TLS (no .starttls()) ---
+import smtplib
+
+server = smtplib.SMTP("smtp.example.com", 587)  # TLS006
+server.login(user, password)
+server.sendmail(sender, recipient, message)

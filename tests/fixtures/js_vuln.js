@@ -279,3 +279,10 @@ app.get('/plugin', (req, res) => {
 
 // SEC006: a provider token in a known leaked format
 const leakedProviderToken = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+// --- Issue #369: TLS006 SMTP without TLS (nodemailer, no TLS) ---
+const t = nodemailer.createTransport({ host: 'smtp.test', port: 25, secure: false }); // TLS006
+const mailer25 = nodemailer.createTransport({ // TLS006
+  host: 'smtp.example.com',
+  port: 25,
+});

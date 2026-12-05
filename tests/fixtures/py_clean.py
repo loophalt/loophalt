@@ -231,3 +231,15 @@ import argon2
 
 strong_hash = bcrypt.hashpw(pw_bytes, bcrypt.gensalt(rounds=12))  # CRY007-safe: recommended cost
 strong_ph = argon2.PasswordHasher(time_cost=3, memory_cost=65536)  # CRY007-safe: at/above OWASP minimums
+
+# --- Issue #369: TLS006 safe counterparts (must stay silent) ---
+import smtplib
+
+tls_server = smtplib.SMTP("smtp.example.com", 587)
+tls_server.starttls()
+tls_server.login(user, password)
+tls_server.sendmail(sender, recipient, message)
+
+ssl_server = smtplib.SMTP_SSL("smtp.example.com", 465)
+ssl_server.login(user, password)
+ssl_server.sendmail(sender, recipient, message)

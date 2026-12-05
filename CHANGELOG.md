@@ -47,6 +47,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   (rounds 12) and a non-numeric cost stay silent. Python, JS and C#
   fixtures extended and covered by selftest; `scan --rules` lists
   CRY007 with `js,py,cs`.
+- **TLS006 — SMTP without TLS (fixes #369)** — a new rule (medium,
+  CWE-319) for mail sent in the clear: Python's `smtplib.SMTP(` followed
+  by `.login(` / `.sendmail(` with no `.starttls(` anywhere in the file
+  fires once at the `SMTP(` line, and Node's
+  `nodemailer.createTransport(...)` fires at the transport line when the
+  options carry `secure: false` or `port: 25` without `secure: true`
+  (the options object may span lines and hold a nested `auth` object).
+  A `starttls()` upgrade, `SMTP_SSL`, a client that never sends mail,
+  `secure: true`, and the port 587 STARTTLS setup stay silent, as do
+  commented-out SMTP calls. Python and JS fixtures extended and covered
+  by selftest; `scan --rules` lists TLS006 with `py,js`;
+  `CACHE_VERSION` 30.
 - **CRLF002 — PHP mail() header injection (fixes #486)** — a new
   rule (high, CWE-113) for PHP's `mail()`, whose 4th argument
   (`$additional_headers`) is written verbatim into the SMTP message
