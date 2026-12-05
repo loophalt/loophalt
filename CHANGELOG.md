@@ -6,6 +6,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **HDR001 ported to Rust (fixes #598)** — an axum (`axum::serve`,
+  `axum::Server`, `axum_server`) or actix-web (`HttpServer::new`)
+  server with no security-header protection anywhere in the file now
+  fires HDR001 (medium) once, at the server setup line.
+  `SetResponseHeader(Layer)`, actix `DefaultHeaders`, or a baseline
+  header name or constant silences it, as do routes-only files and
+  servers inside `#[cfg(test)]` modules. Rust fixtures extended and
+  covered by selftest; `scan --rules` lists HDR001 with `rs`;
+  `CACHE_VERSION` 30.
+
 - **HDR001 ported to C# (fixes #467)** — a minimal-API ASP.NET Core
   app (`WebApplication.CreateBuilder` / `Create` / `new
   WebApplicationBuilder` plus `app.Run` / `RunAsync`) with no

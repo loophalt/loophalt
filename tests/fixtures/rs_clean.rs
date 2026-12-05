@@ -68,3 +68,15 @@ fn main() {
     // Command::new("sh") with user input is dangerous — see the docs.
     // env::args() input is validated upstream.
 }
+
+// An axum app that sets response headers in middleware (HDR001, issue #598).
+async fn serve_app() {
+    let app = Router::new()
+        .route("/", get(index))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::X_FRAME_OPTIONS,
+            HeaderValue::from_static("DENY"),
+        ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await.unwrap();
+    axum::serve(listener, app).await.unwrap();
+}

@@ -337,7 +337,7 @@ EXPECTED = {
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "CRY001", "CRY002", "CRY006",
-                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001"},
+                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005"},
 }
 
@@ -356,7 +356,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-05 against current main (304 of 317 supported pairs).
+# 2026-12-05 against current main (305 of 318 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -403,7 +403,7 @@ PINNED_MATRIX = {
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
     ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
-    ("HDR001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
+    ("HDR001", "cs"), ("HDR001", "rs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
     ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
@@ -2351,6 +2351,102 @@ class TestFixtures(unittest.TestCase):
             "var app = builder.Build();\n"
             "app.MapGet(\"/\", () => \"Hello World\");\n"), [],
             "ASP.NET app that never starts must stay silent")
+
+    def test_issue598_hdr001_rust(self):
+        """Issue #598: HDR001 ports to Rust — an axum or actix-web app
+        that starts a server with no security-header protection
+        anywhere fires HDR001 exactly once, at the server setup line.
+        Header middleware silences it, as do routes-only files,
+        unstarted apps, test-module servers and mentions in comments
+        or strings."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def hdr001(source):
+            with tempfile.NamedTemporaryFile(
+                    suffix=".rs", mode="w", delete=False) as tmp:
+                tmp.write(source)
+                path = tmp.name
+            try:
+                return [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "HDR001"]
+            finally:
+                os.unlink(path)
+
+        axum = (
+            "use axum::{routing::get, Router};\n"
+            "#[tokio::main]\n"
+            "async fn main() {\n"
+            "    let app = Router::new().route(\"/\", get(index));\n"
+            "    let l = tokio::net::TcpListener::bind(\"127.0.0.1:3000\")"
+            ".await.unwrap();\n"
+            "    axum::serve(l, app).await.unwrap();\n"
+            "}\n")
+        actix = (
+            "use actix_web::{web, App, HttpServer};\n"
+            "#[actix_web::main]\n"
+            "async fn main() -> std::io::Result<()> {\n"
+            "    HttpServer::new(|| App::new()"
+            ".route(\"/\", web::get().to(index)))\n"
+            "        .bind((\"127.0.0.1\", 8080))?\n"
+            "        .run()\n"
+            "        .await\n"
+            "}\n")
+        for source, line, name in ((axum, 6, "axum"),
+                                   (actix, 4, "actix-web")):
+            hits = hdr001(source)
+            self.assertEqual(len(hits), 1,
+                             f"bare {name} app must fire HDR001 once")
+            self.assertEqual(hits[0].line, line)
+            self.assertEqual(hits[0].severity, "medium")
+            self.assertIn(name, hits[0].title)
+        # axum 0.6 and axum-server start the app too.
+        for start in ("axum::Server::bind(&addr)",
+                      "axum_server::bind(addr)"):
+            self.assertEqual(len(hdr001(axum.replace(
+                "axum::serve(l, app)", start))), 1, start)
+        # A lifetime or raw string earlier in the file must not hide
+        # the server start from the masker.
+        self.assertEqual(len(hdr001(
+            "fn name<'a>(s: &'a str) -> &'a str { s }\n"
+            "const Q: &str = r#\"a \" quote\"#;\n" + axum)), 1)
+
+        # Header middleware silences the rule.
+        for layer in (
+                "SetResponseHeaderLayer::overriding(name, value)",
+                "SetResponseHeader::overriding(svc, name, value)",
+                "axum::middleware::from_fn(security_headers)",
+                "helmet_layer()"):
+            self.assertEqual(hdr001(axum.replace(
+                "get(index));", "get(index)).layer(%s);" % layer)), [], layer)
+        self.assertEqual(hdr001(actix.replace(
+            "App::new()",
+            "App::new().wrap(middleware::DefaultHeaders::new())")), [],
+            "actix DefaultHeaders must stay silent")
+        for name in ("header::CONTENT_SECURITY_POLICY",
+                     "header::STRICT_TRANSPORT_SECURITY",
+                     "\"x-content-type-options\""):
+            self.assertEqual(hdr001(
+                axum + "fn set(h: &mut HeaderMap) { h.insert(%s, v()); }\n"
+                % name), [], name)
+
+        # Not a served app: routes only, or a server named only in a
+        # comment, a string, or a #[cfg(test)] module.
+        for source in (
+                "pub fn routes() -> Router {\n"
+                "    Router::new().route(\"/\", get(index))\n"
+                "}\n",
+                "// axum::serve(listener, app) starts the server\n",
+                "/* outer /* nested */ HttpServer::new(|| a) */\n"
+                "use actix_web::App;\n",
+                "const HELP: &str = \"call axum::serve(l, app)\";\n",
+                "#[cfg(test)]\n"
+                "mod tests {\n"
+                "    async fn spawn() { axum::serve(l, app()).await; }\n"
+                "}\n",
+                # HttpServer::new from a crate other than actix-web.
+                "fn main() { let s = HttpServer::new(config); }\n"):
+            self.assertEqual(hdr001(source), [], source)
 
     def test_issue368_dos001_unbounded_body_read(self):
         """Issue #368: DOS001 — io.ReadAll / ioutil.ReadAll on a
@@ -8835,16 +8931,16 @@ class TestCache(unittest.TestCase):
         (issues #467 and #361), and to 27 when CRLF002 was
         added for PHP mail() header injection (issue #486), and to 28
         when EXC001 was ported to C# (issue #592), and to 29 when
-        CRY007 was ported to PHP (issue #589); the
+        CRY007 was ported to PHP (issue #589), and to 30 when
+        HDR001 was ported to Rust (issue #598); the
         version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 29,
-                         "CACHE_VERSION must be 29 after the CRY007 PHP port "
-                         "(issue #589) landed on top of the EXC001 C# port "
-                         "(issue #592), CRLF002 (issue #486), the HDR001 C# "
-                         "port (issue #467) and the EXC001 Go port (#361)")
+        self.assertEqual(loophalt.CACHE_VERSION, 30,
+                         "CACHE_VERSION must be 30 after HDR001 was ported "
+                         "to Rust (issue #598) landed on top of the CRY007 "
+                         "PHP port (issue #589)")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.
