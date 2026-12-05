@@ -372,3 +372,19 @@ func readSwallowPatternInert() {
 		_ = err // explicitly acknowledged, not an empty body
 	}
 }
+
+// --- TIMEOUT001-safe: clients with an explicit timeout stay silent ---
+func fetchWithTimeout() {
+	client := &http.Client{Timeout: 10 * time.Second} // safe: explicit timeout
+	req, _ := http.NewRequest("GET", "https://api.example.com/data", nil)
+	resp, _ := client.Do(req) // safe: client has a Timeout
+	_ = resp
+	_, _ = http.Get("https://api.example.com/data") // safe: file has a timeout client
+}
+
+func fetchWithContextTimeout(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", "https://api.example.com/data", nil)
+	_ = req
+}
