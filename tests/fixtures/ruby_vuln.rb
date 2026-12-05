@@ -324,3 +324,6 @@ WEBrick::HTTPServer.new(:Host => '0.0.0.0') # BIND001
 
 # SEC006: a provider token in a known leaked format
 leaked_provider_token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+# --- Issue #584: PERM001 world-writable permissions (was Rust-only) ---
+File.chmod(0777, '/tmp/x') # PERM001

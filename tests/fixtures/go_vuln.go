@@ -388,3 +388,8 @@ func readSwallowedReadErr() {
 
 // SEC006: a provider token in a known leaked format
 var leakedProviderToken = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+// --- Issue #584: PERM001 world-writable permissions (was Rust-only) ---
+func permWorldWritable() {
+	os.Chmod("/tmp/x", 0777) // PERM001
+}

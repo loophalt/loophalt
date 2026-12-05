@@ -358,3 +358,6 @@ def swallow_errors():
 
 # SEC006: a provider token in a known leaked format
 leaked_provider_token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+# --- Issue #584: PERM001 world-writable permissions (was Rust-only) ---
+os.chmod("/tmp/x", 0o777)  # PERM001

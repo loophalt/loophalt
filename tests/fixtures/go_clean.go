@@ -372,3 +372,8 @@ func readSwallowPatternInert() {
 		_ = err // explicitly acknowledged, not an empty body
 	}
 }
+
+// PERM001-safe: least-privilege modes stay silent (issue #584)
+func permSafeMode() {
+	os.Chmod("/tmp/x", 0644)
+}

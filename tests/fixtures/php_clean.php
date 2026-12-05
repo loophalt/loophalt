@@ -146,3 +146,6 @@ $multiLineHash = password_hash(
     PASSWORD_BCRYPT,
     ['cost' => 12]
 );
+
+// PERM001-safe: least-privilege modes stay silent (issue #584)
+chmod('/tmp/x', 0644);

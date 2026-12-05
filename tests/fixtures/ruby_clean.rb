@@ -241,3 +241,6 @@ end
 
 # Localhost-only WEBrick binds stay silent (BIND001).
 WEBrick::HTTPServer.new(:Port => 8080, :Host => '127.0.0.1')
+
+# PERM001-safe: least-privilege modes stay silent (issue #584)
+File.chmod(0644, '/tmp/x')

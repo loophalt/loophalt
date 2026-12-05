@@ -279,3 +279,7 @@ app.get('/plugin', (req, res) => {
 
 // SEC006: a provider token in a known leaked format
 const leakedProviderToken = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+// --- Issue #584: PERM001 world-writable permissions (was Rust-only) ---
+const fs = require('fs');
+fs.chmodSync('/tmp/x', 0o777); // PERM001

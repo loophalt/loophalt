@@ -168,3 +168,6 @@ const strongSalt = bcrypt.genSalt(12); // CRY007-safe: recommended cost
 const fsMod = require('fs'); // EVAL008-safe: literal module name
 const cfgMod = require('./config.js'); // EVAL008-safe: literal module name
 const cfgDyn = import('./config.js'); // EVAL008-safe: literal module name
+
+// PERM001-safe: least-privilege modes stay silent (issue #584)
+fsMod.chmodSync('/tmp/x', 0o644);

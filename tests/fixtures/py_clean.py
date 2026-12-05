@@ -231,3 +231,6 @@ import argon2
 
 strong_hash = bcrypt.hashpw(pw_bytes, bcrypt.gensalt(rounds=12))  # CRY007-safe: recommended cost
 strong_ph = argon2.PasswordHasher(time_cost=3, memory_cost=65536)  # CRY007-safe: at/above OWASP minimums
+
+# PERM001-safe: least-privilege modes stay silent (issue #584)
+os.chmod("/tmp/x", 0o644)
