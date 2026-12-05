@@ -112,7 +112,10 @@ VERSION = "1.4.0"
 # password_hash() calls with a low cost are now reported.
 # v30: CSRF001 now checks PHP files (issue #165), so POST handlers with
 # no CSRF token check are now reported.
-CACHE_VERSION = 30
+# v31: DESER001 now checks torch.load / joblib.load / numpy.load with
+# allow_pickle=True (issue #479), so previously silent dynamic loads
+# are now reported.
+CACHE_VERSION = 31
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -7728,6 +7731,49 @@ def rule_DESER001(ctx):
                     "Never let untrusted input choose the shelve path — "
                     "use a fixed path under your data directory, and "
                     "prefer JSON or SQLite for untrusted data."))
+            elif re.search(r"\btorch\.load\s*\(", line):
+                # torch.jit.load is TorchScript, not pickle — the regex
+                # above cannot match it ("torch.jit.load" has no
+                # "torch.load" substring).
+                for args in _iter_call_args(ctx.lines, i, r"\btorch\.load"):
+                    if not args.strip() \
+                            or is_string_literal(_first_arg(args)):
+                        continue
+                    out.append(ctx.hit(
+                        "DESER001", "high",
+                        "torch.load() on dynamic data", i,
+                        "torch.load unpickles the checkpoint — a crafted file "
+                        "executes arbitrary code during load (weights_only "
+                        "defaults to False on older torch).",
+                        "Load only checkpoints you trust, pass "
+                        "weights_only=True, or use safetensors."))
+            elif re.search(r"\bjoblib\.load\s*\(", line):
+                for args in _iter_call_args(ctx.lines, i, r"\bjoblib\.load"):
+                    if not args.strip() \
+                            or is_string_literal(_first_arg(args)):
+                        continue
+                    out.append(ctx.hit(
+                        "DESER001", "high",
+                        "joblib.load() on dynamic data", i,
+                        "joblib.load unpickles by design — loading a file "
+                        "chosen by user input is arbitrary code execution.",
+                        "Load only files you trust, or use a safe format "
+                        "such as JSON."))
+            elif re.search(r"\b(?:numpy|np)\.load\s*\(", line):
+                for args in _iter_call_args(ctx.lines, i,
+                                            r"\b(?:numpy|np)\.load"):
+                    # Only the opt-in is dangerous: allow_pickle=False (the
+                    # default) is safe, so a plain numpy.load stays silent.
+                    if "allow_pickle=True" not in re.sub(r"\s+", "", args):
+                        continue
+                    out.append(ctx.hit(
+                        "DESER001", "high",
+                        "numpy.load() with allow_pickle=True", i,
+                        "numpy.load with allow_pickle=True unpickles embedded "
+                        "objects — a crafted .npy file executes arbitrary "
+                        "code.",
+                        "Pass allow_pickle=False (the default) unless you "
+                        "fully trust the file."))
     elif ctx.lang == "php":
         for i, line in enumerate(ctx.lines, 1):
             # Every unserialize() call starting on this line, with its
