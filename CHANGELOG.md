@@ -86,6 +86,13 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   (`apiToken`, 32 chars), so the three rules fire on C# for the first
   time; `EXPECTED` entries added and the three pairs moved from
   `EXEMPT_MATRIX` to `PINNED_MATRIX`.
+- **JWT001 ported to C# (fixes #470)** — `new JwtSecurityToken(token)`
+  and `JwtSecurityTokenHandler.ReadJwtToken()` / `.ReadToken()` now fire
+  JWT001 (high, CWE-347), as does a `TokenValidationParameters` with
+  `ValidateIssuerSigningKey = false`; a real `ValidateToken()` call with
+  verification enabled stays silent, as do comment-only and string-only
+  mentions. C# fixtures extended and covered by selftest;
+  `CACHE_VERSION` 30.
 
 - **XPATH001 ported to Ruby (fixes #357)** — Nokogiri
   `.xpath()` / `.search()` / `.at_xpath()` / `.at()` with a user-controlled

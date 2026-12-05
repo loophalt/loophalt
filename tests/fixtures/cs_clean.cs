@@ -2,12 +2,14 @@
 using System;
 using System.Data.SqlClient;
 using System.Diagnostics;
+using System.IdentityModel.Tokens.Jwt;
 using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Web;
+using Microsoft.IdentityModel.Tokens;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
@@ -34,6 +36,18 @@ public class Clean
 
         var handler = new HttpClientHandler();
         handler.ServerCertificateCustomValidationCallback = (sender, cert, chain, errors) => errors == SslPolicyErrors.None;
+
+        var token = Request.Headers["Authorization"];
+        var validationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidateAudience = true,
+            ValidateLifetime = true,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(Environment.GetEnvironmentVariable("JWT_KEY"))),
+        };
+        var principal = new JwtSecurityTokenHandler().ValidateToken(token, validationParameters, out var validatedToken);
+        Console.WriteLine(principal.Identity.Name);
 
         var sha = SHA256.Create().ComputeHash(Encoding.UTF8.GetBytes("static-pepper"));
         var strongHash = BCrypt.Net.BCrypt.HashPassword(password, 12); // CRY007-safe: recommended cost
