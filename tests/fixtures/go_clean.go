@@ -372,3 +372,7 @@ func readSwallowPatternInert() {
 		_ = err // explicitly acknowledged, not an empty body
 	}
 }
+
+func hashPasswordSafe(pw []byte) ([]byte, error) {
+	return bcrypt.GenerateFromPassword(pw, 12) // CRY007-safe
+}

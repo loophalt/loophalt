@@ -309,7 +309,7 @@ EXPECTED = {
                    "SSRF001", "PATH001", "PATH002",
                    "CRY001", "CRY002", "SEC003", "SEC004", "REDIR001", "EVAL001", "JWT001",
                    "DBG001", "PPROF001", "REDOS002", "CSRF001", "CRY006", "DOS001", "TMO001",
-                   "ZIP001", "NOSQL001", "CLEAR001", "EXC001"},
+                   "ZIP001", "NOSQL001", "CLEAR001", "EXC001", "CRY007"},
     "go_bare_listen.go": {"HDR001", "SEC002", "TMO001"},
     "php_vuln.php": {"CRY007", "SEC006", "SEC001", "SEC002", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003", "EVAL009",
                      "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",
@@ -391,7 +391,7 @@ PINNED_MATRIX = {
     ("CRY004", "js"), ("CRY004", "php"), ("CRY004", "py"), ("CRY005", "go"),
     ("CRY005", "js"), ("CRY005", "php"), ("CRY005", "py"), ("CRY006", "cs"),
     ("CRY006", "go"), ("CRY006", "js"), ("CRY006", "php"), ("CRY006", "py"),
-    ("CRY006", "rb"), ("CRY006", "rs"), ("CRY007", "cs"), ("CRY007", "js"),
+    ("CRY006", "rb"), ("CRY006", "rs"), ("CRY007", "cs"), ("CRY007", "go"), ("CRY007", "js"),
     ("CRY007", "php"), ("CRY007", "py"), ("CSRF001", "go"), ("CSRF001", "js"),
     ("CSRF001", "php"), ("CSRF001", "py"), ("DBG001", "go"), ("DBG001", "js"),
     ("DBG001", "php"),
@@ -5485,6 +5485,13 @@ class TestFixtures(unittest.TestCase):
                     "}\n",
                     {("CRY007", 4, "high"), ("CRY007", 5, "medium"),
                      ("CRY007", 6, "high")}),
+            ".go": ("package main\n"
+                    "import \"golang.org/x/crypto/bcrypt\"\n"
+                    "func f(pw []byte) {\n"
+                    "    _, _ = bcrypt.GenerateFromPassword(pw, 4)\n"
+                    "    _, _ = bcrypt.GenerateFromPassword(pw, 7)\n"
+                    "}\n",
+                    {("CRY007", 4, "high"), ("CRY007", 5, "medium")}),
         }
         for suffix, (src, expected) in cases.items():
             with tempfile.NamedTemporaryFile(
@@ -5535,6 +5542,13 @@ class TestFixtures(unittest.TestCase):
                     "var b = BCrypt.Net.BCrypt.HashPassword(pw, "
                     "\"$2a$12$abcdefghijklmnopqrstuv\");\n"
                     "var c = BCrypt.Net.BCrypt.HashPassword(pw);\n"),
+            ".go": ("package main\n"
+                    "import \"golang.org/x/crypto/bcrypt\"\n"
+                    "func f(pw []byte, cost int) {\n"
+                    "    _, _ = bcrypt.GenerateFromPassword(pw, 12)\n"
+                    "    _, _ = bcrypt.GenerateFromPassword(pw, bcrypt.DefaultCost)\n"
+                    "    _, _ = bcrypt.GenerateFromPassword(pw, cost)\n"
+                    "}\n"),
         }
         for suffix, src in clean.items():
             with tempfile.NamedTemporaryFile(
@@ -8967,12 +8981,13 @@ class TestCache(unittest.TestCase):
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 30,
-                         "CACHE_VERSION must be 30 after the CSRF001 PHP port "
-                         "(issue #165) landed on top of the CRY007 PHP port "
-                         "(issue #589), the EXC001 C# port (issue #592), "
-                         "CRLF002 (issue #486), the HDR001 C# port "
-                         "(issue #467) and the EXC001 Go port (#361)")
+        self.assertEqual(loophalt.CACHE_VERSION, 31,
+                         "CACHE_VERSION must be 31 after the CRY007 Go port "
+                         "(issue #567) landed on top of the CSRF001 PHP port "
+                         "(issue #165), CRY007 PHP port (issue #589), "
+                         "EXC001 C# port (issue #592), CRLF002 (issue #486), "
+                         "the HDR001 C# port (issue #467) and the EXC001 Go "
+                         "port (#361)")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.
