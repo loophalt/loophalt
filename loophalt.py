@@ -112,7 +112,10 @@ VERSION = "1.4.0"
 # password_hash() calls with a low cost are now reported.
 # v30: CSRF001 now checks PHP files (issue #165), so POST handlers with
 # no CSRF token check are now reported.
-CACHE_VERSION = 30
+# v31: PATH001 now checks C# files (issue #563), so previously silent
+# File.* sinks with user-controlled paths are now reported and caches
+# need rescanning.
+CACHE_VERSION = 31
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -5139,6 +5142,14 @@ FILE_SINKS = {
     # the path as their first argument (also matches std::fs:: / tokio::fs::).
     "rs": [r"\bfs::(?:read|read_to_string|write)\s*\(",
            r"\bFile::(?:open|create)\s*\("],
+    # C# (issue #563): File.* helpers and the FileStream constructor
+    # take the path as their first argument; later arguments are
+    # contents or mode, not a path.
+    "cs": [r"\bFile\.(?:ReadAllText|ReadAllBytes|ReadAllLines|ReadLines|"
+           r"WriteAllText|WriteAllBytes|WriteAllLines|AppendAllText|"
+           r"AppendAllBytes|AppendAllLines|AppendText|Open|OpenRead|"
+           r"OpenWrite|OpenText|Create|CreateText)\s*\(",
+           r"\bnew\s+FileStream\s*\("],
 }
 
 
@@ -5209,7 +5220,10 @@ def rule_PATH001(ctx):
     flask = _py_uses_flask(ctx) if ctx.lang == "py" else False
     for i, line in enumerate(ctx.lines, 1):
         for pat in FILE_SINKS[ctx.lang]:
-            m = re.search(pat, line)
+            # C# (issue #563): match on the comment-stripped line so a
+            # sink named only in a // comment stays silent.
+            search_line = _code_line(line, "cs") if ctx.lang == "cs" else line
+            m = re.search(pat, search_line)
             if not m:
                 continue
             func = m.group(0)
@@ -5219,12 +5233,18 @@ def rule_PATH001(ctx):
                 # arguments the same way _sqli_rs does (issue #43).
                 args = next(
                     _iter_call_args(ctx.lines, i, re.escape(fname)), None)
+            elif ctx.lang == "cs":
+                args = call_args(search_line, re.escape(fname), lang="cs")
             else:
                 args = call_args(line, re.escape(fname))
-            if args is None:
+            if args is None and ctx.lang != "cs":
                 # PHP allows paren-less: include $file; / require "x.php";
                 rest = line[m.end():].strip().rstrip(";").strip()
                 args = rest if rest else None
+            if ctx.lang == "cs" and args is not None:
+                # Only the first argument is the path; later arguments
+                # are file contents or mode.
+                args = _first_arg(args)
             if ctx.lang == "py" and fname in ("send_file",
                                                "send_from_directory"):
                 # Flask-only sinks (issue #487). Only the second
@@ -5237,12 +5257,15 @@ def rule_PATH001(ctx):
                     parts = _split_top_level_args(args) if args else []
                     args = (parts[1].strip()
                             if len(parts) > 1 else None)
-            if args is None or is_string_literal(args):
+            if args is None or (is_string_literal(args)
+                                and not (ctx.lang == "cs"
+                                         and _cs_interp_present(args))):
                 continue
             taint_var, taint_src = ctx.flow(args, i)
             dynamic = (taint_var is not None or taint_src is not None
                        or re.search(r"\+\s*|\.\s*\$|\$\{", args)
-                       is not None)
+                       is not None
+                       or (ctx.lang == "cs" and _cs_interp_present(args)))
             if dynamic and ".." not in args:
                 out.append(ctx.hit(
                     "PATH001", "high",
@@ -12834,7 +12857,7 @@ RULES = [
     ("CMD005", ("rb",), rule_CMD005),
     ("CMD006", ("cs",), rule_CMD006),
     ("CMD007", ("rs",), rule_CMD007),
-    ("PATH001", ("js", "py", "go", "php", "rb", "rs"), rule_PATH001),
+    ("PATH001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_PATH001),
     ("PATH002", ("js", "py", "go", "php", "rs"), rule_PATH002),
     ("PATH003", ("py",), rule_PATH003),
     ("RAND001", ("js",), rule_RAND001),
