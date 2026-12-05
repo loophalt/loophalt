@@ -6,6 +6,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **EXC001 ported to Go (fixes #361)** — an empty
+  `if err != nil {}` block now fires EXC001 (medium, CWE-703), the Go
+  equivalent of Python `except: pass` and an empty JS/PHP `catch`.
+  Only an empty or comment-only body counts, so a block that logs,
+  returns or otherwise handles the error stays silent. The error name
+  follows Go convention (`err`, `err2`, `readErr`, `myError`), and the
+  `if err := f(); err != nil {` init-statement form is covered. An
+  `if` named only inside a string, raw string or comment stays silent.
+  Go fixtures extended and covered by selftest; `scan --rules` lists
+  EXC001 with `go`; `CACHE_VERSION` 24.
 - **UPL001 ported to Ruby (fixes #296)** — `params[:file]` (or
   another file-ish key) saved with `File.binwrite` / `File.open`
   in write mode / `File.write` / `IO.write` / `FileUtils.cp|mv`,

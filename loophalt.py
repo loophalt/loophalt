@@ -99,6 +99,7 @@ VERSION = "1.4.0"
 # v22: PATH001/PATH002 now check Flask send_file / send_from_directory
 # (issue #487), so previously silent Flask file-serving sinks are now
 # reported and caches need rescanning.
+# v24: EXC001 now checks Go files, so previous caches need rescanning.
 CACHE_VERSION = 24
 
 # Home of the rule docs: the README rules table carries one named anchor
@@ -11800,10 +11801,73 @@ def _php_mask_strings_and_comments(text):
     return "".join(masked)
 
 
+# Go: `if err != nil {}` — `err`, `err2`, or a name ending in `Err` /
+# `Error` (`readErr`, `myError`), with an optional `if` init statement
+# (`if err := f(); err != nil {`). Applied to one masked code line at a
+# time, so the lazy `.*?` spans cannot cross lines.
+_GO_EMPTY_ERR_IF = re.compile(
+    r"\bif\s+(?:.*?:=\s*.*?;\s*)?"
+    r"(?P<err>err\d*|[A-Za-z_]\w*(?:Err|Error))\s*!=\s*nil\s*\{")
+
+
 def rule_EXC001(ctx):
-    """Exception silently swallowed: Python except: pass, JS empty catch."""
+    """Exception silently swallowed: Python except: pass, JS/PHP empty
+    catch, Go empty if err != nil {}."""
     out = []
     lines = ctx.lines
+    if ctx.lang == "go":
+        # Go has no exceptions; the exact equivalent is an empty
+        # `if err != nil {}` block, which discards the error and lets
+        # the program continue as if the operation succeeded. Only an
+        # empty body (whitespace or comments) counts, so a block that
+        # logs, returns or handles the error stays silent. The finding
+        # goes on the line of the `if`. The error name follows Go
+        # convention: `err`, `err2`, or a name ending in `Err`/`Error`
+        # (`readErr`, `myError`); an `if` init statement
+        # (`if err := f(); err != nil {`) is allowed. Block comments
+        # and raw strings are blanked first, so an `if` named only
+        # inside one stays silent.
+        text = "\n".join(lines)
+        masked = _go_blank_multiline(text).split("\n")
+        code = [_strip_go_strings(_code_line(ln, "go")) for ln in masked]
+        for i, cl in enumerate(code):
+            m = _GO_EMPTY_ERR_IF.search(cl)
+            if not m:
+                continue
+            open_col = m.end() - 1  # the `{` opening the block
+            depth = 0
+            empty = True
+            done = False
+            for j in range(i, len(code)):
+                k = open_col if j == i else 0
+                while k < len(code[j]):
+                    ch = code[j][k]
+                    if ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        if depth == 0:
+                            done = True
+                            break
+                    elif depth >= 1 and not ch.isspace():
+                        empty = False
+                        done = True
+                        break
+                    k += 1
+                if done:
+                    break
+            if empty and done:
+                out.append(ctx.hit(
+                    "EXC001", "medium",
+                    "Error silently swallowed (empty if err != nil {})",
+                    i + 1,
+                    "An empty `if err != nil {}` block discards the "
+                    "error — the program continues as if the operation "
+                    "succeeded, and a failed read, write or request "
+                    "vanishes without a trace.",
+                    "Handle the error, return it, or at minimum log it "
+                    "with enough context to debug later."))
+        return out
     if ctx.lang in ("js", "php"):
         # Only an empty body (whitespace or comments) counts, so a catch
         # that logs, rethrows or handles the error stays silent. The
@@ -12533,7 +12597,7 @@ RULES = [
     ("SSH001", ("js", "py", "go", "php", "rb"), rule_SSH001),
     ("TIMEOUT001", ("py", "rb"), rule_TIMEOUT001),
     ("DOS001", ("go",), rule_DOS001),
-    ("EXC001", ("py", "js", "php"), rule_EXC001),
+    ("EXC001", ("py", "js", "php", "go"), rule_EXC001),
     ("ASSERT001", ("py", "php"), rule_ASSERT001),
     ("CLEAR001", ("js", "py", "go", "php", "rb"), rule_CLEAR001),
     ("DOCK001", ("docker",), rule_DOCK001),
