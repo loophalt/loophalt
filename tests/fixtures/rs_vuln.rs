@@ -2,6 +2,7 @@
 use std::fs;
 use std::fs::File;
 use std::process::Command;
+use zip::ZipArchive;
 
 fn main() {
     let api_key = "sk-live-9f2h7dKQp4vX8wZ1mN6b"; // SEC001
@@ -109,3 +110,20 @@ fn read_stdin_path() {
 }
 
 fn with_lifetime(_: &'static str) { let p = std::env::args().nth(1).unwrap(); let _d = fs::read(p).unwrap(); } // PATH001 (lifetime)
+
+// Zip Slip: archive extraction without path validation (ZIP001).
+fn extract_zip(zip_path: &str, dest: &std::path::Path) {
+    let zip_file = File::open(zip_path).unwrap();
+    let mut archive = ZipArchive::new(zip_file).unwrap();
+    archive.extract(dest).unwrap(); // ZIP001 (bulk extract: member names verbatim)
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).unwrap();
+        let mut out = File::create(dest.join(entry.name())).unwrap(); // ZIP001 (member name joined into dest)
+        std::io::copy(&mut entry, &mut out).unwrap();
+    }
+    let mut named = archive.by_name("config.toml").unwrap();
+    let target = dest.join(named.name());
+    let mut buf = Vec::new();
+    std::io::copy(&mut named, &mut buf).unwrap();
+    std::fs::write(&target, &buf).unwrap(); // ZIP001 (path via variable built from entry name)
+}

@@ -112,7 +112,9 @@ VERSION = "1.4.0"
 # password_hash() calls with a low cost are now reported.
 # v30: CSRF001 now checks PHP files (issue #165), so POST handlers with
 # no CSRF token check are now reported.
-CACHE_VERSION = 30
+# v31: ZIP001 now checks Rust files (issue #475), so previously silent
+# Rust extraction sinks are now reported and caches need rescanning.
+CACHE_VERSION = 31
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -8520,6 +8522,148 @@ def _zip001_rb(ctx):
     return out
 
 
+def _rs_zip001_guarded(text):
+    """True when the file carries a Rust destination-containment
+    guard: the resolved target path is verified to stay inside the
+    destination (canonicalize / absolutize plus a starts_with check),
+    or the file-level _ZIP_GUARD already covers it."""
+    if _gated_search(_ZIP_GUARD, text):
+        return True
+    return "starts_with" in text and re.search(
+        r"canonicalize|absolutize", text) is not None
+
+
+def _zip001_rs(ctx):
+    """Rust (zip crate): ZipArchive::extract bulk extraction, and
+    File::create / fs::write whose path is built from a zip member
+    name (file.name(), or a variable assigned from one). A guarded
+    extraction (resolved path verified to stay inside the destination)
+    stays silent — the file-level guard check covers it."""
+    raw = "\n".join(ctx.lines)
+    if "ZipArchive" not in raw and "zip::" not in raw:
+        return []
+    blanked = _go_blank_multiline(raw)
+    code = [_strip_strings(_code_line(line, "rs"))
+            for line in blanked.split("\n")]
+    text = "\n".join(code)
+    if _rs_zip001_guarded(text):
+        return []
+    # Archive variables: `let ... archive = ZipArchive::new(...)`.
+    archives = set()
+    for m in re.finditer(
+            r"\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=]+)?=\s*"
+            r"(?:zip::)?ZipArchive::new\s*\(", text):
+        archives.add(m.group(1))
+    for m in re.finditer(
+            r"\b(\w+)\s*=\s*(?:zip::)?ZipArchive::new\s*\(", text):
+        archives.add(m.group(1))
+    if not archives:
+        return []
+    archive_alt = "|".join(map(re.escape, sorted(archives)))
+    # Entry variables: `let ... file = archive.by_index(i)` /
+    # `archive.by_name(...)` (and decrypt variants).
+    entries = set()
+    for m in re.finditer(
+            r"\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=]+)?=\s*"
+            r"(?:&(?:mut\s+)?)?(?:" + archive_alt + r")"
+            r"\.(?:by_index|by_name|by_index_decrypt|"
+            r"by_name_decrypt)\s*\(", text):
+        entries.add(m.group(1))
+    if not entries:
+        # No entry access: only a bulk extract can still be unsafe.
+        entries = set()
+    entry_alt = None
+    name_pat = None
+    if entries:
+        entry_alt = "|".join(map(re.escape, sorted(entries)))
+        name_pat = re.compile(
+            r"\b(?:" + entry_alt + r")\.name\s*\(")
+    # Variables assigned from an entry name, directly or through a
+    # variable already built from one (e.g. name = file.name();
+    # target = dest.join(name)).
+    tainted = set()
+    assign_pat = re.compile(
+        r"\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=;]+)?=\s*([^\n;]*)")
+    reassign_pat = re.compile(
+        r"(?<![=!<>:\w])(\w+)\s*=(?!=)\s*([^\n;]*)")
+    if name_pat is not None:
+        for _ in range(3):
+            grew = False
+            for pat in (assign_pat, reassign_pat):
+                for m in pat.finditer(text):
+                    var, rhs = m.group(1), m.group(2)
+                    if var in tainted:
+                        continue
+                    if name_pat.search(rhs) or (tainted and re.search(
+                            r"\b(?:" + "|".join(
+                                map(re.escape, sorted(tainted)))
+                            + r")\b", rhs)):
+                        tainted.add(var)
+                        grew = True
+            if not grew:
+                break
+    var_pat = None
+    if tainted:
+        var_pat = re.compile(
+            r"\b(?:" + "|".join(map(re.escape, sorted(tainted)))
+            + r")\b")
+
+    def _uses_entry_name(args):
+        return bool((name_pat and name_pat.search(args))
+                    or (var_pat and var_pat.search(args)))
+
+    why_bulk = ("ZipArchive::extract() writes archive member names "
+                "verbatim — a crafted entry named '../../evil' "
+                "escapes the destination folder (Zip Slip).")
+    fix_bulk = ("Extract entry-by-entry, resolve each output path, "
+                "and reject anything that escapes the destination "
+                "directory (canonicalize + starts_with check) before "
+                "writing.")
+    why_manual = ("File::create/fs::write writes a zip member name "
+                  "verbatim — a crafted entry named '../../evil' "
+                  "escapes the destination folder (Zip Slip).")
+    fix_manual = ("Validate each member: resolve its absolute target "
+                  "path with canonicalize and require it to stay "
+                  "inside the destination directory (starts_with "
+                  "check) before writing.")
+    out = []
+    # Bulk extraction: archive.extract(dest) extracts every member
+    # verbatim, so the destination argument is irrelevant.
+    bulk_pat = re.compile(
+        r"\b(?:" + archive_alt + r")\s*\.\s*extract\s*\(")
+    for m in bulk_pat.finditer(text):
+        line = text.count("\n", 0, m.start()) + 1
+        out.append(ctx.hit(
+            "ZIP001", "high",
+            "Archive extraction without path validation (Zip Slip)",
+            line, why_bulk, fix_bulk))
+    if entry_alt is not None:
+        # Entry extraction: file.extract(...) writes that member's
+        # name verbatim when no destination is validated.
+        entry_pat = re.compile(
+            r"\b(?:" + entry_alt + r")\s*\.\s*extract\s*\(")
+        for m in entry_pat.finditer(text):
+            line = text.count("\n", 0, m.start()) + 1
+            out.append(ctx.hit(
+                "ZIP001", "high",
+                "Archive extraction without path validation (Zip Slip)",
+                line, why_bulk, fix_bulk))
+        # Manual extraction: File::create / fs::write into a path
+        # built from the entry name.
+        sink_pat = re.compile(
+            r"\b(?:File::create(?:_new)?|fs::write)\s*\(")
+        for m in sink_pat.finditer(text):
+            args = _jwt_go_call_args(text, m.end() - 1)
+            if not args or not _uses_entry_name(args[0]):
+                continue
+            line = text.count("\n", 0, m.start()) + 1
+            out.append(ctx.hit(
+                "ZIP001", "high",
+                "Archive extraction without path validation (Zip Slip)",
+                line, why_manual, fix_manual))
+    return out
+
+
 def rule_ZIP001(ctx):
     """Archive extraction without validating member paths."""
     text = "\n".join(ctx.lines)
@@ -8529,6 +8673,8 @@ def rule_ZIP001(ctx):
         return _zip001_go(ctx)
     if ctx.lang == "rb":
         return _zip001_rb(ctx)
+    if ctx.lang == "rs":
+        return _zip001_rs(ctx)
     if ctx.lang == "py":
         if guarded:
             return out
@@ -12866,7 +13012,7 @@ RULES = [
     ("NOSQL001", ("js", "py", "php", "go", "cs"), rule_NOSQL001),
     ("XXE001", ("py", "php"), rule_XXE001),
     ("REDIR001", ("js", "py", "go", "php", "rb"), rule_REDIR001),
-    ("ZIP001", ("js", "py", "php", "go", "rb"), rule_ZIP001),
+    ("ZIP001", ("js", "py", "php", "go", "rb", "rs"), rule_ZIP001),
     ("CSRF001", ("js", "py", "go", "php"), rule_CSRF001),
     ("UPL001", ("js", "py", "php", "go", "rb"), rule_UPL001),
     ("REDOS001", ("js", "py", "go", "php", "rb", "rs"), rule_REDOS001),

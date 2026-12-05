@@ -2,6 +2,7 @@
 use std::fs;
 use std::fs::File;
 use std::process::Command;
+use zip::ZipArchive;
 
 fn main() {
     // Secrets come from the environment, never from literals.
@@ -67,4 +68,20 @@ fn main() {
     // A comment naming a sink must stay silent.
     // Command::new("sh") with user input is dangerous — see the docs.
     // env::args() input is validated upstream.
+}
+
+// Zip extraction guarded by a destination-containment check (ZIP001).
+fn extract_zip_guarded(zip_path: &str, dest: &std::path::Path) {
+    let zip_file = File::open(zip_path).unwrap();
+    let mut archive = ZipArchive::new(zip_file).unwrap();
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).unwrap();
+        let target = dest.join(entry.name());
+        let target = target.canonicalize().unwrap();
+        if !target.starts_with(dest) {
+            continue;
+        }
+        let mut out = File::create(&target).unwrap();
+        std::io::copy(&mut entry, &mut out).unwrap();
+    }
 }
