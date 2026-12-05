@@ -202,3 +202,6 @@ $leakedProviderToken = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 
 <?php // CRY007: bcrypt with a trivial cost factor
 $weakHash = password_hash($pw, PASSWORD_BCRYPT, ['cost' => 4]);
+
+<?php // SSH001: SSH host-key verification disabled
+// StrictHostKeyChecking=no

@@ -241,3 +241,6 @@ end
 
 # Localhost-only WEBrick binds stay silent (BIND001).
 WEBrick::HTTPServer.new(:Port => 8080, :Host => '127.0.0.1')
+
+# SSH001-safe: host-key verification on stays silent
+Net::SSH.start(host, user, verify_host_key: true)

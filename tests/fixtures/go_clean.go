@@ -372,3 +372,6 @@ func readSwallowPatternInert() {
 		_ = err // explicitly acknowledged, not an empty body
 	}
 }
+
+// SSH001-safe: pinned host key stays silent
+var sshCfgOk = ssh.ClientConfig{HostKeyCallback: ssh.FixedHostKey(hostKey)}

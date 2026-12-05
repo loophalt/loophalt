@@ -324,3 +324,6 @@ WEBrick::HTTPServer.new(:Host => '0.0.0.0') # BIND001
 
 # SEC006: a provider token in a known leaked format
 leaked_provider_token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+# SSH001: SSH host-key verification disabled
+Net::SSH.start(host, user, verify_host_key: false)

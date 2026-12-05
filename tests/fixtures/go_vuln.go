@@ -388,3 +388,6 @@ func readSwallowedReadErr() {
 
 // SEC006: a provider token in a known leaked format
 var leakedProviderToken = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+// SSH001: SSH host-key verification disabled
+var sshCfg = ssh.ClientConfig{HostKeyCallback: ssh.InsecureIgnoreHostKey}

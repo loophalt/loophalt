@@ -146,3 +146,6 @@ $multiLineHash = password_hash(
     PASSWORD_BCRYPT,
     ['cost' => 12]
 );
+
+<?php // SSH001-safe: strict host-key checking stays silent
+// StrictHostKeyChecking=yes

@@ -279,3 +279,6 @@ app.get('/plugin', (req, res) => {
 
 // SEC006: a provider token in a known leaked format
 const leakedProviderToken = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+// SSH001: SSH host-key verification disabled
+var sshCfg = { StrictHostKeyChecking: "no" };
