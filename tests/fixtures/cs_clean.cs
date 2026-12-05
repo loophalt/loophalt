@@ -2,6 +2,7 @@
 using System;
 using System.Data.SqlClient;
 using System.Diagnostics;
+using System.DirectoryServices;
 using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -52,6 +53,11 @@ public class Clean
         var users = client.GetDatabase("app").GetCollection<User>("users");
         var safeUser = users.Find(Builders<User>.Filter.Eq(u => u.Id, "507f1f77bcf86cd799439011")).FirstOrDefault();
         var doc = BsonDocument.Parse("{ \"_id\": \"507f1f77bcf86cd799439011\" }");
+
+        // LDAP001 clean (issue #569): a static filter stays silent
+        using var searcher = new DirectorySearcher(entry);
+        searcher.Filter = "(objectClass=user)";
+        var ldapResult = searcher.FindOne();
     }
 
     public void ConfigureApp(string[] args)

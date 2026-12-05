@@ -334,7 +334,7 @@ EXPECTED = {
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001"},
@@ -408,7 +408,7 @@ PINNED_MATRIX = {
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
     ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
-    ("LDAP001", "rb"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
+    ("LDAP001", "rb"), ("LDAP001", "cs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LS001", "js"), ("MASS001", "rb"), ("MSG001", "js"),
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
     ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
@@ -8465,6 +8465,122 @@ class TestXpath001(unittest.TestCase):
              if f["rule_id"] == "XPATH001"}, {"high"})
 
 
+class TestLdapCs(unittest.TestCase):
+    """LDAP001 on C# (issue #569): DirectorySearcher.Filter built from
+    user input, plus the SearchRequest filter argument."""
+
+    def _ldap_ids(self, source):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "app.cs")
+            with open(path, "w") as fh:
+                fh.write(source)
+            _, findings = scan(path)
+        return rule_ids(findings)
+
+    def _ldap_findings(self, source):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "app.cs")
+            with open(path, "w") as fh:
+                fh.write(source)
+            _, findings = scan(path)
+        return [f for f in findings if f["rule_id"] == "LDAP001"]
+
+    _IMPORTS = ("using System.DirectoryServices;\n"
+                "using System.DirectoryServices.Protocols;\n")
+
+    def test_issue_fixture_flagged_with_taint(self):
+        # The issue's exact fixture: concat of a Request.Query value
+        # into .Filter fires LDAP001 (high) with a taint note.
+        got = self._ldap_findings(
+            self._IMPORTS +
+            "var uid = Request.Query[\"uid\"];\n"
+            "using var searcher = new DirectorySearcher(entry);\n"
+            "searcher.Filter = \"(uid=\" + uid + \")\";\n"
+            "var result = searcher.FindOne();\n")
+        self.assertEqual(len(got), 1,
+                         f"expected exactly one LDAP001 (got {got})")
+        self.assertEqual(got[0]["severity"], "high")
+        self.assertIn("uid", got[0].get("taint_flow") or "",
+                      f"expected a taint note naming uid (got {got[0]})")
+
+    def test_interpolated_and_formatted_flagged(self):
+        got = self._ldap_ids(
+            self._IMPORTS +
+            "var uid = Request.Query[\"uid\"];\n"
+            "using var searcher = new DirectorySearcher(entry);\n"
+            "searcher.Filter = $\"(uid={uid})\";\n")
+        self.assertIn("LDAP001", got)
+        got = self._ldap_ids(
+            self._IMPORTS +
+            "var uid = Request.Query[\"uid\"];\n"
+            "using var searcher = new DirectorySearcher(entry);\n"
+            "searcher.Filter = string.Format(\"(uid={0})\", uid);\n")
+        self.assertIn("LDAP001", got)
+
+    def test_search_request_filter_flagged(self):
+        # System.DirectoryServices.Protocols: the filter is the 2nd
+        # argument of new SearchRequest(dn, filter, scope, attrs).
+        got = self._ldap_ids(
+            self._IMPORTS +
+            "var uid = Request.Query[\"uid\"];\n"
+            "var req = new SearchRequest(\"dc=example,dc=com\", "
+            "\"(uid=\" + uid + \")\", SearchScope.Subtree, null);\n")
+        self.assertIn("LDAP001", got)
+
+    def test_static_filter_silent(self):
+        got = self._ldap_ids(
+            self._IMPORTS +
+            "using var searcher = new DirectorySearcher(entry);\n"
+            "searcher.Filter = \"(objectClass=user)\";\n"
+            "var result = searcher.FindOne();\n")
+        self.assertNotIn("LDAP001", got)
+
+    def test_no_directoryservices_silent(self):
+        # A .Filter = assignment in a file with no DirectoryServices
+        # usage is not an LDAP sink — .Filter exists on other types.
+        got = self._ldap_ids(
+            "var uid = Request.Query[\"uid\"];\n"
+            "var searcher = new Searcher();\n"
+            "searcher.Filter = \"(uid=\" + uid + \")\";\n")
+        self.assertNotIn("LDAP001", got)
+
+    def test_search_request_static_filter_silent(self):
+        got = self._ldap_ids(
+            self._IMPORTS +
+            "var req = new SearchRequest(\"dc=example,dc=com\", "
+            "\"(objectClass=user)\", SearchScope.Subtree, null);\n")
+        self.assertNotIn("LDAP001", got)
+
+    def test_sink_in_comment_or_string_silent(self):
+        got = self._ldap_ids(
+            self._IMPORTS +
+            "// searcher.Filter = \"(uid=\" + uid + \")\";\n"
+            "var note = \"searcher.Filter = \\\"(uid=*)\\\"\";\n")
+        self.assertNotIn("LDAP001", got)
+
+    def test_cs_ldap001_fixture_lines(self):
+        """Issue #569: every LDAP001-marked line in cs_vuln.cs fires
+        LDAP001, and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "cs_vuln.cs"))
+        ldap_lines = {f["line"] for f in findings
+                      if f["rule_id"] == "LDAP001"}
+        with open(os.path.join(FIX, "cs_vuln.cs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// LDAP001" in line
+        }
+        self.assertEqual(
+            ldap_lines, expected_lines,
+            "LDAP001 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - ldap_lines)}, "
+            f"extra {sorted(ldap_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "LDAP001"}, {"high"})
+
+
 class TestCookieSecureExplicitOff(unittest.TestCase):
     """COOKIE001 (issue #163): cookies with Secure explicitly disabled
     (secure: false / secure=False / 'secure' => false) must fire, while
@@ -8962,14 +9078,16 @@ class TestCache(unittest.TestCase):
         added for PHP mail() header injection (issue #486), and to 28
         when EXC001 was ported to C# (issue #592), and to 29 when
         CRY007 was ported to PHP (issue #589), and to 30 when
-        CSRF001 was ported to PHP (issue #165); the
+        CSRF001 was ported to PHP (issue #165), and to 31 when
+        LDAP001 was ported to C# (issue #569); the
         version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 30,
-                         "CACHE_VERSION must be 30 after the CSRF001 PHP port "
-                         "(issue #165) landed on top of the CRY007 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 31,
+                         "CACHE_VERSION must be 31 after the LDAP001 C# port "
+                         "(issue #569) landed on top of the CSRF001 PHP port "
+                         "(issue #165), the CRY007 PHP port "
                          "(issue #589), the EXC001 C# port (issue #592), "
                          "CRLF002 (issue #486), the HDR001 C# port "
                          "(issue #467) and the EXC001 Go port (#361)")

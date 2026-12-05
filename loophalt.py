@@ -112,7 +112,10 @@ VERSION = "1.4.0"
 # password_hash() calls with a low cost are now reported.
 # v30: CSRF001 now checks PHP files (issue #165), so POST handlers with
 # no CSRF token check are now reported.
-CACHE_VERSION = 30
+# v31: LDAP001 now checks C# files (issue #569), so previously silent
+# DirectorySearcher.Filter assignments are now reported and caches
+# need rescanning.
+CACHE_VERSION = 31
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -9739,9 +9742,100 @@ def _ldap001_rb(ctx, gated):
     return out
 
 
+# C# (System.DirectoryServices): a `.Filter =` assignment only counts
+# when the file actually uses DirectoryServices — .Filter exists on
+# other types too (same gate shape as the js/py _LDAP_GATE).
+_LDAP_CS_GATE = re.compile(
+    r"System\.DirectoryServices|DirectorySearcher|DirectoryEntry")
+
+
+def _ldap001_cs_dynamic(ctx, value, i):
+    """(taint_var, taint_src) when a C# filter value is built from input,
+    else None.
+
+    A tainted variable, a `$"..."` interpolation, a concatenation or
+    a String.Format / string.Format call counts as dynamic; a static
+    literal or an untainted variable / constant stays silent.
+    """
+    if is_single_string_literal(value):
+        return None  # static filter: safe
+    taint_var, taint_src = ctx.flow(value, i)
+    dynamic = (taint_var or taint_src
+               or _cs_interp_present(value)
+               or re.search(r'"\s*\+\s*|\+\\s*"', value)
+               or "String.Format(" in value
+               or "string.Format(" in value
+               or value in ctx.formatted_at(i))
+    if not dynamic:
+        return None  # untainted variable / constant: not provably input
+    return taint_var, taint_src
+
+
+def _ldap001_cs(ctx):
+    """C# branch: DirectorySearcher.Filter built from user input."""
+    out = []
+    if not _gated_search(_LDAP_CS_GATE, "\n".join(ctx.lines)):
+        return out
+    for i, line in enumerate(ctx.lines, 1):
+        code = _code_line(line, "cs")
+        m = _assign_match(code, r"\.Filter\s*=\s*(.+?);?\s*$", "cs")
+        if m:
+            value = m.group(1).strip()
+            flow = _ldap001_cs_dynamic(ctx, value, i)
+            if flow is not None:
+                taint_var, taint_src = flow
+                out.append(ctx.hit(
+                    "LDAP001", "high",
+                    "LDAP injection via unescaped input",
+                    i,
+                    "Building LDAP filters from raw input lets "
+                    "attackers inject wildcards and boolean clauses "
+                    "((|(uid=*))) to enumerate the directory or bypass "
+                    "authentication.",
+                    "Escape filter values per RFC 4515 (* ( ) \\ NUL -> "
+                    "\\2a \\28 \\29 \\5c \\00); .NET ships no built-in "
+                    "LDAP filter escaper, so escape by hand or use a "
+                    "library helper — never concat raw input into a "
+                    "filter.",
+                    taint=_taint_note(taint_var, taint_src,
+                                     "DirectorySearcher")))
+                continue
+        # System.DirectoryServices.Protocols: the filter is the 2nd
+        # argument of new SearchRequest(dn, filter, scope, attrs).
+        # The gate already covers this namespace (it contains
+        # "System.DirectoryServices"), so no second gate is needed.
+        args = call_args(code, r"new\s+SearchRequest")
+        if args is None:
+            continue
+        parts = _split_top_level_args(args)
+        if len(parts) < 2:
+            continue
+        value = parts[1].strip()
+        flow = _ldap001_cs_dynamic(ctx, value, i)
+        if flow is not None:
+            taint_var, taint_src = flow
+            out.append(ctx.hit(
+                "LDAP001", "high",
+                "LDAP injection via unescaped input",
+                i,
+                "Building LDAP filters from raw input lets attackers "
+                "inject wildcards and boolean clauses ((|(uid=*))) to "
+                "enumerate the directory or bypass authentication.",
+                "Escape filter values per RFC 4515 (* ( ) \\ NUL -> "
+                "\\2a \\28 \\29 \\5c \\00); .NET ships no built-in "
+                "LDAP filter escaper, so escape by hand or use a "
+                "library helper — never concat raw input into a "
+                "filter.",
+                taint=_taint_note(taint_var, taint_src,
+                                 "SearchRequest")))
+    return out
+
+
 def rule_LDAP001(ctx):
     """LDAP filter/DN built from unescaped user input."""
     out = []
+    if ctx.lang == "cs":
+        return _ldap001_cs(ctx)
     sink = _LDAP_SINKS.get(ctx.lang)
     if not sink:
         return out
@@ -12875,7 +12969,7 @@ RULES = [
     ("TLS002", ("js", "py", "go", "php", "rb"), rule_TLS002),
     ("CRY005", ("js", "py", "php", "go"), rule_CRY005),
     ("LOG001", ("js", "py", "go", "php", "rb"), rule_LOG001),
-    ("LDAP001", ("js", "py", "php", "rb"), rule_LDAP001),
+    ("LDAP001", ("js", "py", "php", "rb", "cs"), rule_LDAP001),
     ("HDR001", ("js", "py", "go", "php", "cs"), rule_HDR001),
     ("SSTI001", ("js", "py", "go", "php", "rb"), rule_SSTI001),
     ("COOKIE001", ("js", "py", "php"), rule_COOKIE001),
