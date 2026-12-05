@@ -72,6 +72,13 @@ public class Vulnerable
         var tripleDes = TripleDES.Create(); // CRY003
         var sha = SHA256.Create().ComputeHash(Encoding.UTF8.GetBytes("static-pepper")); // safe: SHA-256 of a static string, not a password
 
+        // CRY005 (issue #566): ECB mode and a zero IV
+        var aes = Aes.Create();
+        aes.Mode = CipherMode.ECB; // CRY005 (ECB)
+        aes.IV = new byte[16]; // CRY005 (zero IV)
+        var aes2 = Aes.Create();
+        aes2.IV = new byte[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }; // CRY005 (explicit zero IV)
+
         // NOSQL001 (issue #473): MongoDB.Driver queries built from user input
         var client = new MongoClient("mongodb://localhost");
         var users = client.GetDatabase("app").GetCollection<User>("users");
