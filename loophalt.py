@@ -9026,6 +9026,108 @@ def rule_XXE001(ctx):
                     "call internal URLs (XXE / SSRF).",
                     "Pass LIBXML_NONET (and LIBXML_NOENT off) to the load "
                     "call, or disable the entity loader on PHP < 8."))
+    elif ctx.lang == "cs":
+        cs_code = [_code_line(l, "cs") for l in ctx.lines]
+        cs_text = "\n".join(cs_code)
+        if not re.search(
+                r"\b(?:System\.Xml|XmlDocument|XmlReader|"
+                r"XmlReaderSettings|XDocument)\b", cs_text):
+            return out
+        xml_doc_vars = set(re.findall(
+            r"\bXmlDocument\s+([A-Za-z_]\w*)\b", cs_text))
+        for m in re.finditer(
+                r"\b(?:var|[\w.]+)\s+([A-Za-z_]\w*)\s*=\s*new\s+"
+                r"XmlDocument\b", cs_text):
+            xml_doc_vars.add(m.group(1))
+        hardened_docs = set(re.findall(
+            r"\b([A-Za-z_]\w*)\s*\.\s*XmlResolver\s*=\s*null\b", cs_text))
+        for m in re.finditer(
+                r"\b([A-Za-z_]\w*)\s*=\s*new\s+XmlDocument\s*\{"
+                r"[^}]*\bXmlResolver\s*=\s*null", cs_text, re.DOTALL):
+            hardened_docs.add(m.group(1))
+        parse_settings = set(re.findall(
+            r"\b([A-Za-z_]\w*)\s*\.\s*DtdProcessing\s*=\s*"
+            r"DtdProcessing\.Parse\b", cs_text))
+        for m in re.finditer(
+                r"\b([A-Za-z_]\w*)\s*=\s*new\s+XmlReaderSettings\s*\{"
+                r"[^}]*\bDtdProcessing\s*=\s*DtdProcessing\.Parse\b",
+                cs_text, re.DOTALL):
+            parse_settings.add(m.group(1))
+        for m in re.finditer(
+                r"\b([A-Za-z_]\w*)\s*\.\s*DtdProcessing\s*=\s*"
+                r"DtdProcessing\.(?:Prohibit|Ignore)\b", cs_text):
+            parse_settings.discard(m.group(1))
+        has_unhardened_parse = (
+            "DtdProcessing.Parse" in cs_text
+            and "DtdProcessing.Prohibit" not in cs_text
+            and "DtdProcessing.Ignore" not in cs_text)
+        unsafe_readers = set()
+        for i, code in enumerate(cs_code, 1):
+            m_doc = re.search(
+                r"\b([A-Za-z_]\w*)\s*\.\s*(LoadXml|Load)\s*\(", code)
+            if m_doc:
+                recv = m_doc.group(1)
+                args = call_args(code[m_doc.start():],
+                                 r"\.\s*(?:LoadXml|Load)", lang="cs")
+                if recv in xml_doc_vars and recv not in hardened_docs \
+                        and args is not None:
+                    first = _first_arg(args).strip()
+                    verbatim = (not _cs_interp_present(first)
+                                and re.fullmatch(r'@"([^"]|"")*"', first))
+                    static = verbatim or (
+                        not _cs_interp_present(first)
+                        and is_string_literal(first)
+                        and is_single_string_literal(first))
+                    if not static:
+                        out.append(ctx.hit(
+                            "XXE001", "high",
+                            "XML load without XXE hardening", i,
+                            "Loading untrusted XML without disabling "
+                            "XmlResolver or DTD processing lets a crafted "
+                            "document read local files or call internal URLs "
+                            "(XXE / SSRF).",
+                            "Set doc.XmlResolver = null on XmlDocument, or "
+                            "use XmlReader with DtdProcessing.Prohibit."))
+                        continue
+            m_rdr = re.search(r"\bXmlReader\s*\.\s*Create\s*\(", code)
+            if m_rdr:
+                args = call_args(code[m_rdr.start():],
+                                 r"\bXmlReader\s*\.\s*Create", lang="cs") or ""
+                arg_parts = [p.strip() for p in _split_top_level_args(args)]
+                uses_parse = (
+                    "DtdProcessing.Parse" in args
+                    or any(s in arg_parts for s in parse_settings)
+                    or (has_unhardened_parse and len(arg_parts) >= 2))
+                if uses_parse:
+                    m_assign = re.search(
+                        r"\b([A-Za-z_]\w*)\s*=\s*XmlReader\s*\.\s*Create\b",
+                        code)
+                    if m_assign:
+                        unsafe_readers.add(m_assign.group(1))
+                    out.append(ctx.hit(
+                        "XXE001", "high",
+                        "XML reader with DtdProcessing.Parse enabled", i,
+                        "Enabling DtdProcessing.Parse on XmlReaderSettings "
+                        "allows external entity expansion (XXE) and DTD "
+                        "billion-laughs DoS on untrusted XML.",
+                        "Keep the default DtdProcessing.Prohibit on "
+                        "XmlReaderSettings and set XmlResolver = null."))
+                    continue
+            m_xd = re.search(
+                r"\bXDocument\s*\.\s*(Load|Parse)\s*\(", code)
+            if m_xd:
+                args = call_args(code[m_xd.start():],
+                                 r"\bXDocument\s*\.\s*(?:Load|Parse)",
+                                 lang="cs") or ""
+                arg_parts = [p.strip() for p in _split_top_level_args(args)]
+                if any(r in arg_parts for r in unsafe_readers):
+                    out.append(ctx.hit(
+                        "XXE001", "high",
+                        "XDocument load with DTD-enabled XmlReader", i,
+                        "Passing an XmlReader with DtdProcessing.Parse to "
+                        "XDocument allows external entity expansion (XXE).",
+                        "Use DtdProcessing.Prohibit and XmlResolver = null "
+                        "on XmlReaderSettings."))
     return out
 
 
@@ -14248,7 +14350,7 @@ RULES = [
     ("PROTO001", ("js",), rule_PROTO001),
     ("DESER001", ("js", "py", "php"), rule_DESER001),
     ("NOSQL001", ("js", "py", "php", "go", "cs"), rule_NOSQL001),
-    ("XXE001", ("py", "php"), rule_XXE001),
+    ("XXE001", ("py", "php", "cs"), rule_XXE001),
     ("REDIR001", ("js", "py", "go", "php", "rb"), rule_REDIR001),
     ("ZIP001", ("js", "py", "php", "go", "rb"), rule_ZIP001),
     ("CSRF001", ("js", "py", "go", "php"), rule_CSRF001),
