@@ -188,3 +188,9 @@ public string ReadTraversal(HttpRequest Request)
 {
     return File.ReadAllText("data/../" + Request.Query["f"]); // PATH002
 }
+
+public string ParseUnverifiedJwt(string token)
+{
+    var jwt = new JwtSecurityToken(token); // JWT001
+    return jwt.Subject;
+}

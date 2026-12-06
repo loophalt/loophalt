@@ -8184,6 +8184,36 @@ def rule_JWT001(ctx):
     """JWT decoded without verification."""
     if ctx.lang == "go":
         return _jwt001_go(ctx)
+    if ctx.lang == "cs":
+        out = []
+        for i, line in enumerate(ctx.lines, 1):
+            code = _code_line(line, "cs")
+            ctor_hit = False
+            m_ctor = re.search(r"\bnew\s+JwtSecurityToken\s*\(", code)
+            if m_ctor:
+                args = call_args(
+                    code[m_ctor.start():], r"\bnew\s+JwtSecurityToken",
+                    lang="cs")
+                if args and args.strip():
+                    parts = [p.strip() for p in _split_top_level_args(args)]
+                    if len(parts) == 1 and not re.search(
+                            r"\b(?:signingCredentials|claims|issuer|"
+                            r"audience|expires|notBefore)\s*:", args):
+                        ctor_hit = True
+            read_hit = bool(re.search(
+                r"\.\s*(?:ReadJwtToken|ReadToken|ReadJsonWebToken)\s*\(",
+                code))
+            if ctor_hit or read_hit:
+                out.append(ctx.hit(
+                    "JWT001", "high", "JWT decoded without verification", i,
+                    "new JwtSecurityToken(token) and ReadJwtToken() / "
+                    "ReadToken() parse the token without verifying its "
+                    "signature, so trusting those claims for auth lets "
+                    "attackers forge arbitrary tokens.",
+                    "Always use ValidateToken() (or ValidateTokenAsync()) "
+                    "with an explicit ValidAlgorithms allowlist and "
+                    "ValidateIssuerSigningKey = true."))
+        return out
     pats = {
         "js": [r"(?i)\bjwt\.decode\s*\("],
         "py": [r"(?i)\bjwt\.decode\s*\("],
@@ -14241,7 +14271,7 @@ RULES = [
     ("SSRF001", ("js", "py", "go", "php", "rb"), rule_SSRF001),
     ("AUTH001", ("js", "py", "go", "php", "cs"), rule_AUTH001),
     ("CORS001", ("js", "py", "go", "php", "rs"), rule_CORS001),
-    ("JWT001", ("js", "py", "php", "go"), rule_JWT001),
+    ("JWT001", ("js", "py", "php", "go", "cs"), rule_JWT001),
     ("TLS001", ("js", "py", "php", "rb", "rs"), rule_TLS001),
     ("DBG001", ("js", "py", "go", "php", "rb"), rule_DBG001),
     ("ERR001", ("js", "py", "go", "php", "rb"), rule_ERR001),
