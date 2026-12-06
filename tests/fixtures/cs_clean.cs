@@ -152,3 +152,20 @@ public List<User> SafeEfCore(AppDbContext db, string name)
     var second = db.Users.FromSqlRaw("SELECT * FROM Users WHERE Name = @p0", name).ToList();
     return db.Users.FromSqlInterpolated($"SELECT * FROM Users WHERE Name = {name}").ToList();
 }
+
+// Issue #468 clean: token validated on the action
+public class SafeProfileController : Controller
+{
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public IActionResult Save(string name)
+    {
+        return Ok();
+    }
+
+    [HttpGet]
+    public IActionResult Show()
+    {
+        return Ok();
+    }
+}
