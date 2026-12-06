@@ -174,3 +174,13 @@ public List<User> WeakEfCore(AppDbContext db, string name)
 {
     return db.Users.FromSqlRaw($"SELECT * FROM Users WHERE Name = '{name}'").ToList();
 }
+
+// Issue #468: state-changing action with no token validation
+public class ProfileController : Controller
+{
+    [HttpPost]
+    public IActionResult Save(string name)
+    {
+        return Ok();
+    }
+}
