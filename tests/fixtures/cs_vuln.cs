@@ -188,3 +188,8 @@ public string ReadTraversal(HttpRequest Request)
 {
     return File.ReadAllText("data/../" + Request.Query["f"]); // PATH002
 }
+
+public IActionResult OpenRedirect(HttpRequest Request)
+{
+    return Redirect(Request.Query["next"]); // REDIR001
+}

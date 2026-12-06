@@ -167,3 +167,12 @@ public string ReadStaticRelative()
 {
     return File.ReadAllText("../data/x.txt"); // PATH002-safe: static literal
 }
+
+public IActionResult SafeRedirect(string next)
+{
+    if (Url.IsLocalUrl(next))
+    {
+        return LocalRedirect(next); // REDIR001-safe
+    }
+    return Redirect("/home"); // REDIR001-safe
+}
