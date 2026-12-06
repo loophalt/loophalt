@@ -145,7 +145,10 @@ VERSION = "1.4.0"
 # v44: AUTH001 now checks Ruby files (issue #355), so previously silent
 # Rails admin controllers without authentication are now reported and
 # caches need rescanning.
-CACHE_VERSION = 44
+# v45: DISP001 now checks Python files (issue #359), so previously
+# silent getattr()/setattr() calls with a user-controlled attribute
+# name are now reported and caches need rescanning.
+CACHE_VERSION = 45
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -6974,12 +6977,63 @@ def _disp_flow(ctx, expr, lineno):
     return ctx.flow(expr, lineno)
 
 
+def _py_disp_code(text):
+    """Python expression text with inert string-literal contents removed.
+
+    Plain string/bytes literals become '""'; an f-string keeps only its
+    {...} interpolation expressions, which are live code. A tainted
+    variable name that merely appears inside a literal
+    (getattr(obj, "method")) is inert text and must not flag, while a
+    name built from one (getattr(obj, "pre_" + method),
+    getattr(obj, f"{method}")) still flows. Doubled braces ({{ / }})
+    are literal text in an f-string, not interpolation.
+    """
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        m = re.match(r"([rubf]{0,3})('''|\"\"\"|'|\")", text[i:], re.I)
+        if not m or (i and (text[i - 1].isalnum() or text[i - 1] == "_")):
+            out.append(text[i])
+            i += 1
+            continue
+        prefix, quote = m.group(1).lower(), m.group(2)
+        is_f = "f" in prefix
+        j = i + len(m.group(0))
+        interp = []
+        while j < n:
+            if text[j] == "\\":
+                j += 2
+                continue
+            if is_f and text.startswith(("{{", "}}"), j):
+                j += 2
+                continue
+            if is_f and text[j] == "{":
+                depth = 1
+                k = j + 1
+                while k < n and depth:
+                    if text[k] == "{":
+                        depth += 1
+                    elif text[k] == "}":
+                        depth -= 1
+                    k += 1
+                interp.append(text[j + 1:k - 1])
+                j = k
+                continue
+            if text.startswith(quote, j):
+                break
+            j += 1
+        out.append(" ".join(interp) if is_f and interp else '""')
+        i = j + len(quote) if j < n else n
+    return "".join(out)
+
+
 def rule_DISP001(ctx):
     """Ruby dynamic dispatch on user-controlled input: send /
     public_send / __send__ with a tainted method name, and
     String#constantize on a tainted class name. PHP: call_user_func /
     call_user_func_array with a tainted callable, variable method calls
-    ($obj->$method()), and variable variables ($$var / ${$var})."""
+    ($obj->$method()), and variable variables ($$var / ${$var}).
+    Python: getattr() / setattr() with a tainted attribute name."""
     if ctx.lang == "php":
         out = []
         for i, line in enumerate(ctx.lines, 1):
@@ -7068,6 +7122,56 @@ def rule_DISP001(ctx):
                     "named keys explicitly.",
                     taint=_taint_note(taint_var, taint_src,
                                      "variable variable")))
+        return out
+    if ctx.lang == "py":
+        out = []
+        for i, line in enumerate(ctx.lines, 1):
+            if not re.search(
+                    r"(?<![\w.])getattr\s*\(|(?<![\w.])setattr\s*\(", line):
+                continue
+            # Comment stripping comes first, so a sink named only in a
+            # comment stays silent; _in_string keeps a sink named only
+            # in a string literal out. _iter_call_args collects a call
+            # across physical lines, so a wrapped call still fires.
+            comment_at = _py_comment_at(line)
+            for name_pat, fname in ((r"(?<![\w.])getattr", "getattr"),
+                                    (r"(?<![\w.])setattr", "setattr")):
+                matches = list(re.finditer(name_pat + r"\s*\(", line))
+                if not matches:
+                    continue
+                real = {k for k, m in enumerate(matches)
+                        if (comment_at is None or m.start() < comment_at)
+                        and not _in_string(line, m.start(), "py")}
+                if not real:
+                    continue
+                for k, args in enumerate(
+                        _iter_call_args(ctx.lines, i, name_pat)):
+                    if k not in real:
+                        continue
+                    # The attribute name is the second argument for
+                    # both getattr(obj, name) and
+                    # setattr(obj, name, value); a tainted object with
+                    # a fixed name is not dispatch.
+                    parts = _split_top_level_args(args)
+                    if len(parts) < 2:
+                        continue
+                    name_arg = _py_disp_code(parts[1].strip())
+                    if not name_arg.strip(' "'):
+                        continue
+                    taint_var, taint_src = ctx.flow(name_arg, i)
+                    if taint_var is None and taint_src is None:
+                        continue
+                    out.append(ctx.hit(
+                        "DISP001", "high",
+                        f"{fname}() with user-controlled attribute name", i,
+                        f"{fname}() turns a string into an attribute "
+                        "access, so a user-controlled attribute name "
+                        "hands the attacker every attribute on the "
+                        "object — including private and dunder ones.",
+                        "Only dispatch attribute names from an allowlist, "
+                        "or map the input to a fixed set of attributes.",
+                        taint=_taint_note(taint_var, taint_src,
+                                         f"{fname}()")))
         return out
     if ctx.lang != "rb":
         return []
@@ -14412,7 +14516,7 @@ RULES = [
     ("DESER003", ("rb",), rule_DESER003),
     ("DESER004", ("cs",), rule_DESER004),
     ("MASS001", ("rb", "py"), rule_MASS001),
-    ("DISP001", ("rb", "php"), rule_DISP001),
+    ("DISP001", ("rb", "php", "py"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
     ("SEC007", ("py", "js"), rule_SEC007),

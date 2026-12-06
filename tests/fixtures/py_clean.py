@@ -268,3 +268,29 @@ open(safe_path)  # clean: sanitize() may validate
 escaped_path = escape(raw_name)
 open(escaped_path)  # clean: escape() may validate
 
+
+# --- Issue #359: DISP001 safe counterparts (must stay silent) ---
+def dispatch_literal_name(request):
+    method = request.args.get("method")  # tainted
+    return getattr(user, "display_name")  # DISP001-safe: literal name
+
+
+def dispatch_fixed_handler(request):
+    return getattr(handler, "list_items")  # DISP001-safe: literal name
+
+
+def dispatch_bound_literal(request):
+    name = "list_items"
+    return getattr(obj, name)  # DISP001-safe: name bound to a literal
+
+
+def dispatch_fstring_literal(request):
+    return getattr(obj, f"list_items")  # DISP001-safe: f-string, no interpolation
+
+
+def dispatch_setattr_literal(request):
+    setattr(obj, "display_name", value)  # DISP001-safe: literal name
+
+
+# getattr(obj, method)  # DISP001-safe: commented out
+note = "getattr(obj, method)"  # DISP001-safe: inside a string
