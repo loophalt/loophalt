@@ -18,7 +18,7 @@ This project is tested with BrowserStack.
 **Loophalt** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
 crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#
-and Dockerfiles, plus Terraform and Kubernetes manifests**. 118 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
+and Dockerfiles, plus Terraform and Kubernetes manifests**. 120 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
 
@@ -415,7 +415,7 @@ Loophalt found 3 issue(s): 1 critical, 2 high, 0 medium
   (no shell). Never concatenate input into a command string.
 ```
 
-## Rules (118)
+## Rules (120)
 The catalogue is also available as JSON — the same fields
 `scan --explain` shows — so docs and tooling need not maintain the
 list by hand:
@@ -460,6 +460,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-rand001"></a>RAND001 | medium | `Math.random()` for tokens/secrets (JS) |
 | <a name="rule-rand002"></a>RAND002 | medium | `random` module for secrets (Python) |
 | <a name="rule-rand003"></a>RAND003 | medium | `math/rand` for secrets (Go; `crypto/rand` aware) |
+| <a name="rule-rand006"></a>RAND006 | medium | `System.Random` / `Random.Shared` for tokens/secrets (C#) |
 | <a name="rule-cry001"></a>CRY001 | high | MD5 for password hashing |
 | <a name="rule-cry002"></a>CRY002 | high | SHA-1 for password hashing |
 | <a name="rule-cry006"></a>CRY006 | high | SHA-256/SHA-512 for password hashing |
@@ -504,6 +505,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-cookie001"></a>COOKIE001 | medium | Cookie set without HttpOnly, or HttpOnly/Secure explicitly disabled |
 | <a name="rule-rand004"></a>RAND004 | medium | `rand()`/`mt_rand()`/`uniqid()` for tokens/secrets (PHP) |
 | <a name="rule-rand005"></a>RAND005 | medium | `rand` for tokens/secrets (Ruby; `SecureRandom` aware) |
+| <a name="rule-rand007"></a>RAND007 | medium | `rand` crate non-CSPRNG randomness for tokens/secrets (Rust; `OsRng` aware) |
 | <a name="rule-tls003"></a>TLS003 | high | TLS validation off via `CERT_NONE`, unverified contexts, `VERIFYHOST=0`, `NODE_TLS_REJECT_UNAUTHORIZED=0`, Ruby `verify: false` / `ssl_verify_mode: VERIFY_NONE` |
 | <a name="rule-tls004"></a>TLS004 | high | Go `tls.Config{InsecureSkipVerify: true}` |
 | <a name="rule-tls005"></a>TLS005 | high | C# TLS validation disabled (`ServerCertificateCustomValidationCallback => true`, `DangerousAcceptAnyServerCertificateValidator`) |

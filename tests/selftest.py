@@ -334,10 +334,10 @@ EXPECTED = {
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "RAND006"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "CRY001", "CRY002", "CRY006",
-                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001"},
+                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "RAND007"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -360,7 +360,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-06 against current main (339 of 352 supported pairs).
+# 2026-12-06 against current main (341 of 354 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -426,7 +426,8 @@ PINNED_MATRIX = {
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
     ("PATH002", "py"), ("PATH002", "rs"), ("PATH003", "py"), ("PERM001", "rs"),
     ("PPROF001", "go"), ("PROTO001", "js"), ("RAND001", "js"), ("RAND002", "py"),
-    ("RAND003", "go"), ("RAND004", "php"), ("RAND005", "rb"), ("REDIR001", "go"),
+    ("RAND003", "go"), ("RAND004", "php"), ("RAND005", "rb"), ("RAND006", "cs"),
+    ("RAND007", "rs"), ("REDIR001", "go"),
     ("REDIR001", "js"), ("REDIR001", "php"), ("REDIR001", "py"), ("REDIR001", "rb"),
     ("REDIR002", "js"), ("REDOS001", "go"), ("REDOS001", "js"), ("REDOS001", "php"),
     ("REDOS001", "py"), ("REDOS001", "rb"), ("REDOS001", "rs"), ("REDOS002", "go"),
@@ -1255,8 +1256,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 118, "SARIF should list all 118 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 118,
+        self.assertEqual(len(rules), 120, "SARIF should list all 120 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 120,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -1498,12 +1499,12 @@ class TestFixtures(unittest.TestCase):
                     validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 118 rules with full        descriptions and help links (issue #7)."""
+        """A clean scan (0 results) still lists all 120 rules with full        descriptions and help links (issue #7)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
         self.assertEqual(code, 0)
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
-        self.assertEqual(len(rules), 118)
+        self.assertEqual(len(rules), 120)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -1862,12 +1863,76 @@ class TestFixtures(unittest.TestCase):
                               f"--fix-dry missing suggestion in {name} "
                               f"for: {expected}\n" + proc.stdout)
 
+    def test_rand006_rand007_issue_483(self):
+        """Issue #483: RAND006 (C# System.Random) and RAND007 (Rust rand
+        crate) fire on security-sensitive uses and stay silent for games,
+        CSPRNG alternatives and comments naming a sink."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        cs_src = (
+            "var rng = new Random();\n"                                  # 1
+            "string token = rng.Next(100000, 999999).ToString();\n"      # 2 RAND006
+            "string otp = Random.Shared.Next(100000, 999999).ToString();\n"  # 3 RAND006
+            "var deck = new List<string>();\n"                          # 4
+            "var shuffled = deck.OrderBy(x => rng.Next()).ToList();\n"  # 5 silent (shuffle)
+            "string safe = RandomNumberGenerator.GetInt32(100000, 999999).ToString();\n"  # 6 silent (CSPRNG)
+            "// rng.Next(100000, 999999) for a token in a comment\n"     # 7 silent (comment)
+        )
+        rs_src = (
+            "let mut rng = rand::thread_rng();\n"                       # 1
+            "let dice: u32 = rng.gen_range(1..7);\n"                    # 2 silent (game)
+            "let otp: u32 = rng.gen_range(100000..999999);\n"           # 3 RAND007
+            "let token: u32 = rand::random();\n"                        # 4 RAND007
+            "let key_seed = StdRng::seed_from_u64(42);\n"               # 5 RAND007
+            "let mut safe = rand::rngs::OsRng;\n"                       # 6
+            "let code: u32 = safe.gen_range(100000..999999);\n"         # 7 silent (OsRng)
+            "// let token = rand::random(); in a comment\n"             # 8 silent (comment)
+        )
+        for suffix, src, fired, silent in (
+                (".cs", cs_src, {2: "RAND006", 3: "RAND006"}, (1, 4, 5, 6, 7)),
+                (".rs", rs_src, {3: "RAND007", 4: "RAND007", 5: "RAND007"},
+                 (1, 2, 6, 7, 8))):
+            with tempfile.NamedTemporaryFile(
+                    suffix=suffix, mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                findings = loophalt.scan_file(path)
+                by_line = {f.line: f for f in findings}
+                for ln, rid in fired.items():
+                    self.assertIn(ln, by_line, f"line {ln}: {rid} did not fire")
+                    self.assertEqual(by_line[ln].rule_id, rid)
+                    self.assertEqual(by_line[ln].severity, "medium")
+                for ln in silent:
+                    self.assertNotIn(ln, by_line, f"line {ln}: flagged")
+            finally:
+                os.unlink(path)
+        # --fix-dry suggests the CSPRNG drop-in for each rule.
+        for name, src, expected in (
+                ("a.cs", "string token = rng.Next(100000, 999999).ToString();\n",
+                 "string token = RandomNumberGenerator.GetInt32(100000, 999999).ToString();"),
+                ("b.rs", "fn make_token() -> u32 {\n"
+                 "    let mut rng = rand::thread_rng();\n"
+                 "    rng.gen_range(100000..999999)\n}\n",
+                 "let mut rng = rand::rngs::OsRng;")):
+            with tempfile.TemporaryDirectory() as tmpdir:
+                target = os.path.join(tmpdir, name)
+                with open(target, "w") as fh:
+                    fh.write(src)
+                proc = subprocess.run(
+                    [sys.executable, SCANNER, "scan", target,
+                     "--fix-dry", "--no-color"],
+                    capture_output=True, text=True, cwd=ROOT)
+            self.assertIn(expected, proc.stdout,
+                          f"--fix-dry missing suggestion for {name}:\n"
+                          + proc.stdout)
+
     def test_rules_list(self):
         proc = subprocess.run(
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("118 rules total", proc.stdout)
+        self.assertIn("120 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2208,8 +2273,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 118,
-                         "--rules should list 118 rule IDs")
+        self.assertEqual(len(ids), 120,
+                         "--rules should list 120 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -10014,12 +10079,15 @@ class TestCache(unittest.TestCase):
         ported to Ruby (issue #289), and to 42 when taint started
         flowing through derived expressions (issue #222), and to 43
         when DBG001 was ported to Ruby (issue #295), and to 44 when
-        AUTH001 was ported to Ruby (issue #355); the version-3
+        AUTH001 was ported to Ruby (issue #355), and to 45 when
+        RAND006/RAND007 were added for C# System.Random and the Rust
+        rand crate (issue #483); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 44,
-                         "CACHE_VERSION must be 44 after the AUTH001 Ruby "
+        self.assertEqual(loophalt.CACHE_VERSION, 45,
+                         "CACHE_VERSION must be 45 after the RAND006/RAND007 "
+                         "rules (issue #483) landed on top of the AUTH001 Ruby "
                          "port (issue #355) landed on top of the DBG001 Ruby "
                          "port (issue #295) landed on top of taint flowing "
                          "through derived expressions (issue #222) on top "

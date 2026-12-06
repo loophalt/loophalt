@@ -92,3 +92,15 @@ fn verify_jwt(token: &str, key: &DecodingKey) {
 fn safe_cookie(token: &str) {
     let _c = Cookie::build("session", token).http_only(true).secure(true).finish(); // COOKIE001-safe
 }
+
+// RAND007-safe (issue #483): OsRng for one-time codes
+fn safe_code() -> u32 {
+    let mut rng = rand::rngs::OsRng;
+    rng.gen_range(100000..999999)
+}
+
+// RAND007-safe (issue #483): thread_rng only rolls dice for a game
+fn roll_dice() -> u32 {
+    let mut rng = rand::thread_rng();
+    rng.gen_range(1..7)
+}

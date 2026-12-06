@@ -130,3 +130,16 @@ fn weak_jwt_validation(token: &str, key: &DecodingKey) {
 fn weak_cookie(token: &str) {
     let _c = Cookie::build("session", token).path("/").finish(); // COOKIE001
 }
+
+// RAND007 (issue #483): non-CSPRNG randomness for a one-time code
+fn weak_code() -> u32 {
+    let mut rng = rand::thread_rng();
+    let otp: u32 = rng.gen_range(100000..999999);
+    otp
+}
+
+// RAND007 (issue #483): rand::random for a reset token
+fn weak_reset_code() -> u32 {
+    let token: u32 = rand::random();
+    token % 1000000
+}

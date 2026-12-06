@@ -145,7 +145,10 @@ VERSION = "1.4.0"
 # v44: AUTH001 now checks Ruby files (issue #355), so previously silent
 # Rails admin controllers without authentication are now reported and
 # caches need rescanning.
-CACHE_VERSION = 44
+# v45: RAND006/RAND007 are new rules for C# System.Random and Rust rand
+# crate non-CSPRNG randomness (issue #483), so previously silent token /
+# OTP generation with either is now reported and caches need rescanning.
+CACHE_VERSION = 45
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -11947,6 +11950,58 @@ def rule_RAND005(ctx):
     return out
 
 
+def rule_RAND006(ctx):
+    """System.Random used for security-sensitive values (C#)."""
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        code = _code_line(line, "cs")
+        if not re.search(r"new\s+Random\s*\(|Random\.Shared\b|"
+                         r"\.Next\s*\(|\.NextBytes\s*\(", code):
+            continue
+        if "RandomNumberGenerator" in code:
+            continue
+        prev = "" if i == 1 else _code_line(ctx.lines[i - 2], "cs")
+        context = code if i == 1 else prev + "\n" + code
+        if not re.search(r"(?i)(token|secret|password|passwd|key|nonce|otp|"
+                         r"session|uuid|captcha|salt)", context):
+            continue
+        out.append(ctx.hit(
+            "RAND006", "medium",
+            "System.Random for security-sensitive value (C#)", i,
+            "System.Random is a seeded, predictable PRNG — tokens, OTPs "
+            "and reset codes built on it can be guessed or brute-forced.",
+            "Use the CSPRNG: RandomNumberGenerator.GetInt32() / "
+            "RandomNumberGenerator.GetBytes()."))
+    return out
+
+
+def rule_RAND007(ctx):
+    """rand crate non-CSPRNG randomness for security-sensitive values (Rust)."""
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        code = _code_line(line, "rs")
+        if not re.search(r"rand::thread_rng\s*\(|rand::random\b|"
+                         r"\.gen_range\s*\(|\.gen\s*\(|"
+                         r"StdRng::seed_from_u64\s*\(\s*\d", code):
+            continue
+        if "OsRng" in code:
+            continue
+        prev = "" if i == 1 else _code_line(ctx.lines[i - 2], "rs")
+        context = code if i == 1 else prev + "\n" + code
+        if not re.search(r"(?i)(token|secret|password|passwd|key|nonce|otp|"
+                         r"session|uuid|captcha|salt)", context):
+            continue
+        out.append(ctx.hit(
+            "RAND007", "medium",
+            "Non-CSPRNG rand for security-sensitive value (Rust)", i,
+            "rand::thread_rng / rand::random are not cryptographically "
+            "secure — tokens, OTPs and reset codes built on them can be "
+            "guessed or brute-forced.",
+            "Use the CSPRNG: rand::rngs::OsRng — e.g. "
+            "OsRng.gen_range(...) / OsRng.fill_bytes(...)."))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # TLS003 — certificate validation off via CERT_NONE & friends
 # ---------------------------------------------------------------------------
@@ -14313,7 +14368,7 @@ def rule_EXTRACT001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 118 rules
+# Rule registry — 120 rules
 
 # ---------------------------------------------------------------------------
 
@@ -14397,6 +14452,8 @@ RULES = [
     ("COOKIE001", ("js", "py", "php", "rs"), rule_COOKIE001),
     ("RAND004", ("php",), rule_RAND004),
     ("RAND005", ("rb",), rule_RAND005),
+    ("RAND006", ("cs",), rule_RAND006),
+    ("RAND007", ("rs",), rule_RAND007),
     ("TLS003", ("js", "py", "php", "rb"), rule_TLS003),
     ("TLS004", ("go",), rule_TLS004),
     ("TLS005", ("cs",), rule_TLS005),
@@ -14511,6 +14568,7 @@ RULE_CWE = {
     # Weak randomness (CWE-338).
     "RAND001": "CWE-338", "RAND002": "CWE-338", "RAND003": "CWE-338",
     "RAND004": "CWE-338", "RAND005": "CWE-338",
+    "RAND006": "CWE-338", "RAND007": "CWE-338",
     # Weak / broken crypto (CWE-327); hardcoded IV (CWE-329);
     # password hashing (CWE-916).
     "CRY001": "CWE-916", "CRY002": "CWE-916", "CRY006": "CWE-916", "CRY007": "CWE-916", "CRY003": "CWE-327",
@@ -14933,7 +14991,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 118 rules, fired or not) stays fast. Returns {} when the file
+    all 120 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META
@@ -17032,6 +17090,29 @@ def suggest_fix(finding, lines, lang=None):
         new = re.sub(r"(?<![\w.])(?:Kernel\.|Random\.)?rand\s*\(",
                      "SecureRandom.random_number(", raw)
         return raw, new, "needs: require 'securerandom'"
+    if rid == "RAND006":
+        # rng.Next(min, max) / rng.Next(max) -> GetInt32 is a drop-in
+        # (both arities exist); rng.NextBytes(buf) -> GetBytes(buf)
+        # fills the same buffer. A bare `new Random()` declaration has
+        # no drop-in replacement, so it stays suggestion-less. The
+        # receiver goes too: keeping it would emit `rng` glued onto
+        # the replacement.
+        new = re.sub(r"(?<![\w.])[\w.]+\.NextBytes\s*\(",
+                     "RandomNumberGenerator.GetBytes(", raw)
+        if new == raw:
+            new = re.sub(r"(?<![\w.])[\w.]+\.Next\s*\(",
+                         "RandomNumberGenerator.GetInt32(", raw)
+        if new != raw:
+            return raw, new, ("needs: using System.Security.Cryptography; "
+                              "drop the now-unused Random instance")
+    if rid == "RAND007" and "rand::thread_rng()" in raw:
+        # rand::thread_rng() -> OsRng is a drop-in: OsRng is a unit
+        # struct implementing RngCore, so gen_range()/gen() calls on the
+        # same variable keep working. rand::random() and
+        # StdRng::seed_from_u64 have no drop-in, so they stay
+        # suggestion-less.
+        new = raw.replace("rand::thread_rng()", "rand::rngs::OsRng")
+        return raw, new, "needs: rand::rngs::OsRng in scope"
     if rid == "CRY001" and "md5" in raw:
         # Only the function reference: hashlib (or its alias) + .md5, a
         # package/bare call such as md5.New(), md5(...), or a 'md5' literal.

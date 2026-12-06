@@ -188,3 +188,18 @@ public string ReadTraversal(HttpRequest Request)
 {
     return File.ReadAllText("data/../" + Request.Query["f"]); // PATH002
 }
+
+// RAND006 (issue #483): System.Random for a security token
+public string WeakToken()
+{
+    var rng = new Random();
+    string token = rng.Next(100000, 999999).ToString();
+    return token;
+}
+
+// RAND006 (issue #483): Random.Shared for a one-time code
+public string WeakOtp()
+{
+    string otp = Random.Shared.Next(100000, 999999).ToString();
+    return otp;
+}

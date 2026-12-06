@@ -167,3 +167,16 @@ public string ReadStaticRelative()
 {
     return File.ReadAllText("../data/x.txt"); // PATH002-safe: static literal
 }
+
+// RAND006-safe (issue #483): CSPRNG for tokens
+public string StrongToken()
+{
+    return RandomNumberGenerator.GetInt32(100000, 999999).ToString();
+}
+
+// RAND006-safe (issue #483): System.Random only shuffles a deck, no secret involved
+public List<string> ShuffleDeck(List<string> deck)
+{
+    var rng = new Random();
+    return deck.OrderBy(_ => rng.Next()).ToList();
+}
