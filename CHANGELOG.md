@@ -12,6 +12,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   Files guarded by `csrf_token`, `hash_equals` with a session token,
   `VerifyCsrfToken` or Laravel `@csrf` stay silent. `scan --rules`
   now lists CSRF001 with `php`; `CACHE_VERSION` 30.
+- **HDR001 ported to Rust (fixes #598)** — a Rust axum app served
+  via `axum::serve`, an actix-web app built with `HttpServer::new`,
+  or a `Router` with routes, with no security-header middleware
+  anywhere now fires HDR001 (medium) once, at the server setup line.
+  tower-http's `SetResponseHeaderLayer` / `DefaultHeaders`,
+  actix-web's `DefaultHeaders` middleware, or middleware setting a
+  baseline header (CSP / X-Frame-Options / X-Content-Type-Options /
+  HSTS, including via the `http` crate's header constants) silences
+  it, as does a `Router` with no routes. Rust fixtures extended and
+  covered by selftest; `scan --rules` lists HDR001 with `rs`;
+  `CACHE_VERSION` 33.
 
 - **HDR001 ported to C# (fixes #467)** — a minimal-API ASP.NET Core
   app (`WebApplication.CreateBuilder` / `Create` / `new
