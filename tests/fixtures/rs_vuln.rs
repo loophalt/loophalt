@@ -109,3 +109,10 @@ fn read_stdin_path() {
 }
 
 fn with_lifetime(_: &'static str) { let p = std::env::args().nth(1).unwrap(); let _d = fs::read(p).unwrap(); } // PATH001 (lifetime)
+
+// HDR001: axum app served with no security-header middleware.
+async fn serve_app() {
+    let app = Router::new().route("/", get(|| async { "Hello" }));
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
+    axum::serve(listener, app).await.unwrap();
+}
