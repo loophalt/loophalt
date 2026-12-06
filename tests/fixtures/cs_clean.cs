@@ -167,3 +167,10 @@ public string ReadStaticRelative()
 {
     return File.ReadAllText("../data/x.txt"); // PATH002-safe: static literal
 }
+
+public async Task<string> FetchWithTimeout(string url)
+{
+    using var http = new HttpClient();
+    http.Timeout = TimeSpan.FromSeconds(30); // TIMEOUT001-safe
+    return await http.GetStringAsync(url);
+}
