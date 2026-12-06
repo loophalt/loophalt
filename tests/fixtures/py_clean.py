@@ -239,3 +239,10 @@ headers = {"Authorization": "Bearer " + api_token}
 requests.get("https://api.example.com/data", headers=headers, timeout=10)  # SEC007-safe: credential in header, not URL
 requests.get("https://api.example.com/data?page=2", timeout=10)  # SEC007-safe: non-sensitive query param
 requests.post("https://api.example.com/login", data={"password": pw}, timeout=10)  # SEC007-safe: credential in POST body
+
+
+# --- MASS001-safe: explicit fields and validated forms ---
+user = User(name=request.form["name"], email=request.form["email"])
+form = UserForm(request.POST)
+if form.is_valid():
+    form.save()
