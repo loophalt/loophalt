@@ -54,6 +54,10 @@ public class Clean
         var safeUser = users.Find(Builders<User>.Filter.Eq(u => u.Id, "507f1f77bcf86cd799439011")).FirstOrDefault();
         var doc = BsonDocument.Parse("{ \"_id\": \"507f1f77bcf86cd799439011\" }");
 
+        // LOG001 clean (issue #590): non-sensitive values stay silent
+        _logger.LogInformation("User {User} logged in", username);
+        Log.Information("Request completed in {Elapsed} ms", elapsed);
+
         // LDAP001 clean (issue #569): a static filter stays silent
         using var searcher = new DirectorySearcher(entry);
         searcher.Filter = "(objectClass=user)";
