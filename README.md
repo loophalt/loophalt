@@ -416,6 +416,11 @@ Loophalt found 3 issue(s): 1 critical, 2 high, 0 medium
 ```
 
 ## Rules (117)
+
+The SEC001–SEC005 secret rules also scan `.env` and `.env.*` files
+(pseudo-language `env` in `scan --rules`); only the SEC family runs on
+config files, so no other rule fires on `.env` content.
+
 The catalogue is also available as JSON — the same fields
 `scan --explain` shows — so docs and tooling need not maintain the
 list by hand:
