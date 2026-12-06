@@ -413,3 +413,35 @@ req_args = request.args
 aliased = req_args.get("x")
 open(aliased)  # PATH001
 
+
+# --- Issue #359: DISP001 ported to Python (getattr/setattr on user input) ---
+def dispatch_method(request):
+    method = request.args.get("method")  # tainted
+    result = getattr(obj, method)()  # DISP001 (tainted var)
+    return result
+
+
+def dispatch_setattr(request):
+    setattr(obj, request.args.get("attr"), value)  # DISP001 (direct source)
+    return "ok"
+
+
+def dispatch_fstring(request):
+    method = request.args.get("method")  # tainted
+    return getattr(obj, f"{method}")  # DISP001 (f-string interpolation)
+
+
+def dispatch_concat(request):
+    method = request.args.get("method")  # tainted
+    return getattr(obj, "do_" + method)  # DISP001 (concatenation)
+
+
+def dispatch_percent(request):
+    method = request.args.get("method")  # tainted
+    return getattr(obj, "do_%s" % method)  # DISP001 (% formatting)
+
+
+def dispatch_multiline(request):
+    method = request.args.get("method")  # tainted
+    return getattr(  # DISP001 (multi-line call)
+        obj, method)
