@@ -70,6 +70,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   selftest; `scan --rules` lists EXC001 with `go`;
   `CACHE_VERSION` 25.
 
+- **DESER004 extended to the other unsafe .NET deserializers
+  (fixes #505)** — `NetDataContractSerializer.ReadObject`,
+  `LosFormatter.Deserialize` and `SoapFormatter.Deserialize` now
+  fire DESER004 like `BinaryFormatter.Deserialize` already did:
+  high on user-controlled input, medium on dynamic data, silent
+  on a constant payload. `Request.InputStream` and the classic
+  ASP.NET `Request["..."]` indexer now count as C# taint
+  sources, so the InputStream/ViewState shapes report high.
+  C# fixtures extended and covered by selftest;
+  `CACHE_VERSION` 43.
+
 - **UPL001 ported to Ruby (fixes #296)** — `params[:file]` (or
   another file-ish key) saved with `File.binwrite` / `File.open`
   in write mode / `File.write` / `IO.write` / `FileUtils.cp|mv`,
