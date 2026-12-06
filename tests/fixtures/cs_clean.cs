@@ -167,3 +167,9 @@ public string ReadStaticRelative()
 {
     return File.ReadAllText("../data/x.txt"); // PATH002-safe: static literal
 }
+
+public ClaimsPrincipal ValidateJwt(string token, TokenValidationParameters validationParameters)
+{
+    var handler = new JwtSecurityTokenHandler();
+    return handler.ValidateToken(token, validationParameters, out _);
+}
