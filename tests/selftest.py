@@ -328,6 +328,7 @@ EXPECTED = {
     "v2_vuln.php": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
                     "CMP001", "RAND004", "HDR001"},
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
+    "env_vuln.env": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
                      "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY006", "REDOS001", "ZIP001", "LOG001", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002"},
@@ -352,7 +353,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
          "v2_clean.php", "v2_clean.go", "mktemp_clean.py",
          "go_text_template_clean.go", "ruby_clean.rb", "ruby_clean.erb",
          "ruby_redirect_clean.rb", "tf_clean.tf", "k8s_clean.yaml",
-         "cs_clean.cs",
+         "cs_clean.cs", "env_clean.env",
          "rs_clean.rs", "Dockerfile_clean", "vue_clean.vue",
          "svelte_clean.svelte"]
 
@@ -360,7 +361,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-05 against current main (332 of 345 supported pairs).
+# 2026-12-06 against current main (338 of 351 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -432,13 +433,13 @@ PINNED_MATRIX = {
     ("REDOS001", "py"), ("REDOS001", "rb"), ("REDOS001", "rs"), ("REDOS002", "go"),
     ("REDOS002", "js"), ("REDOS002", "php"), ("REDOS002", "py"), ("REDOS002", "rb"), ("SEC001", "cs"),
     ("SEC001", "go"), ("SEC001", "js"), ("SEC001", "php"), ("SEC001", "py"),
-    ("SEC001", "rb"), ("SEC001", "rs"), ("SEC002", "cs"), ("SEC002", "go"),
+    ("SEC001", "rb"), ("SEC001", "rs"), ("SEC001", "env"), ("SEC002", "cs"), ("SEC002", "go"),
     ("SEC002", "js"), ("SEC002", "php"), ("SEC002", "py"), ("SEC002", "rb"),
-    ("SEC002", "rs"), ("SEC003", "cs"), ("SEC003", "go"), ("SEC003", "js"), ("SEC003", "php"),
-    ("SEC003", "py"), ("SEC003", "rb"), ("SEC003", "rs"), ("SEC004", "cs"), ("SEC004", "go"),
+    ("SEC002", "rs"), ("SEC002", "env"), ("SEC003", "cs"), ("SEC003", "go"), ("SEC003", "js"), ("SEC003", "php"),
+    ("SEC003", "py"), ("SEC003", "rb"), ("SEC003", "rs"), ("SEC003", "env"), ("SEC004", "cs"), ("SEC004", "go"),
     ("SEC004", "js"), ("SEC004", "php"), ("SEC004", "py"), ("SEC004", "rb"),
-    ("SEC004", "rs"), ("SEC005", "cs"), ("SEC005", "go"), ("SEC005", "js"), ("SEC005", "php"),
-    ("SEC005", "py"), ("SEC005", "rb"), ("SEC005", "rs"),
+    ("SEC004", "rs"), ("SEC004", "env"), ("SEC005", "cs"), ("SEC005", "go"), ("SEC005", "js"), ("SEC005", "php"),
+    ("SEC005", "py"), ("SEC005", "rb"), ("SEC005", "rs"), ("SEC005", "env"),
     ("SEC006", "cs"), ("SEC006", "go"), ("SEC006", "js"), ("SEC006", "php"),
     ("SEC006", "py"), ("SEC006", "rb"), ("SEC006", "rs"),
     ("SEC007", "js"), ("SEC007", "py"),
@@ -674,6 +675,83 @@ class TestFixtures(unittest.TestCase):
                     f"{name}: clean fixture produced findings: "
                     f"{[(f['rule_id'], f['line']) for f in findings]}")
                 self.assertEqual(code, 0, f"{name}: exit code should be 0")
+
+    def test_env_files(self):
+        """SEC001–SEC005 run on .env files and nothing else does; a
+        .env.example with placeholder values stays clean."""
+        code, findings = scan(os.path.join(FIX, "env_vuln.env"))
+        got = rule_ids(findings)
+        self.assertEqual(code, 1, "env fixture should exit 1")
+        self.assertTrue({"SEC001", "SEC002", "SEC003", "SEC004",
+                         "SEC005"} <= got,
+                        f"env fixture missing SEC rules (got {sorted(got)})")
+        self.assertTrue(got <= {"SEC001", "SEC002", "SEC003", "SEC004",
+                                "SEC005"},
+                        f"non-SEC rule fired on .env: {sorted(got)}")
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, ".env.example"), "w") as fh:
+                fh.write("AWS_ACCESS_KEY_ID=your_aws_access_key_id\n"
+                         "AWS_SECRET_ACCESS_KEY=your_aws_secret_access_key\n"
+                         "DATABASE_PASSWORD=changeme\n"
+                         "API_KEY=your_api_key_here\n")
+            code, findings = scan(os.path.join(d, ".env.example"))
+            self.assertEqual(findings, [],
+                             ".env.example with placeholders must stay clean: "
+                             f"{[(f['rule_id'], f['line']) for f in findings]}")
+            self.assertEqual(code, 0)
+            # directory scans pick up .env files too
+            with open(os.path.join(d, ".env"), "w") as fh:
+                fh.write("AWS_ACCESS_KEY_ID=" + "AKIA" + "JX7Q4K9M2P5R8T3Y\n")
+            with open(os.path.join(d, "app.py"), "w") as fh:
+                fh.write("x = 1\n")
+            code, findings = scan(d)
+            self.assertTrue(
+                any(f["path"].endswith(".env") and
+                    f["rule_id"] == "SEC004" for f in findings),
+                "directory scan did not flag the .env file")
+
+    def test_env_trailing_comment_values(self):
+        """A live dotenv value with a placeholder in a trailing comment
+        still fires; an assigned placeholder stays clean (CodeRabbit
+        review on #403: check the assigned value, not the comment)."""
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, ".env")
+            with open(path, "w") as fh:
+                fh.write('DB_PASSWORD=Str0ngDbPassw0rd! # "changeme"\n'
+                         'API_KEY=sk-live-9f8e7d6c5b4a39281706 # "your_api_key_here"\n'
+                         'DATABASE_PASSWORD=changeme # "Str0ngDbPassw0rd!"\n'
+                         'SECRET_KEY=placeholder-value # "sk-live-9f8e7d6c5b4a39281706"\n')
+            code, findings = scan(path)
+            by_line = {}
+            for f in findings:
+                by_line.setdefault(f["line"], set()).add(f["rule_id"])
+            self.assertIn("SEC002", by_line.get(1, set()),
+                          "live DB password with placeholder comment must fire")
+            self.assertIn("SEC001", by_line.get(2, set()),
+                          "live API key with placeholder comment must fire")
+            self.assertNotIn(3, by_line,
+                             "assigned placeholder password must stay clean")
+            self.assertNotIn(4, by_line,
+                             "assigned placeholder secret must stay clean")
+
+    def test_env_placeholder_aws_id_stays_clean(self):
+        """The AWS docs example key ID is a placeholder, not a live key
+        (CodeRabbit review on #403); a real AKIA key still fires."""
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, ".env.example")
+            with open(path, "w") as fh:
+                fh.write("AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\n")
+            code, findings = scan(path)
+            self.assertEqual(findings, [],
+                             "documented example AWS key ID must stay clean: "
+                             f"{[(f['rule_id'], f['line']) for f in findings]}")
+            self.assertEqual(code, 0)
+            path2 = os.path.join(d, ".env")
+            with open(path2, "w") as fh:
+                fh.write("AWS_ACCESS_KEY_ID=AKIAJX7Q4K9M2P5R8T3Y\n")
+            code, findings = scan(path2)
+            self.assertTrue(any(f["rule_id"] == "SEC004" for f in findings),
+                            "real AWS key ID must still fire")
 
     def test_ruby_jwt002_each_vulnerable_call(self):
         _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
@@ -9798,14 +9876,18 @@ class TestCache(unittest.TestCase):
         CORS002 was ported to Ruby (issue #283), and to 35 when
         HDR001 was ported to Rust (issue #598), and to 36 when
         SEC001-SEC006 gained IaC coverage (issue #485), and to
-        37 when MASS001 was ported to Python (issue #364); the
+        37 when MASS001 was ported to Python (issue #364), and to 38 when
+        SQLI006 gained EF Core sinks (issue #481), and to 39 when CORS001
+        was ported to Rust (issue #570), and to 40 when SEC001–SEC005
+        started scanning .env files (issue #147); the
         version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 39,
-                         "CACHE_VERSION must be 39 after the CORS001 Rust port (issue #570) "
-                         "landed on top of the SQLI006 EF Core "
+        self.assertEqual(loophalt.CACHE_VERSION, 40,
+                         "CACHE_VERSION must be 40 after the SEC001–SEC005 "
+                         ".env scan (issue #147) landed on top of the CORS001 "
+                         "Rust port (issue #570), the SQLI006 EF Core "
                          "sinks (issue #481), the MASS001 "
                          "Python port (issue #364), the SEC001-SEC006 IaC "
                          "coverage (issue #485) landed on top of the HDR001 Rust "
