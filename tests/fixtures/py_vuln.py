@@ -413,3 +413,27 @@ req_args = request.args
 aliased = req_args.get("x")
 open(aliased)  # PATH001
 
+# --- Issue #359: DISP001 ported to Python (getattr/setattr on user input) ---
+def dispatch_method(request):
+    method = request.args.get("method")  # tainted
+    result = getattr(obj, method)()  # DISP001 (tainted)
+    return result
+
+
+def set_user_attr(request):
+    setattr(obj, request.args.get("attr"), value)  # DISP001 (tainted)
+
+
+def dispatch_concat(request):
+    return getattr(obj, "run_" + request.args.get("suffix"))  # DISP001 (concatenated)
+
+
+def dispatch_fstring(request):
+    name = request.args.get("name")  # tainted
+    return getattr(obj, f"get_{name}")  # DISP001 (interpolated)
+
+
+def dispatch_default(request):
+    method = request.args.get("method")  # tainted
+    return getattr(obj, method, None)  # DISP001 (tainted, with default)
+
