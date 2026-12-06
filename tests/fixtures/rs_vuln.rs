@@ -130,3 +130,9 @@ fn weak_jwt_validation(token: &str, key: &DecodingKey) {
 fn weak_cookie(token: &str) {
     let _c = Cookie::build("session", token).path("/").finish(); // COOKIE001
 }
+
+async fn find_user_untrusted(collection: &mongodb::Collection<Document>) {
+    let username = std::env::args().nth(1).unwrap();
+    let filter = doc! { "user": username };
+    let _cur = collection.find(filter).await.unwrap(); // NOSQL001
+}
