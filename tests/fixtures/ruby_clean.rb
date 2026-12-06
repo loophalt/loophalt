@@ -29,6 +29,13 @@ User.where(q2) # safe: %Q without interpolation is constant
 
 eval("1 + 1")
 
+load "lib/tasks.rake"
+require_relative "lib/helper"
+PLUGIN = "json"
+require "plugins/#{PLUGIN}.rb" # safe: interpolation of a constant
+plugin = "json"
+require plugin # safe: literal var
+
 data = JSON.parse(params[:payload])
 doc = YAML.safe_load(params[:yaml])
 oj_literal = Oj.load('{"a":1}') # safe: constant JSON string
