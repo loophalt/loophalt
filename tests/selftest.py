@@ -10014,12 +10014,15 @@ class TestCache(unittest.TestCase):
         ported to Ruby (issue #289), and to 42 when taint started
         flowing through derived expressions (issue #222), and to 43
         when DBG001 was ported to Ruby (issue #295), and to 44 when
-        AUTH001 was ported to Ruby (issue #355); the version-3
-        rejection behaviour is unchanged."""
+        AUTH001 was ported to Ruby (issue #355), and to 45 when
+        multi-line sink calls stopped being missed (issue #574); the
+        version-3 rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 44,
-                         "CACHE_VERSION must be 44 after the AUTH001 Ruby "
+        self.assertEqual(loophalt.CACHE_VERSION, 45,
+                         "CACHE_VERSION must be 45 after multi-line sink "
+                         "calls stopped being missed (issue #574) landed "
+                         "on top of the AUTH001 Ruby "
                          "port (issue #355) landed on top of the DBG001 Ruby "
                          "port (issue #295) landed on top of taint flowing "
                          "through derived expressions (issue #222) on top "
@@ -13358,6 +13361,157 @@ class TestCookie001Rust(unittest.TestCase):
             'let _r = Response::builder().header("Set-Cookie", "session=abc; HttpOnly; Secure; SameSite=Lax");\n'
         )
         self.assertEqual(self._scan_rs(clean), [])
+
+
+class TestIssue574MultilineSinkCalls(unittest.TestCase):
+    """Issue #574: a sink call whose opening paren is the last thing
+    on its line was silently missed — call_args() extracted arguments
+    from a single line only, so ``os.system(\\n x)`` saw empty
+    arguments. The command/eval/SQL sink rules now collect arguments
+    across lines, and a multi-line source assignment
+    (``x = (\\n input())``) taints its target. Clean multi-line calls
+    stay silent, and sink-shaped text in strings/comments never
+    fires."""
+
+    def _hits(self, lang, src, rule):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        ctx = loophalt.Ctx(f"t.{lang}", lang, src.splitlines())
+        return rule(loophalt, ctx)
+
+    def test_python_os_system_multiline(self):
+        hits = self._hits(
+            "py",
+            'import os\nx = input("c: ")\nos.system(\n    x)\n',
+            lambda m, ctx: m.rule_CMD002(ctx))
+        self.assertEqual([(f.rule_id, f.line) for f in hits],
+                         [("CMD002", 3)])
+        self.assertTrue(hits[0].taint)
+
+    def test_python_subprocess_multiline(self):
+        hits = self._hits(
+            "py",
+            "import subprocess, sys\nsubprocess.run(\n"
+            "    sys.argv[1], shell=True)\n",
+            lambda m, ctx: m.rule_CMD002(ctx))
+        self.assertEqual([(f.rule_id, f.line) for f in hits],
+                         [("CMD002", 2)])
+        self.assertTrue(hits[0].taint)
+
+    def test_python_sql_multiline(self):
+        hits = self._hits(
+            "py",
+            'import sys\nq = sys.argv[1]\nconn.execute(\n'
+            '    "SELECT * FROM t WHERE x=" + q)\n',
+            lambda m, ctx: m._sqli_py(ctx))
+        self.assertEqual([(f.rule_id, f.line) for f in hits],
+                         [("SQLI002", 3)])
+        self.assertTrue(hits[0].taint)
+
+    def test_js_eval_multiline(self):
+        hits = self._hits(
+            "js",
+            "const q = process.argv[2];\neval(\n  q);\n",
+            lambda m, ctx: m.rule_EVAL001(ctx))
+        self.assertEqual([(f.rule_id, f.line) for f in hits],
+                         [("EVAL001", 2)])
+        self.assertTrue(hits[0].taint)
+
+    def test_js_exec_multiline(self):
+        hits = self._hits(
+            "js",
+            'const { exec } = require("child_process");\n'
+            "const q = process.argv[2];\nexec(\n  q);\n",
+            lambda m, ctx: m.rule_CMD001(ctx))
+        self.assertEqual([(f.rule_id, f.line) for f in hits],
+                         [("CMD001", 3)])
+        self.assertTrue(hits[0].taint)
+
+    def test_go_sql_multiline(self):
+        hits = self._hits(
+            "go",
+            'package main\nimport "os"\nfunc main() {\n'
+            "\tq := os.Args[1]\n\tdb.Query(\n"
+            '\t\t"SELECT * FROM t WHERE x=" + q)\n}\n',
+            lambda m, ctx: m._sqli_go(ctx))
+        self.assertEqual([(f.rule_id, f.line) for f in hits],
+                         [("SQLI003", 5)])
+        self.assertTrue(hits[0].taint)
+
+    def test_multiline_assignment_source_taints(self):
+        hits = self._hits(
+            "py",
+            'import os\nx = (\n    input("c: ")\n)\nos.system(x)\n',
+            lambda m, ctx: m.rule_CMD002(ctx))
+        self.assertEqual([(f.rule_id, f.line) for f in hits],
+                         [("CMD002", 5)])
+        self.assertTrue(hits[0].taint)
+        # JS: value on the next line after a bare ``=``.
+        hits = self._hits(
+            "js",
+            "const z =\n  process.argv[3];\neval(z);\n",
+            lambda m, ctx: m.rule_EVAL001(ctx))
+        self.assertEqual([(f.rule_id, f.line) for f in hits],
+                         [("EVAL001", 3)])
+        self.assertTrue(hits[0].taint)
+
+    def test_clean_multiline_calls_stay_silent(self):
+        cases = [
+            ("py", 'import os\nos.system(\n    "ls")\n',
+             lambda m, ctx: m.rule_CMD002(ctx)),
+            ("py", 'import os, sys, shlex\nos.system(\n'
+                   '    "ls " + shlex.quote(sys.argv[1]))\n',
+             lambda m, ctx: m.rule_CMD002(ctx)),
+            ("py", 'conn.execute(\n    "SELECT * FROM t WHERE x=?",'
+                   " (q,))\n",
+             lambda m, ctx: m._sqli_py(ctx)),
+            ("js", 'eval(\n  "1+1");\n',
+             lambda m, ctx: m.rule_EVAL001(ctx)),
+            # A clean multi-line assignment clears taint like a
+            # single-line one: y is a literal, so the sink is silent.
+            ("py", 'import os\ny = (\n    "ls"\n)\nos.system(y)\n',
+             lambda m, ctx: m.rule_CMD002(ctx)),
+        ]
+        for lang, src, rule in cases:
+            self.assertEqual(self._hits(lang, src, rule), [],
+                             f"expected silence for:\n{src}")
+
+    def test_joining_does_not_swallow_following_statements(self):
+        # A JS regex literal makes the bracket count lie
+        # (``const re = /\(/;``): joining on it would swallow the
+        # tainted assignment below and lose the taint note.
+        hits = self._hits(
+            "js",
+            "const re = /\\(/;\nconst q = process.argv[2];\neval(q);\n",
+            lambda m, ctx: m.rule_EVAL001(ctx))
+        self.assertEqual([(f.rule_id, f.line) for f in hits],
+                         [("EVAL001", 3)])
+        self.assertTrue(hits[0].taint)
+        # Ruby %Q(...) assignments are not joined at all: the
+        # interpolation #{...} would otherwise look like a comment
+        # after an unbalanced paren and swallow the rest of the
+        # file, losing every later tainted assignment.
+        sys.path.insert(0, ROOT)
+        import loophalt
+        lines = ["q3 = %Q(SELECT * FROM t WHERE id = #{id})",
+                 "name = params[:name]"]
+        self.assertIn("name", loophalt.find_tainted_vars(lines, "rb"))
+
+    def test_sink_in_comment_or_string_stays_silent(self):
+        hits = self._hits(
+            "py",
+            "import os, sys\n# os.system(\n#     sys.argv[1])\n"
+            'x = "os.system(sys.argv[1])"\n',
+            lambda m, ctx: m.rule_CMD002(ctx))
+        self.assertEqual(hits, [])
+        # A comment after the opening paren neither ends the call
+        # early nor lets the tainted name it mentions flow in.
+        hits = self._hits(
+            "py",
+            "import os, sys\nos.system(  # sys.argv[9] goes here )\n"
+            '    "ls")\n',
+            lambda m, ctx: m.rule_CMD002(ctx))
+        self.assertEqual(hits, [])
 
 
 if __name__ == "__main__":
