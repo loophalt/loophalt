@@ -287,7 +287,7 @@ EXPECTED = {
                    "REDOS001", "REDOS002", "LOG001", "ZIP001", "TLS002", "CRY001", "CRY005",
                    "LDAP001", "CSRF001", "HDR001", "DESER001", "DBG001",
                    "CRY002", "CRY003", "SEC003", "SEC004", "XPATH001", "CRY006", "EVAL005",
-                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "SEC007", "EVAL008"},
+                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "GQL001", "CRY007", "SEC007", "EVAL008"},
     "ts_vuln.ts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.mts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.cts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
@@ -298,7 +298,7 @@ EXPECTED = {
                    "CSRF001", "UPL001", "REDOS001", "REDOS002", "JWT002", "TLS002",
                    "CRY005", "LOG001", "LDAP001", "HDR001", "XSS006",
                    "CRY003", "CRY004", "XPATH001", "CRY006", "EXTRACT001", "SSH001", "ASSERT001",
-                   "CLEAR001", "CRY007", "SEC007", "EXC001", "MASS001"},
+                   "CLEAR001", "GQL001", "CRY007", "SEC007", "EXC001", "MASS001"},
     "py_suppress_next.py": {"EVAL001", "SEC001"},
     "mktemp_vuln.py": {"PATH003"},
     "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", },
@@ -360,7 +360,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-06 against current main (339 of 352 supported pairs).
+# 2026-12-06 against current main (344 of 357 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -414,9 +414,10 @@ PINNED_MATRIX = {
     ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
     ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
-    ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
-    ("HDR001", "cs"), ("HDR001", "rs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
-     ("JWT001", "rs"),
+    ("GQL001", "js"), ("GQL001", "py"), ("HDR001", "cs"), ("HDR001", "go"),
+    ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"), ("HDR001", "rs"),
+    ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
+    ("JWT001", "rs"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
     ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
@@ -1256,8 +1257,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 118, "SARIF should list all 118 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 118,
+        self.assertEqual(len(rules), 119, "SARIF should list all 119 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 119,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -1291,19 +1292,17 @@ class TestFixtures(unittest.TestCase):
         with workflow-command escaping, and exit code unchanged."""
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"))
         self.assertEqual(code, 1)
-        # 92 = 74 before the SEC007 fixture block (issue #571) plus
-        # the five findings that block adds, plus the four MASS001
-        # findings (issue #364), plus the nine findings the issue #222
-        # fixture lines add: SEC001 (high) on the api_key assignment,
-        # SSRF001 (high) on the tainted-URL line, three SEC007 (medium)
-        # findings, four MASS001 (high) findings on the
-        # **request.form.to_dict(), .update(request.json),
-        # .objects.create(**request.POST) and **data lines, and eight
-        # PATH001 + one SSRF001 (all high) from #222.
-        self.assertEqual(len(lines), 92)
+        # 94 = 74 before either block (72 before the SEC006 fixture line
+        # (issue #585) plus the two findings that line adds: SEC006
+        # (critical) and SEC005 (medium)) plus the five findings that the
+        # SEC007 block (issue #571) adds, plus the four MASS001 findings
+        # (issue #364), plus the nine findings the issue #222 fixture
+        # lines add, plus the two high GQL001 findings on py_vuln.py
+        # (issue #308).
+        self.assertEqual(len(lines), 94)
         errors = [l for l in lines if l.startswith("::error ")]
         warnings = [l for l in lines if l.startswith("::warning ")]
-        self.assertEqual(len(errors), 64)
+        self.assertEqual(len(errors), 66)
         self.assertEqual(len(warnings), 28)
         for line in lines:
             self.assertRegex(
@@ -1337,12 +1336,13 @@ class TestFixtures(unittest.TestCase):
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"),
                                        "--severity", "high")
         self.assertEqual(code, 1)
-        # 64: 49 before either block plus two high findings from the
+        # 66: 49 before either block plus two high findings from the
         # SEC007 block (SEC001 on the api_key assignment, SSRF001 on the
         # tainted-URL line), four high MASS001 findings (issue #364),
-        # and nine high findings from the issue #222 lines (eight
-        # PATH001, one SSRF001).
-        self.assertEqual(len(lines), 64)
+        # nine high findings from the issue #222 lines (eight PATH001,
+        # one SSRF001), plus the two high GQL001 findings on py_vuln.py
+        # (issue #308).
+        self.assertEqual(len(lines), 66)
         self.assertFalse(any(l.startswith("::warning ") for l in lines))
 
     def test_severity_filters_whole_run(self):
@@ -1499,12 +1499,12 @@ class TestFixtures(unittest.TestCase):
                     validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 118 rules with full        descriptions and help links (issue #7)."""
+        """A clean scan (0 results) still lists all 119 rules with full        descriptions and help links (issue #7)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
         self.assertEqual(code, 0)
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
-        self.assertEqual(len(rules), 118)
+        self.assertEqual(len(rules), 119)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -1868,7 +1868,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("118 rules total", proc.stdout)
+        self.assertIn("119 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2209,8 +2209,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 118,
-                         "--rules should list 118 rule IDs")
+        self.assertEqual(len(ids), 119,
+                         "--rules should list 119 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -10015,12 +10015,15 @@ class TestCache(unittest.TestCase):
         ported to Ruby (issue #289), and to 42 when taint started
         flowing through derived expressions (issue #222), and to 43
         when DBG001 was ported to Ruby (issue #295), and to 44 when
-        AUTH001 was ported to Ruby (issue #355); the version-3
+        AUTH001 was ported to Ruby (issue #355), and to 45 when
+        GQL001 was added and SQLI001/SQLI002 stopped firing on
+        GraphQL documents (issue #308); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 44,
-                         "CACHE_VERSION must be 44 after the AUTH001 Ruby "
+        self.assertEqual(loophalt.CACHE_VERSION, 45,
+                         "CACHE_VERSION must be 45 after the GQL001 rule lands "
+                         "(issue #308) on top of the AUTH001 Ruby "
                          "port (issue #355) landed on top of the DBG001 Ruby "
                          "port (issue #295) landed on top of taint flowing "
                          "through derived expressions (issue #222) on top "
@@ -12883,6 +12886,70 @@ class TestIssue141LongLines(unittest.TestCase):
         for text, expected in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(loophalt._strip_strings(text), expected)
+
+
+class TestGql001(unittest.TestCase):
+    """Issue #308: GQL001 — GraphQL query built from user input."""
+
+    def test_gql001(self):
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def gql_ids(lang, src):
+            ctx = loophalt.Ctx(f"t.{lang}", lang, src.splitlines())
+            return [(f.rule_id, f.line) for f in loophalt.rule_GQL001(ctx)]
+
+        def sqli_ids(lang, src):
+            ctx = loophalt.Ctx(f"t.{lang}", lang, src.splitlines())
+            fn = loophalt._sqli_js if lang == "js" else loophalt._sqli_py
+            return [(f.rule_id, f.line) for f in fn(ctx)]
+
+        # JS: a gql template interpolating request data fires.
+        js_tpl = ("const { gql } = require('graphql-tag');\n"
+                  "app.get('/u', (req, res) => {\n"
+                  "  const id = req.query.id;\n"
+                  "  const q = gql`query { user(id: ${id}) { name } }`;\n"
+                  "});\n")
+        self.assertEqual(gql_ids("js", js_tpl), [("GQL001", 4)])
+        # JS: graphql() with a template query argument fires.
+        js_graphql = ("const { graphql } = require('graphql');\n"
+                      "const id = req.query.id;\n"
+                      "graphql(schema, `query { user(id: ${id}) { name } }`);\n")
+        self.assertEqual(gql_ids("js", js_graphql), [("GQL001", 3)])
+        # JS: client.execute with a tainted document fires; the
+        # literal and parameterised forms stay silent.
+        js_exec = ("const { gql } = require('graphql-tag');\n"
+                   "app.get('/u', (req, res) => {\n"
+                   "  const id = req.query.id;\n"
+                   "  const q = gql`query { user(id: ${id}) { name } }`;\n"
+                   "  client.execute(q, { id });\n"
+                   "  const lit = gql`query { user(id: 1) { name } }`;\n"
+                   "  client.execute(lit);\n"
+                   "  const param = gql`query ($id: ID!) { user(id: $id) { name } }`;\n"
+                   "  client.execute(param, { id });\n"
+                   "});\n")
+        self.assertEqual(gql_ids("js", js_exec),
+                         [("GQL001", 4), ("GQL001", 5)])
+        # SQLI001 must not fire on the GraphQL client.execute lines.
+        self.assertEqual(sqli_ids("js", js_exec), [])
+        # Python: gql(f-string) fires, and the execute of it fires too.
+        py_fstr = ("from gql import gql\n"
+                   "uid = request.args.get('uid')\n"
+                   "query = gql(f'query { user(id: \"{uid}\") { name } }')\n"
+                   "client.execute(query)\n")
+        self.assertEqual(gql_ids("py", py_fstr),
+                         [("GQL001", 3), ("GQL001", 4)])
+        # Python: literal and parameterised forms stay silent.
+        py_safe = ("from gql import gql\n"
+                   "uid = request.args.get('uid')\n"
+                   "query = gql('query ($id: ID!) { user(id: $id) { name } }')\n"
+                   "client.execute(query, {'id': uid})\n"
+                   "lit = gql('query { user(id: 1) { name } }')\n"
+                   "client.execute(lit)\n")
+        self.assertEqual(gql_ids("py", py_safe), [])
+        # SQLI002 must not fire on the GraphQL client.execute lines.
+        self.assertEqual(sqli_ids("py", py_fstr), [])
+        self.assertEqual(sqli_ids("py", py_safe), [])
 
 
 class TestIssue489AssignPatternLongLine(unittest.TestCase):
