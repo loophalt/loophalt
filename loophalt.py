@@ -8189,7 +8189,28 @@ def rule_JWT001(ctx):
         "py": [r"(?i)\bjwt\.decode\s*\("],
         "go": [],
         "php": [r"(?i)JWT::decode\s*\("],
+        # Rust (jsonwebtoken): dangerous_insecure_decode never verifies
+        # the signature, and Validation with Algorithm::None disables
+        # signature checking. A verified decode with an explicit
+        # algorithm (e.g. HS256), or decode_header for header peeking,
+        # stays silent (issue #471).
+        "rs": [r"\bdangerous_insecure_decode\s*(?:::<[^>]*>)?\s*\(",
+               r"\bValidation::new\s*\(\s*Algorithm::None\s*\)"],
     }
+    if ctx.lang == "rs":
+        why = ("dangerous_insecure_decode() / Validation::new("  # loophalt: skip=JWT001
+               "Algorithm::None) decodes the token without checking "
+               "its signature. Trusting its claims for auth lets "
+               "attackers forge tokens (alg=none / key confusion).")
+        fix = ("Always use decode() with Validation::new("
+               "Algorithm::HS256) (or your RS256) and an explicit "
+               "algorithms allowlist.")
+    else:
+        why = ("jwt.decode() does NOT verify the signature. Trusting "  # loophalt: skip=JWT001
+               "its claims for auth lets attackers forge tokens "
+               "(alg=none / key confusion).")
+        fix = ("Always use jwt.verify() (or equivalent) with an "
+               "explicit algorithms allowlist.")
     out = []
     for i, line in enumerate(ctx.lines, 1):
         for pat in pats[ctx.lang]:
@@ -8198,11 +8219,7 @@ def rule_JWT001(ctx):
                 # peeking; flag the risky verify-less trust pattern
                 out.append(ctx.hit(
                     "JWT001", "high", "JWT decoded without verification", i,
-                    "jwt.decode() does NOT verify the signature. Trusting "  # loophalt: skip=JWT001
-                    "its claims for auth lets attackers forge tokens "
-                    "(alg=none / key confusion).",
-                    "Always use jwt.verify() (or equivalent) with an "
-                    "explicit algorithms allowlist."))
+                    why, fix))
                 break
     return out
 
@@ -14241,7 +14258,7 @@ RULES = [
     ("SSRF001", ("js", "py", "go", "php", "rb"), rule_SSRF001),
     ("AUTH001", ("js", "py", "go", "php", "cs"), rule_AUTH001),
     ("CORS001", ("js", "py", "go", "php", "rs"), rule_CORS001),
-    ("JWT001", ("js", "py", "php", "go"), rule_JWT001),
+    ("JWT001", ("js", "py", "php", "go", "rs"), rule_JWT001),
     ("TLS001", ("js", "py", "php", "rb", "rs"), rule_TLS001),
     ("DBG001", ("js", "py", "go", "php", "rb"), rule_DBG001),
     ("ERR001", ("js", "py", "go", "php", "rb"), rule_ERR001),

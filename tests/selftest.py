@@ -337,7 +337,7 @@ EXPECTED = {
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "CRY001", "CRY002", "CRY006",
-                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001"},
+                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -360,7 +360,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-06 against current main (338 of 351 supported pairs).
+# 2026-12-06 against current main (339 of 352 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -416,6 +416,7 @@ PINNED_MATRIX = {
     ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
     ("HDR001", "cs"), ("HDR001", "rs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
+     ("JWT001", "rs"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
     ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
@@ -13028,6 +13029,45 @@ class TestJwt002Rust(unittest.TestCase):
             "let _d = decode::<Claims>(&tok, &key, &Validation::default());\n"
         )
         self.assertEqual(self._scan_rs(clean), [])
+
+
+class TestJwt001Rust(unittest.TestCase):
+    """Issue #471: JWT001 ported to Rust — jsonwebtoken decode with
+    Algorithm::None / dangerous_insecure_decode."""
+
+    def _scan_rs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".rs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "JWT001"]
+        finally:
+            os.unlink(path)
+
+    def test_unverified_shapes_flag_high(self):
+        cases = [
+            "let _d = dangerous_insecure_decode::<Claims>(&token);\n",
+            "let _d = jsonwebtoken::dangerous_insecure_decode::<Claims>(&token);\n",
+            "let _d = decode::<Claims>(&token, &key, &Validation::new(Algorithm::None));\n",
+        ]
+        for src in cases:
+            hits = self._scan_rs(src)
+            self.assertEqual(len(hits), 1, f"expected 1 JWT001 for:\n{src}")
+            self.assertEqual(hits[0].severity, "high")
+
+    def test_verified_decode_and_header_peek_stay_silent(self):
+        clean = (
+            "let _d = decode::<Claims>(&token, &key, &Validation::new(Algorithm::HS256));\n"
+            "let _d2 = decode::<Claims>(&token, &key, &Validation::default());\n"
+            "let _h = decode_header(&token);\n"
+        )
+        self.assertEqual(self._scan_rs(clean), [])
+
+
 class TestIssue222TaintDerived(unittest.TestCase):
     """Issue #222: taint flows through derived expressions — concat,
     method calls on the tainted value, interpolation, ternary,

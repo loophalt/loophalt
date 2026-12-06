@@ -478,7 +478,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-ssrf001"></a>SSRF001 | high | HTTP request URL built from user input |
 | <a name="rule-auth001"></a>AUTH001 | medium | Sensitive route without visible auth — Express, Flask, Go (gin/chi/mux), Laravel `Route::` and Symfony `#[Route]` (heuristic) |
 | <a name="rule-cors001"></a>CORS001 | medium | Wildcard CORS (`Access-Control-Allow-Origin: *`) |
-| <a name="rule-jwt001"></a>JWT001 | high | JWT decoded without verification (`jwt.decode`; Go `ParseUnverified` / nil key function) |
+| <a name="rule-jwt001"></a>JWT001 | high | JWT decoded without verification (`jwt.decode`; Go `ParseUnverified` / nil key function; Rust `dangerous_insecure_decode` / `Validation::new(Algorithm::None)`) |
 | <a name="rule-tls001"></a>TLS001 | high | Disabled TLS verification (JS, Python, PHP, Ruby `verify_mode = OpenSSL::SSL::VERIFY_NONE`, Rust `danger_accept_invalid_certs(true)`) |
 | <a name="rule-dbg001"></a>DBG001 | medium | Debug mode enabled (`debug=True`, `DEBUG = True`, Go `net/http/pprof` / `expvar` debug endpoints, Rails `consider_all_requests_local = true`, Ruby `binding.pry` / `byebug` / `debugger`) |
 | <a name="rule-err001"></a>ERR001 | medium | Stack traces / exception details sent to client |
