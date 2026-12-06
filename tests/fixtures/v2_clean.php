@@ -8,6 +8,7 @@ setcookie('session', $sid, ['httponly' => true, 'secure' => true, 'samesite' => 
 $ch = curl_init('https://api.example.com');
 curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
 curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
+curl_setopt($ch, CURLOPT_TIMEOUT, 10); // TIMEOUT001-safe: explicit timeout
 
 header('Access-Control-Allow-Origin: https://example.com');
 header('X-Content-Type-Options: nosniff');

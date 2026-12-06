@@ -116,7 +116,7 @@ VERSION = "1.4.0"
 # bcrypt.GenerateFromPassword() calls with a low cost are now reported.
 # v32: CRY005 now checks C# files (issue #566), so previously silent ECB-mode
 # and all-zero-IV uses are now reported.
-CACHE_VERSION = 32
+CACHE_VERSION = 33
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -12058,8 +12058,73 @@ def rule_SSH001(ctx):
 
 
 def rule_TIMEOUT001(ctx):
-    """HTTP client call with no timeout (Python requests / Ruby HTTParty)."""
+    """HTTP client call with no timeout (Python requests / Ruby HTTParty / PHP curl)."""
     out = []
+    if ctx.lang == "php":
+        # PHP (issue #304): curl sets no default timeout either, so a
+        # bare curl_init() hangs forever on a stalled connection, and
+        # file_get_contents() on a URL does the same unless the stream
+        # context sets a timeout. curl_setopt is a separate call, so
+        # the guard is file-wide: any CURLOPT_TIMEOUT /
+        # CURLOPT_CONNECTTIMEOUT anywhere in the file silences every
+        # curl_init, and any stream_context_create() with a 'timeout'
+        # option (or stream_context_set_option(..., 'timeout', ...))
+        # silences URL fetches. A static local path
+        # (file_get_contents('/data/x.json')) or php://input is a
+        # local read, not a network fetch, and stays silent; a
+        # variable or concatenated first argument could be a URL at
+        # runtime, so it fires.
+        has_curl_timeout = False
+        for line in ctx.lines:
+            for m in re.finditer(
+                    r"CURLOPT_(?:CONNECT)?TIMEOUT\b", line):
+                if not _in_string(line, m.start(), "php"):
+                    has_curl_timeout = True
+                    break
+            if has_curl_timeout:
+                break
+        code_text = "\n".join(ctx.lines)
+        has_stream_timeout = (
+            re.search(
+                r"stream_context_create\s*\([\s\S]{0,500}?['\"]timeout['\"]\s*=>",
+                code_text) is not None
+            or re.search(
+                r"stream_context_set_option\s*\([^)]*['\"]timeout['\"]",
+                code_text) is not None)
+        for i, line in enumerate(ctx.lines, 1):
+            if not has_curl_timeout:
+                for _args in call_args_all(line, r"curl_init", lang="php"):
+                    out.append(ctx.hit(
+                        "TIMEOUT001", "medium",
+                        "curl_init without a timeout", i,
+                        "A curl_init call with no timeout can hang "
+                        "forever on a stalled connection, piling up "
+                        "workers/threads until the service stops "
+                        "responding. curl sets no default timeout.",
+                        "Set a timeout, e.g. curl_setopt($ch, "
+                        "CURLOPT_TIMEOUT, 10), sized to the slowest "
+                        "legitimate response."))
+            if has_stream_timeout:
+                continue
+            for args in call_args_all(line, r"file_get_contents",
+                                      lang="php"):
+                first = _first_arg(args) if args is not None else ""
+                if not first.strip():
+                    continue  # call spans lines; cannot judge it here
+                if is_single_string_literal(first):
+                    inner = first.strip()[1:-1]
+                    if not (inner.startswith("http://")
+                            or inner.startswith("https://")):
+                        continue  # static local path / php://input
+                out.append(ctx.hit(
+                    "TIMEOUT001", "medium",
+                    "file_get_contents on a URL without a timeout", i,
+                    "A file_get_contents() fetch of a URL with no "
+                    "timeout can hang forever on a stalled connection. "
+                    "The default stream context sets no timeout.",
+                    "Pass a stream context with a timeout, e.g. "
+                    "stream_context_create(['http' => ['timeout' => 5]])."))
+        return out
     if ctx.lang == "rb":
         # Ruby (issue #362): HTTParty sets no default timeout either, so
         # a stalled server hangs the calling thread/worker indefinitely.
@@ -13083,7 +13148,7 @@ RULES = [
     ("PERM001", ("js", "py", "go", "php", "rb", "rs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb"), rule_SSH001),
-    ("TIMEOUT001", ("py", "rb"), rule_TIMEOUT001),
+    ("TIMEOUT001", ("py", "rb", "php"), rule_TIMEOUT001),
     ("DOS001", ("go",), rule_DOS001),
     ("EXC001", ("py", "js", "php", "go", "cs"), rule_EXC001),
     ("ASSERT001", ("py", "php"), rule_ASSERT001),
