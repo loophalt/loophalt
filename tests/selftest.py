@@ -334,7 +334,7 @@ EXPECTED = {
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "TIMEOUT001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001"},
@@ -460,6 +460,7 @@ PINNED_MATRIX = {
     ("ZIP001", "rb"),
     ("JWT002", "rs"),
     ("PATH002", "cs"),
+    ("TIMEOUT001", "cs"),
 }
 
 EXEMPT_MATRIX = {
@@ -13255,6 +13256,46 @@ class TestCookie001Rust(unittest.TestCase):
             'let _r = Response::builder().header("Set-Cookie", "session=abc; HttpOnly; Secure; SameSite=Lax");\n'
         )
         self.assertEqual(self._scan_rs(clean), [])
+
+
+class TestTimeout001Cs(unittest.TestCase):
+    """Issue #593: TIMEOUT001 C# HttpClient created without Timeout."""
+
+    def _scan_cs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "TIMEOUT001"]
+        finally:
+            os.unlink(path)
+
+    def test_httpclient_without_timeout_flags_medium_once(self):
+        src = (
+            "var client = new HttpClient();\n"
+            "var body = await client.GetStringAsync(url);\n"
+            "var other = new HttpClient();\n"
+        )
+        hits = self._scan_cs(src)
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].severity, "medium")
+
+    def test_httpclient_with_timeout_stays_silent(self):
+        clean = (
+            "var client = new HttpClient();\n"
+            "client.Timeout = TimeSpan.FromSeconds(30);\n"
+            "var body = await client.GetStringAsync(url);\n"
+        )
+        self.assertEqual(self._scan_cs(clean), [])
+        init = (
+            "var client = new HttpClient() { Timeout = TimeSpan.FromSeconds(30) };\n"
+            "var body = await client.GetStringAsync(url);\n"
+        )
+        self.assertEqual(self._scan_cs(init), [])
 
 
 if __name__ == "__main__":
