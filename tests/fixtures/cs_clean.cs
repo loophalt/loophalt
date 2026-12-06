@@ -167,3 +167,13 @@ public string ReadStaticRelative()
 {
     return File.ReadAllText("../data/x.txt"); // PATH002-safe: static literal
 }
+
+public TokenValidationParameters SafeTokenValidation(SecurityKey key)
+{
+    return new TokenValidationParameters
+    {
+        ValidateIssuerSigningKey = true,
+        IssuerSigningKey = key,
+        ValidAlgorithms = new[] { SecurityAlgorithms.HmacSha256 }
+    };
+}
