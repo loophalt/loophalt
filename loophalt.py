@@ -119,7 +119,9 @@ VERSION = "1.4.0"
 # v33: LDAP001 now checks C# files (issue #569), so previously silent
 # DirectorySearcher.Filter assignments are now reported and caches
 # need rescanning.
-CACHE_VERSION = 33
+# v34: MASS001 now checks Python files (issue #364), so previously silent
+# mass-assignment patterns are now reported and caches need rescanning.
+CACHE_VERSION = 34
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -11788,8 +11790,86 @@ def _rb_var_permitted(ctx, var, lineno, _depth=0):
     return False
 
 
+# A direct raw-request-data expression for the Python MASS001 branch:
+# request.<source>, optionally .dict() / .to_dict() (Django QueryDict /
+# Flask ImmutableMultiDict). An optional receiver (self.request.POST,
+# flask.request.form) is allowed; myrequest.POST is not (the receiver
+# must be exactly `request`).
+_MASS_PY_SOURCE = re.compile(
+    r"(?:[A-Za-z_]\w*\.)?request\.(args|form|json|data|values|cookies|"
+    r"GET|POST|FILES|body)\b(?:\.(?:dict|to_dict)\s*\(\s*\))?")
+
+
+def _mass_py_raw(first):
+    """True when a call's first argument is raw request data: a direct
+    request.<source> expression (optionally .dict()/.to_dict()), or a bare
+    variable (taint is checked by the caller via ctx.flow)."""
+    first = first.strip()
+    if first.startswith("**"):
+        first = first[2:].strip()
+    if _MASS_PY_SOURCE.fullmatch(first):
+        return True
+    return bool(re.fullmatch(r"[A-Za-z_]\w*", first))
+
+
+def _mass001_py(ctx):
+    """Python mass assignment — model built/updated from raw request data.
+
+    Flags Model(**request.<source>), Model.objects.create(**request.<source>)
+    and model.update(request.<source>): every submitted field — including
+    is_staff / is_superuser / role — flows straight into the model.
+    Explicit-field construction (User(name=request.form["name"])) and
+    validated forms (form.save()) stay silent.
+    """
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        cands = []
+        # Model(**request.<source>) — capitalized constructor with ** unpack
+        for m in re.finditer(r"(?<![\w.])([A-Z]\w*)\s*\(\s*\*\*", line):
+            args = call_args(line[m.start():], re.escape(m.group(1)))
+            if args is not None:
+                cands.append((args, m.group(1)))
+        # Model.objects.create(**request.<source>) / model.update(...)
+        for m in re.finditer(r"\.(create|update)\s*\(", line):
+            args = call_args(line[m.start():], r"\." + m.group(1))
+            if args is not None:
+                cands.append((args, m.group(1)))
+        for args, sink in cands:
+            first = _first_arg(args)
+            if not _mass_py_raw(first):
+                continue
+            bare = first.strip()
+            if bare.startswith("**"):
+                bare = bare[2:].strip()
+            if _MASS_PY_SOURCE.fullmatch(bare):
+                # Direct source: use the expression itself, not ctx.flow —
+                # flow would otherwise match a tainted variable whose name
+                # merely appears inside it (e.g. `form` in request.form).
+                taint_var, taint_src = None, bare
+            else:
+                taint_var, taint_src = ctx.flow(first, i)
+                if not (taint_var or taint_src):
+                    continue
+            out.append(ctx.hit(
+                "MASS001", "high",
+                "Mass assignment from raw request data (Python)", i,
+                "Passing raw request data straight to a model lets an "
+                "attacker set any attribute the model accepts — including "
+                "admin flags — by adding it to the request. Django has no "
+                "Strong Parameters equivalent to catch it.",
+                "Pass only the fields you intend to set, e.g. "
+                "User(name=request.form[\"name\"]), or validate the data "
+                "through a form/serializer first and save that.",
+                taint=_taint_note(taint_var, taint_src, sink)))
+            break  # one finding per line
+    return out
+
+
 def rule_MASS001(ctx):
-    """Rails mass assignment — model construction/update with raw params."""
+    """Mass assignment — model construction/update with raw request data
+    (Rails params, Python request data)."""
+    if ctx.lang == "py":
+        return _mass001_py(ctx)
     out = []
     for i, line in enumerate(ctx.lines, 1):
         for m, args in _rb_call_args(
@@ -13170,7 +13250,7 @@ RULES = [
     ("XSS006", ("py",), rule_XSS006),
     ("DESER003", ("rb",), rule_DESER003),
     ("DESER004", ("cs",), rule_DESER004),
-    ("MASS001", ("rb",), rule_MASS001),
+    ("MASS001", ("rb", "py"), rule_MASS001),
     ("DISP001", ("rb", "php"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_SEC006),
     ("SEC007", ("py", "js"), rule_SEC007),
