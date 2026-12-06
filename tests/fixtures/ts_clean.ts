@@ -23,7 +23,7 @@ app.get('/fetch', (req, res) => {
     res.status(400).send('bad host');
     return;
   }
-  fetch('https://api.example.com/data').then(() => res.send('ok'));
+  fetch('https://api.example.com/data', { signal: AbortSignal.timeout(5000) }).then(() => res.send('ok'));
 });
 
 app.get('/read', (req, res) => {

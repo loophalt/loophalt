@@ -226,6 +226,12 @@ function loadPrefs() {
 }
 fetch("/api/sync").catch(() => {}); // EXC001 (empty .catch handler)
 
+// --- Issue #302: fetch/axios calls with no timeout (TIMEOUT001) ---
+const axios = require('axios');
+fetch("/api/data"); // TIMEOUT001: no timeout signal
+axios.get("/api/data"); // TIMEOUT001: no timeout in config
+axios.post("/api/data", { item: 1 }); // TIMEOUT001: no timeout in config
+
 // --- Issue #168: secret fixtures (JS) ---
 const pem = '-----BEGIN PRIVATE KEY-----'; // SEC003
 const awsId = 'AKIAIOSFODNN7EXAMPLE'; // SEC004

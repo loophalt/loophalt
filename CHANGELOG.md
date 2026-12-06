@@ -181,6 +181,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 - **Scan `<script>` blocks of .vue / .svelte components (fixes #146)** — Vue and Svelte single-file components are now recognised as JavaScript and only their `<script>` blocks (plain, `setup`, `lang="ts"`) are scanned, with template markup and styles blanked so reported line numbers and snippets point at the real lines in the component file. A component with `eval(location.search)` in its script block now fires EVAL001; the same text in `<template>` markup stays silent. Fixtures for both extensions added and covered by selftest.
 
+- **TIMEOUT001 ported to JavaScript (fixes #302)** — `fetch()` and
+  `axios.<verb>()` / `axios()` calls with no timeout signal now fire
+  TIMEOUT001 (medium, CWE-400), mirroring the Python `requests`
+  branch. A `signal:` (`AbortSignal.timeout(...)` or an
+  `AbortController`'s signal) on fetch, or `timeout:` / `signal:` in
+  the axios config, stays silent. A call spanning multiple lines
+  fires on its opening line, exactly like the Python branch. JS
+  fixtures extended and covered by selftest; `scan --rules` lists
+  TIMEOUT001 with `py, rb, js`; `CACHE_VERSION` 44.
+
 - **XPATH001 ported to Ruby (fixes #357)** — Nokogiri
   `.xpath()` / `.search()` / `.at_xpath()` / `.at()` with a user-controlled
   expression (tainted variable, direct source, `#{...}` interpolation, or
