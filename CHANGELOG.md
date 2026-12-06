@@ -6,6 +6,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **SEC001–SEC005 scan `.env` files (fixes #147)** — hardcoded secrets
+  in `.env` and `.env.*` files (AWS keys, DB passwords, API keys,
+  private-key blocks, high-entropy values) are now flagged via a
+  pseudo-language `env`; only the SEC family runs on config files, and
+  placeholder / example values (`.env.example`) stay clean. A live value
+  with a placeholder in a trailing comment still fires, and the AWS docs
+  example key ID (`<redacted>`) is treated as a placeholder.
+  `CACHE_VERSION` 40.
+
 - **MASS001 ported to Python (fixes #364)** — `Model(**request.form)` /
   `Model(**request.form.to_dict())`, `Model.objects.create(**request.POST)`
   and `model.update(request.json)` now fire MASS001 (high, CWE-915),
