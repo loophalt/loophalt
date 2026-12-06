@@ -167,3 +167,11 @@ public string ReadStaticRelative()
 {
     return File.ReadAllText("../data/x.txt"); // PATH002-safe: static literal
 }
+
+public XmlDocument ParseHardenedXml(string userXml)
+{
+    var doc = new XmlDocument();
+    doc.XmlResolver = null;
+    doc.LoadXml(userXml);
+    return doc;
+}

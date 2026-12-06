@@ -188,3 +188,10 @@ public string ReadTraversal(HttpRequest Request)
 {
     return File.ReadAllText("data/../" + Request.Query["f"]); // PATH002
 }
+
+public XmlDocument ParseUnsafeXml(string userXml)
+{
+    var doc = new XmlDocument();
+    doc.LoadXml(userXml); // XXE001
+    return doc;
+}
