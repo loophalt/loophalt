@@ -188,3 +188,11 @@ public string ReadTraversal(HttpRequest Request)
 {
     return File.ReadAllText("data/../" + Request.Query["f"]); // PATH002
 }
+
+public XmlNode LookupUserXpath(HttpRequest req)
+{
+    var name = req.Query["name"];
+    var doc = new XmlDocument();
+    doc.Load("users.xml");
+    return doc.SelectSingleNode("//user[name='" + name + "']"); // XPATH001
+}

@@ -10891,9 +10891,21 @@ def _php_query_sink_args(line, domxpath, domxpath_only):
 _PHP_CONCAT_RE = re.compile(r"""\$\w+\s*\.\s*['"]|['"]\s*\.\s*\$\w+""")  # loophalt: skip=REDOS002
 
 
+_CS_XPATH_RE = re.compile(
+    r"\b(?:System\.Xml(?:\.XPath)?|XmlDocument|XmlNode|"
+    r"XPathNavigator|XPathExpression|CreateNavigator)\b")
+_CS_XPATH_NAV_VAR = re.compile(
+    r"\b(?:XPathNavigator|var)\s+([A-Za-z_]\w*)\s*=\s*[^\n;]*"
+    r"(?:CreateNavigator\s*\(|XPathNavigator)")
+_CS_XPATH_CALL_RE = re.compile(
+    r"(\b[A-Za-z_]\w*(?:\s*\(\s*\))?)\s*\.\s*"
+    r"(SelectSingleNode|SelectNodes|Select|Evaluate)\s*\(")
+
+
 def rule_XPATH001(ctx):
     """XPath expression built from user input (fixes #161)."""
     out = []
+    xpath_nav_vars = set()
     if ctx.lang == "py":
         if not any(_LXML_IMPORT_RE.search(l) for l in ctx.lines):
             return out
@@ -10909,6 +10921,14 @@ def rule_XPATH001(ctx):
         if not any(_NOKOGIRI_RE.search(l) for l in ctx.lines):
             return out
         sink_pat = r"\.(xpath|search|at_xpath|at)\b"
+    elif ctx.lang == "cs":
+        cs_code = [_code_line(l, "cs") for l in ctx.lines]
+        if not any(_CS_XPATH_RE.search(l) for l in cs_code):
+            return out
+        for cl in cs_code:
+            for m in _CS_XPATH_NAV_VAR.finditer(cl):
+                xpath_nav_vars.add(m.group(1))
+        sink_pat = None
     else:
         return out
     for i, line in enumerate(ctx.lines, 1):
@@ -10935,6 +10955,26 @@ def rule_XPATH001(ctx):
                     continue
                 sink_args.append(args)
             sink = "xpath"
+        elif ctx.lang == "cs":
+            code = cs_code[i - 1]
+            sink_args = []
+            sink = "SelectSingleNode"
+            for m in _CS_XPATH_CALL_RE.finditer(code):
+                recv, method = m.group(1), m.group(2)
+                if method in ("Select", "Evaluate"):
+                    recv_name = recv.split("(")[0].strip()
+                    if not (recv_name == "CreateNavigator"
+                            or recv_name in xpath_nav_vars
+                            or re.match(r"(?i)^(?:nav|navigator|xpath)",
+                                        recv_name)):
+                        continue
+                extracted = call_args(
+                    code[m.start():], r"\.\s*" + method, lang="cs")
+                if extracted is not None:
+                    if method in ("Select", "Evaluate") and "=>" in extracted:
+                        continue
+                    sink_args.append(extracted)
+                    sink = method
         else:
             args = call_args(line, sink_pat)
             sink_args = [args] if args is not None else []
@@ -10950,11 +10990,16 @@ def rule_XPATH001(ctx):
                           and re.search(r"\$[A-Za-z_{]", first) is not None)
             rb_interp = (ctx.lang == "rb"
                          and _rb_interp_present(first))
+            cs_interp = (ctx.lang == "cs" and _cs_interp_present(first))
+            cs_verbatim = (ctx.lang == "cs"
+                           and not cs_interp
+                           and re.fullmatch(r'@"([^"]|"")*"', first) is not None)
             # is_string_literal alone is fooled by concatenation ('"a" + x'
             # starts and ends with a quote) and is_single_string_literal
             # alone is fooled by JS template interpolation, so both must
             # agree.
-            if (not php_interp and not rb_interp
+            if cs_verbatim or (
+                    not php_interp and not rb_interp and not cs_interp
                     and is_string_literal(first)
                     and is_single_string_literal(first)):
                 continue  # static expression; also the lxml $var binding
@@ -10966,6 +11011,7 @@ def rule_XPATH001(ctx):
             else:
                 taint_var, taint_src = ctx.flow(first, i)
             dynamic = (taint_var or taint_src or php_interp or rb_interp
+                       or cs_interp
                        or re.match(r"""f['"]""", first) is not None
                        or re.search(r"""['"`]\s*%\s*(\(|\w)""", first)
                        is not None
@@ -10982,6 +11028,11 @@ def rule_XPATH001(ctx):
                            "variables) and validate values against an "
                            "allowlist; never concat raw input into the "
                            "expression.")
+                elif ctx.lang == "cs":
+                    fix = ("Compile XPath expressions with "
+                           "XPathExpression.Compile and pass parameters "
+                           "via XsltArgumentList / CustomContext instead "
+                           "of concatenating or interpolating user input.")
                 else:
                     fix = ("Bind variables instead of interpolating input "
                            "(lxml xpath() with $variables, or a "
@@ -14313,7 +14364,7 @@ RULES = [
     ("KUB002", ("yaml",), rule_KUB002),
     ("KUB003", ("yaml",), rule_KUB003),
     ("KUB004", ("yaml",), rule_KUB004),
-    ("XPATH001", ("js", "py", "php", "rb"), rule_XPATH001),
+    ("XPATH001", ("js", "py", "php", "rb", "cs"), rule_XPATH001),
 
 ]
 

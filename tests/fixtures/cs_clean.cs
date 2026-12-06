@@ -167,3 +167,8 @@ public string ReadStaticRelative()
 {
     return File.ReadAllText("../data/x.txt"); // PATH002-safe: static literal
 }
+
+public XmlNode SafeXpath(XmlDocument doc)
+{
+    return doc.SelectSingleNode("//user[name='alice']");
+}
