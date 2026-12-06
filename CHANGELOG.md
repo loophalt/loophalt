@@ -6,6 +6,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **XXE001 ported to Ruby (fixes #292)** — Nokogiri parses that enable
+  entity expansion now fire XXE001 (high): `NOENT` / `DTDLOAD` parse
+  options (constant, combined bitmask, `{ |config| config.noent }` and
+  `do |config| config.dtdload end` blocks, and multi-line calls), and
+  `REXML::Document.new` on untrusted input (direct source, tainted
+  variable, interpolation, multi-line). A bare `Nokogiri::XML(xml)`
+  stays silent — Nokogiri's defaults do not expand external entities —
+  as do `NONET` / `STRICT` options, a `noblanks` block, REXML on a
+  fixed literal or an untainted variable, and sink-shaped text in
+  comments or strings. Ruby fixtures extended and covered by selftest;
+  `scan --rules` lists XXE001 with `rb`; `CACHE_VERSION` 44.
+
 - **MASS001 ported to Python (fixes #364)** — `Model(**request.form)` /
   `Model(**request.form.to_dict())`, `Model.objects.create(**request.POST)`
   and `model.update(request.json)` now fire MASS001 (high, CWE-915),
