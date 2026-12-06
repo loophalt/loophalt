@@ -17,6 +17,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   or a string literal. Python fixtures extended and covered by selftest;
   `scan --rules` lists MASS001 with `rb,py`; `CACHE_VERSION` 37.
 
+- **LOG001 ported to C# (fixes #590)** — `ILogger` extension methods
+  (`LogTrace` / `LogDebug` / `LogInformation` / `LogWarning` /
+  `LogError` / `LogCritical` on any receiver) and the static Serilog
+  `Log.Verbose` / `Debug` / `Information` / `Warning` / `Error` /
+  `Fatal` shape now fire LOG001 (medium, CWE-532) when the logged
+  value names a password/token/secret, reusing the existing
+  sensitive-name set. Logging a user name or an elapsed time stays
+  clean. C# fixtures extended and covered by selftest;
+  `scan --rules` lists LOG001 with `cs`; `CACHE_VERSION` 43.
+
 - **HDR001 ported to Rust (fixes #598)** — an axum (`axum::serve`,
   `axum::Server`, `axum_server`) or actix-web (`HttpServer::new`)
   server with no security-header protection anywhere in the file now

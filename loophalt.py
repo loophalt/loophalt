@@ -139,7 +139,9 @@ VERSION = "1.4.0"
 # v42: taint now flows through derived expressions (issue #222), so
 # previously silent sinks on values derived from tainted input are now
 # reported and caches need rescanning.
-CACHE_VERSION = 42
+# v43: LOG001 now checks C# files (issue #590), so ILogger / Serilog calls
+# writing a password/token/secret to the log are now reported.
+CACHE_VERSION = 43
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -10447,6 +10449,12 @@ _LOG_SINKS = {
                      r"(?<![\w.])logger\.(info|debug|warn|error|fatal)\b|"
                      r"\b(?:STDOUT|\$stdout)\.puts\b|"
                      r"(?<![\w.])puts\b"),
+    # C#: ILogger extension methods on any receiver (_logger, logger,
+    # this.Logger, ...) plus the static Serilog Log.* shape.
+    "cs": re.compile(
+        r"\.(LogTrace|LogDebug|LogInformation|LogWarning|LogError"
+        r"|LogCritical)\s*\(|"
+        r"\bLog\.(Verbose|Debug|Information|Warning|Error|Fatal)\s*\("),
 }
 _LOG_SENSITIVE = re.compile(
     r"(?i)(?<![\w])(password|passwd|pwd|token|secret|api[_-]?key|"
@@ -14128,7 +14136,7 @@ RULES = [
     ("JWT002", ("js", "py", "php", "go", "rb", "rs"), rule_JWT002),
     ("TLS002", ("js", "py", "go", "php", "rb"), rule_TLS002),
     ("CRY005", ("js", "py", "php", "go", "cs"), rule_CRY005),
-    ("LOG001", ("js", "py", "go", "php", "rb"), rule_LOG001),
+    ("LOG001", ("js", "py", "go", "php", "rb", "cs"), rule_LOG001),
     ("LDAP001", ("js", "py", "php", "rb", "cs"), rule_LDAP001),
     ("HDR001", ("js", "py", "go", "php", "cs", "rs"), rule_HDR001),
     ("SSTI001", ("js", "py", "go", "php", "rb"), rule_SSTI001),
