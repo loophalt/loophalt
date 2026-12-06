@@ -92,3 +92,8 @@ fn verify_jwt(token: &str, key: &DecodingKey) {
 fn safe_cookie(token: &str) {
     let _c = Cookie::build("session", token).http_only(true).secure(true).finish(); // COOKIE001-safe
 }
+
+async fn find_static_user(collection: &mongodb::Collection<Document>) {
+    let filter = doc! { "role": "viewer" };
+    let _cur = collection.find(filter).await.unwrap(); // NOSQL001-safe
+}

@@ -8604,6 +8604,10 @@ _NOSQL_SINKS = {
           r"FindOneAndReplace|UpdateOne|UpdateMany|DeleteOne|DeleteMany|"
           r"ReplaceOne|Aggregate|CountDocuments)\s*\(|"
           r"BsonDocument\.Parse\s*\(",
+    # Rust (mongodb driver, issue #596): snake_case collection methods.
+    "rs": r"\.(find|find_one|find_one_and_update|find_one_and_delete|"
+          r"find_one_and_replace|update_one|update_many|delete_one|"
+          r"delete_many|replace_one|aggregate|count_documents)\s*\(",
 }
 
 # PHP scalar casts of a superglobal read ((int)$_GET['x'], intval($_GET['x'])):
@@ -8875,7 +8879,12 @@ def _go_filter_arg(call_text):
 
 
 def rule_NOSQL001(ctx):
-    """User input flowing into a MongoDB-style query."""
+    """User input flowing into a MongoDB-style query.
+
+    Precision limit: Rust checks mongodb-driver sinks via a file-wide
+    import/Collection/doc! gate and treats any tainted filter argument
+    (including doc! variable bindings) as unsafe even for typed scalars.
+    """
     out = []
     sink = _NOSQL_SINKS.get(ctx.lang)
     if not sink:
@@ -8897,11 +8906,18 @@ def rule_NOSQL001(ctx):
             s in l for l in ctx.lines
             for s in ("MongoDB.Driver", "IMongoCollection<", "MongoClient")):
         return out
+    # Same gate for Rust: .find/.find_one/... exist on other types too, so
+    # only files using the mongodb driver are in scope (issue #596).
+    if ctx.lang == "rs" and not any(
+            s in l for l in ctx.lines
+            for s in ("mongodb::", "Collection<", "doc!")):
+        return out
     for i, line in enumerate(ctx.lines, 1):
-        m = re.search(sink, line)
+        scan_line = _code_line(line, "rs") if ctx.lang == "rs" else line
+        m = re.search(sink, scan_line)
         if not m:
             continue
-        args = line[m.start():]
+        args = scan_line[m.start():]
         if ctx.lang == "php":
             args = _PHP_SCALAR_SRC_RE.sub("0", args)
         checked = args
@@ -8914,6 +8930,13 @@ def rule_NOSQL001(ctx):
             args = _go_filter_arg(_go_call_text(ctx, i, m))
             args = _go_strip_scalar(args)
             checked = args
+        elif ctx.lang == "rs":
+            call_arg, _ = _call_args_at(scan_line[m.start():], r"\.[A-Za-z_]\w*")
+            if call_arg is not None:
+                parts = _split_top_level_args(call_arg)
+                if parts:
+                    args = parts[0]
+                    checked = args
         taint_var, taint_src = ctx.flow(args, i)
         if ctx.lang == "go" and taint_var and not _go_var_in_scope(
                 ctx, taint_var, i):
@@ -8921,6 +8944,27 @@ def rule_NOSQL001(ctx):
             # an unseeded parameter) is not this sink's data.
             taint_var = taint_src = None
         where_hit = "$where" in args
+        if ctx.lang == "rs" and not (taint_var or taint_src):
+            # A filter held in a variable (`let filter = doc! { ... };`)
+            # may not carry direct assignment taint on `filter`. Resolve
+            # identifiers against their most recent `let` binding.
+            for name in re.findall(r"\b([A-Za-z_]\w*)\b", _strip_strings(args)):
+                pat_let = re.compile(
+                    r"^\s*let\s+(?:mut\s+)?" + re.escape(name)
+                    + r"\b(?:\s*:[^=]+)?\s*=\s*(.+)")
+                for j in range(i - 1, 0, -1):
+                    lm = pat_let.match(_code_line(ctx.lines[j - 1], "rs"))
+                    if lm:
+                        rhs = lm.group(1)
+                        if "$where" in rhs:
+                            where_hit = True
+                        taint_var, taint_src = ctx.flow(
+                            _strip_strings(rhs), j)
+                        if taint_var or taint_src:
+                            taint_lineno = j
+                        break
+                if taint_var or taint_src:
+                    break
         if ctx.lang == "go" and not (taint_var or taint_src):
             # A filter held in a variable (filter := bson.M{...}) is not
             # tainted: composite literals do not propagate taint (issue
@@ -14247,7 +14291,7 @@ RULES = [
     ("ERR001", ("js", "py", "go", "php", "rb"), rule_ERR001),
     ("PROTO001", ("js",), rule_PROTO001),
     ("DESER001", ("js", "py", "php"), rule_DESER001),
-    ("NOSQL001", ("js", "py", "php", "go", "cs"), rule_NOSQL001),
+    ("NOSQL001", ("js", "py", "php", "go", "cs", "rs"), rule_NOSQL001),
     ("XXE001", ("py", "php"), rule_XXE001),
     ("REDIR001", ("js", "py", "go", "php", "rb"), rule_REDIR001),
     ("ZIP001", ("js", "py", "php", "go", "rb"), rule_ZIP001),

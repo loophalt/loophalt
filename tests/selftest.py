@@ -337,7 +337,7 @@ EXPECTED = {
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "CRY001", "CRY002", "CRY006",
-                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001"},
+                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "NOSQL001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -460,6 +460,7 @@ PINNED_MATRIX = {
     ("ZIP001", "rb"),
     ("JWT002", "rs"),
     ("PATH002", "cs"),
+    ("NOSQL001", "rs"),
 }
 
 EXEMPT_MATRIX = {
@@ -13255,6 +13256,54 @@ class TestCookie001Rust(unittest.TestCase):
             'let _r = Response::builder().header("Set-Cookie", "session=abc; HttpOnly; Secure; SameSite=Lax");\n'
         )
         self.assertEqual(self._scan_rs(clean), [])
+
+
+class TestNosqlRust(unittest.TestCase):
+    """Issue #596: NOSQL001 Rust mongodb driver queries."""
+
+    def _scan_rs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".rs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "NOSQL001"]
+        finally:
+            os.unlink(path)
+
+    def test_tainted_doc_filter_flags_high_with_taint(self):
+        src = (
+            "use mongodb::{bson::doc, Collection};\n"
+            "async fn q(col: &Collection<Document>) {\n"
+            "    let username = std::env::args().nth(1).unwrap();\n"
+            '    let filter = doc! { "user": username };\n'
+            "    let _cur = col.find(filter).await.unwrap();\n"
+            "}\n"
+        )
+        hits = self._scan_rs(src)
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].severity, "high")
+        self.assertTrue(hits[0].taint)
+
+    def test_static_filter_and_non_mongo_stay_silent(self):
+        clean = (
+            "use mongodb::{bson::doc, Collection};\n"
+            "async fn q(col: &Collection<Document>) {\n"
+            '    let filter = doc! { "role": "admin" };\n'
+            "    let _cur = col.find_one(filter).await.unwrap();\n"
+            "}\n"
+        )
+        self.assertEqual(self._scan_rs(clean), [])
+        non_mongo = (
+            "fn q(items: &MyMap) {\n"
+            "    let k = std::env::args().nth(1).unwrap();\n"
+            "    let _v = items.find(k);\n"
+            "}\n"
+        )
+        self.assertEqual(self._scan_rs(non_mongo), [])
 
 
 if __name__ == "__main__":
