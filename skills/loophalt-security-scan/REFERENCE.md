@@ -106,7 +106,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | PERM001 | CWE-732 | js,py,go,php,rb |
 | BIND001 | CWE-200 | js,py,go,php,rb |
 | SSH001 | CWE-295 | js,py,go,php,rb |
-| TIMEOUT001 | CWE-400 | py, rb |
+| TIMEOUT001 | CWE-400 | py, rb, php |
 | DOS001 | CWE-400 | go |
 | EXC001 | CWE-703 | py,js,php,go |
 | ASSERT001 | CWE-617 | py |

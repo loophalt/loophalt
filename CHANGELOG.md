@@ -6,6 +6,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **TIMEOUT001 ported to PHP (fixes #304)** — a bare `curl_init()`
+  now fires TIMEOUT001 (medium, CWE-400) when no `CURLOPT_TIMEOUT` /
+  `CURLOPT_CONNECTTIMEOUT` appears anywhere in the file, and a
+  `file_get_contents()` call on a URL (a literal `https://` URL, or a
+  variable / concatenation that could be one) fires when no stream
+  context with a `'timeout'` option appears. A curl handle with a
+  timeout set, a URL fetch through a timeout stream context, a static
+  local path and `php://input` stay silent, as do calls named only in
+  a comment or a string. PHP fixtures extended and covered by
+  selftest; `scan --rules` lists TIMEOUT001 with `php`;
+  `CACHE_VERSION` 33.
+
 - **CSRF001 ported to PHP (fixes #165)** — a `$_POST` handler (or a
   `REQUEST_METHOD === "POST"` check) with no CSRF token check anywhere
   in the file now fires CSRF001 (medium), mirroring the Flask branch.

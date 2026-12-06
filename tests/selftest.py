@@ -317,7 +317,8 @@ EXPECTED = {
                      "REDOS001", "REDOS002", "TLS002", "CRY005", "LOG001", "LDAP001",
                      "RAND004", "JWT001", "JWT002", "NOSQL001", "ERR001", "CORS001", "DBG001",
                      "CRY003", "CRY004", "SEC003", "SEC004", "PATH002", "XPATH001", "CRY006",
-                     "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001"},
+                     "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001",
+                     "TIMEOUT001"},
     "mail_php.php": {"CRLF002"},
     "mixed_vuln.py": {"SEC003", "SEC004", "SEC005", "PATH002", "CORS001",
                       "DBG001"},
@@ -326,7 +327,7 @@ EXPECTED = {
     "v2_vuln.py": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
                    "CMP001", "DESER002"},
     "v2_vuln.php": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
-                    "CMP001", "RAND004", "HDR001"},
+                    "CMP001", "RAND004", "HDR001", "TIMEOUT001"},
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
@@ -356,7 +357,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-05 against current main (308 of 321 supported pairs).
+# 2026-12-05 against current main (309 of 322 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -436,7 +437,7 @@ PINNED_MATRIX = {
     ("SSRF001", "go"), ("SSRF001", "js"), ("SSRF001", "php"), ("SSRF001", "py"),
     ("SSRF001", "rb"), ("SSTI001", "go"), ("SSTI001", "js"), ("SSTI001", "php"),
     ("SSTI001", "py"), ("SSTI001", "rb"), ("TF001", "tf"), ("TF002", "tf"), ("TF003", "tf"), ("TF004", "tf"),
-    ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"),
+    ("TIMEOUT001", "php"), ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"),
     ("TLS001", "rb"), ("TLS001", "rs"), ("TLS002", "go"), ("TLS002", "js"),
     ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS003", "js"),
     ("TLS003", "php"), ("TLS003", "py"), ("TLS003", "rb"), ("TLS004", "go"),
@@ -781,6 +782,64 @@ class TestFixtures(unittest.TestCase):
         _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
         hits = {f["line"] for f in findings if f["rule_id"] == "TIMEOUT001"}
         with open(os.path.join(FIX, "ruby_vuln.rb"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "# TIMEOUT001" in line
+        }
+        self.assertTrue(expected_lines.issubset(hits),
+                        f"TIMEOUT001 missing from fixture lines {sorted(expected_lines - hits)}")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "TIMEOUT001"}, {"medium"})
+
+    def test_timeout001_php_curl_and_file_get_contents(self):
+        """TIMEOUT001 (issue #304): PHP curl_init calls fire when no
+        CURLOPT_TIMEOUT / CURLOPT_CONNECTTIMEOUT appears anywhere in
+        the file, as do file_get_contents() calls on a URL (a literal
+        https:// URL, or a variable / concatenation that could be one)
+        with no stream-context timeout. A curl handle with a timeout
+        set, a URL fetch through a timeout stream context, a static
+        local path and php://input stay silent, as do calls named only
+        in a comment or a string."""
+        code = (
+            "$ch = curl_init($url);\n"                                  # 1 TIMEOUT001
+            "$ch2 = curl_init('https://api.example.com/x');\n"          # 2 TIMEOUT001
+            "$body = file_get_contents('https://api.example.com/data');\n"  # 3 TIMEOUT001
+            "$body2 = file_get_contents($url);\n"                       # 4 TIMEOUT001
+            "$body3 = file_get_contents($url . '/data');\n"             # 5 TIMEOUT001
+            "$data = file_get_contents('/data/static.json');\n"         # 6 silent (local path)
+            "$raw = file_get_contents('php://input');\n"                # 7 silent (php://input)
+            "// $ch = curl_init($url);\n"                               # 8 silent (comment)
+            "$s = \"curl_init($url)\";\n"                                # 9 silent (string)
+            "$page = file_get_contents($_GET['page']);\n"               # 10 TIMEOUT001
+        )
+        findings = self._scan_source(code, ".php")
+        by_rule = {}
+        for f in findings:
+            by_rule.setdefault(f["rule_id"], []).append(f["line"])
+        self.assertEqual(sorted(by_rule.get("TIMEOUT001", [])),
+                         [1, 2, 3, 4, 5, 10])
+        # The guards are file-wide: one CURLOPT_TIMEOUT silences every
+        # curl_init in the file, and one timeout stream context silences
+        # every URL fetch — so the safe forms live in their own file.
+        clean = (
+            "$ch = curl_init($url);\n"                                  # 1 silent
+            "curl_setopt($ch, CURLOPT_TIMEOUT, 10);\n"                   # 2
+            "$ch2 = curl_init($url);\n"                                 # 3 silent (file-wide)
+            "curl_setopt($ch2, CURLOPT_CONNECTTIMEOUT, 5);\n"            # 4
+            "$ctx = stream_context_create(['http' => ['timeout' => 5]]);\n"  # 5
+            "$body = file_get_contents('https://api.example.com/data', false, $ctx);\n"  # 6 silent
+            "$body2 = file_get_contents($url, false, $ctx);\n"          # 7 silent
+            "$body3 = file_get_contents('https://api.example.com/other', false,\n"  # 8 silent
+            "    stream_context_create(['http' => ['timeout' => 3]]));\n"  # 9
+        )
+        findings = self._scan_source(clean, ".php")
+        self.assertEqual([f for f in findings
+                          if f["rule_id"] == "TIMEOUT001"], [])
+        # Fixture lines marked TIMEOUT001 must fire on their own line.
+        _code, findings = scan(os.path.join(FIX, "php_vuln.php"))
+        hits = {f["line"] for f in findings if f["rule_id"] == "TIMEOUT001"}
+        with open(os.path.join(FIX, "php_vuln.php"), encoding="utf-8") as fh:
             lines = fh.readlines()
         expected_lines = {
             i for i, line in enumerate(lines, 1)
@@ -9287,14 +9346,18 @@ class TestCache(unittest.TestCase):
         added for PHP mail() header injection (issue #486), and to 28
         when EXC001 was ported to C# (issue #592), and to 29 when
         CRY007 was ported to PHP (issue #589), and to 30 when
-        CSRF001 was ported to PHP (issue #165); the
+        CSRF001 was ported to PHP (issue #165), and to 31 when
+        CRY007 was ported to Go (issue #567), and to 32 when
+        CRY005 was ported to C# (issue #566), and to 33 when
+        TIMEOUT001 was ported to PHP (issue #304); the
         version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 32,
-                         "CACHE_VERSION must be 32 after the CRY005 C# port "
-                         "(issue #566) landed on top of the CRY007 Go port "
+        self.assertEqual(loophalt.CACHE_VERSION, 33,
+                         "CACHE_VERSION must be 33 after the TIMEOUT001 PHP "
+                         "port (issue #304) landed on top of the CRY005 C# "
+                         "port (issue #566), the CRY007 Go port "
                          "(issue #567), the CSRF001 PHP port (issue #165), the "
                          "CRY007 PHP port (issue #589), the "
                          "EXC001 C# port (issue #592), CRLF002 (issue #486), "
