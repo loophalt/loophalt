@@ -517,7 +517,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-deser003"></a>DESER003 | high | `Marshal.load` / `YAML.load` / `Oj.load` on dynamic data (Ruby) — dynamic data of unknown origin is medium; `mode: :strict` / `:compat` and `Oj.strict_load` stay clean |
 | <a name="rule-deser004"></a>DESER004 | high | `BinaryFormatter.Deserialize` on user-controlled input (C#) — dynamic data of unknown origin is medium |
 | <a name="rule-xss006"></a>XSS006 | high | Python `mark_safe()` / `Markup()` on dynamic values, Jinja `safe` filter on dynamic expressions, `autoescape=False` |
-| <a name="rule-mass001"></a>MASS001 | high | Rails mass assignment — `.new` / `.create` / `.update` / `.assign_attributes` / `.update_attributes` with raw `params` (Strong Parameters `.permit(...)` stays silent) |
+| <a name="rule-mass001"></a>MASS001 | high | Mass assignment — model built/updated from raw request data: Rails `.new` / `.create` / `.update` / `.assign_attributes` / `.update_attributes` with raw `params` (Strong Parameters `.permit(...)` stays silent), Python `Model(**request.form.to_dict())` / `Model.objects.create(**request.POST)` / `model.update(request.json)` (explicit fields and validated forms stay silent) |
 | <a name="rule-perm001"></a>PERM001 | medium | World-writable file permissions — `chmod` with 0777/0666 (ordinary 0644/0755 stay silent) |
 | <a name="rule-bind001"></a>BIND001 | medium | Service bound to `0.0.0.0` (all network interfaces) instead of `127.0.0.1` |
 | <a name="rule-ssh001"></a>SSH001 | high | SSH host-key verification disabled — paramiko `AutoAddPolicy`, Go `InsecureIgnoreHostKey`, `StrictHostKeyChecking=no`, Rails `verify_host_key: false` |
