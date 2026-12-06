@@ -131,7 +131,10 @@ VERSION = "1.4.0"
 # (issue #481), so previously silent interpolated raw SQL is reported.
 # v39: CORS001 now checks Rust files (issue #570), so Cors::permissive()
 # and allow_origin(Any) are now reported.
-CACHE_VERSION = 39
+# v40: JWT002 now resolves a secret held in a same-file variable and flags an
+# env lookup with a guessable hardcoded fallback (issue #488), so previously
+# silent weak signing secrets are reported.
+CACHE_VERSION = 40
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -9509,6 +9512,44 @@ def rule_REDOS002(ctx):
 # JWT002 — JWT 'none' algorithm / weak secret accepted
 # ---------------------------------------------------------------------------
 
+_JWT_WEAK_WORDS = frozenset({"secret", "changeme", "password", "123456", "key",
+                              "secretkey", "jwtsecret", "supersecret"})
+
+
+def _jwt_secret_is_weak(literal: str) -> bool:
+    """True when a signing secret is guessable: short, a weak word, or trivial.
+
+    The existing rule only spots a weak secret written inline. Issue #488 adds
+    the two shapes people actually write - a variable holding it, and an env
+    lookup with a hardcoded fallback - and both come down to this question.
+    """
+    value = literal
+    if len(value) < 16:
+        return True
+    if value.strip().lower() in _JWT_WEAK_WORDS:
+        return True
+    if re.fullmatch(r"\d+", value):          # 12345678901234567890
+        return True
+    if re.fullmatch(r"[a-z]+", value):        # a single dictionary word
+        return True
+    return False
+
+
+def _jwt_same_file_literal(lines, name: str):
+    """The literal a bare `name` is assigned in this file, or None.
+
+    Only a literal visible in the same file counts: an unresolved variable
+    stays silent, because guessing what it holds would be a false positive.
+    """
+    pat = re.compile(
+        r"^\s*" + re.escape(name) + r"\s*(?::[^=]+)?=\s*(['\"])(.*?)\1\s*$")
+    for line in lines:
+        m = pat.match(line)
+        if m:
+            return m.group(2)
+    return None
+
+
 def rule_JWT002(ctx):
     """JWT verification weakened: alg=none allowed or a trivial secret."""
     out = []
@@ -9648,7 +9689,50 @@ def rule_JWT002(ctx):
                     "'none', keep verification on, and use a long random "
                     "secret from the environment / a KMS."))
         return out
+    jwt_call = re.compile(
+        r"\bjwt(?:\.|::)(?:verify|decode|sign|encode)\b")
+    # (`process.env.KEY || "x"` for js, `os.environ.get("KEY", "x")` for py.)
+    env_fallback = re.compile(
+        r"os\.environ\.get\s*\(\s*['\"][A-Za-z_][A-Za-z0-9_]*['\"]\s*,\s*"
+        r"(['\"])(.*?)\1")
+    env_fallback_js = re.compile(
+        r"process\.env\.[A-Za-z_][A-Za-z0-9_]*\s*\|\|\s*(['\"])(.*?)\1")
+    bare_var = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*$")
     for i, line in enumerate(ctx.lines, 1):
+        # Issue #488: a secret held in a variable, or an env lookup with a weak
+        # hardcoded fallback. Additive: the literal check below is untouched.
+        if jwt_call.search(line):
+            args = call_args(
+                line, r"\bjwt(?:\.|::)(?:verify|decode|sign|encode)")
+            parts = _split_top_level_args(args) if args else []
+            # jwt.encode/decode(payload, secret, ...) - the secret is the
+            # second argument, not the first. Reading the payload here would
+            # have looked at `{"user": "alice"}` and never resolved anything.
+            if len(parts) > 1:
+                head = parts[1].strip()
+                m = bare_var.match(head)
+                resolved = _jwt_same_file_literal(ctx.lines, m.group(1)) if m else None
+                if resolved is not None and _jwt_secret_is_weak(resolved):
+                    out.append(ctx.hit(
+                        "JWT002", "high",
+                        "JWT signed with a guessable secret held in a variable",
+                        i,
+                        "A short or dictionary-word secret can be brute-forced "
+                        "offline; anyone who can read the code can forge tokens.",
+                        "Load a long random secret from the environment or a "
+                        "KMS, and rotate it."))
+                    continue
+            fb = env_fallback.search(line) or env_fallback_js.search(line)
+            if fb and _jwt_secret_is_weak(fb.group(2)):
+                out.append(ctx.hit(
+                    "JWT002", "high",
+                    "JWT secret with a guessable hardcoded fallback", i,
+                    "An env lookup with a hardcoded fallback silently uses the "
+                    "fallback wherever the variable is unset, so the key is in "
+                    "the source.",
+                    "Remove the fallback: fail closed when the variable is "
+                    "missing, and rotate the secret."))
+                continue
         if none_pat.search(line) or weak_pat.search(line) \
                 or verify_off.search(line) \
                 or (ctx.lang == "go" and (

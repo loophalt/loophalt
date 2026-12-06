@@ -1295,10 +1295,12 @@ class TestFixtures(unittest.TestCase):
         # SEC007 (medium) findings, and four MASS001 (high) findings
         # on the **request.form.to_dict(), .update(request.json),
         # .objects.create(**request.POST) and **data lines.
-        self.assertEqual(len(lines), 83)
+        # plus the two JWT002 (high) findings from issue #488: a secret held in
+        # a variable, and an env lookup with a weak hardcoded fallback.
+        self.assertEqual(len(lines), 85)
         errors = [l for l in lines if l.startswith("::error ")]
         warnings = [l for l in lines if l.startswith("::warning ")]
-        self.assertEqual(len(errors), 55)
+        self.assertEqual(len(errors), 57)
         self.assertEqual(len(warnings), 28)
         for line in lines:
             self.assertRegex(
@@ -1338,7 +1340,8 @@ class TestFixtures(unittest.TestCase):
         # SSRF001 on the tainted-URL line); its SEC007 findings are
         # medium and are filtered out here. MASS001 (issue #364) adds
         # four high findings.
-        self.assertEqual(len(lines), 55)
+        # the two JWT002 (high) findings from issue #488 also pass this filter
+        self.assertEqual(len(lines), 57)
         self.assertFalse(any(l.startswith("::warning ") for l in lines))
 
     def test_severity_filters_whole_run(self):
@@ -9803,8 +9806,9 @@ class TestCache(unittest.TestCase):
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 39,
-                         "CACHE_VERSION must be 39 after the CORS001 Rust port (issue #570) "
+        self.assertEqual(loophalt.CACHE_VERSION, 40,
+                         "CACHE_VERSION must be 40 after the JWT002 same-file-variable and "
+                         "env-fallback checks (issue #488) landed on top of the CORS001 Rust port (issue #570) "
                          "landed on top of the SQLI006 EF Core "
                          "sinks (issue #481), the MASS001 "
                          "Python port (issue #364), the SEC001-SEC006 IaC "

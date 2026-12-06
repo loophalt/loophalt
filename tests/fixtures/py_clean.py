@@ -261,3 +261,10 @@ def create_user_literal(request):
 def update_profile_safe(request):
     profile.update({"name": request.json["name"]})  # MASS001-safe: explicit keys
     return profile
+
+# JWT002 negatives: a strong secret, an env lookup with no fallback, and a
+# variable that is not resolvable in this file
+STRONG_SECRET = "a8f5f167f44f4964e6c998dee827110c"
+strong_token = jwt.encode({"user": "c"}, STRONG_SECRET, algorithm="HS256")
+env_token = jwt.encode({"user": "d"}, os.environ.get("JWT_SECRET"), algorithm="HS256")
+remote_token = jwt.encode({"user": "e"}, some_unresolved_secret, algorithm="HS256")

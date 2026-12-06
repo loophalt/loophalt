@@ -390,3 +390,9 @@ def create_member(request):
     data = request.data  # tainted
     member = Member(**data)  # MASS001 (tainted var)
     return member
+
+# JWT002 (issue #488): the secret lives in a variable, and an env lookup
+# carries a guessable hardcoded fallback
+SECRET = "abc123"
+token_from_var = jwt.encode({"u": "alice"}, SECRET, algorithm="HS256")
+tok2 = jwt.encode({"u": "bob"}, os.environ.get("JWT_SECRET", "fallback-secret"))
