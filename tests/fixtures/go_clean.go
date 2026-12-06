@@ -382,3 +382,15 @@ func safeDerived(w http.ResponseWriter, r *http.Request) {
 	p := sanitize(q)
 	os.ReadFile(p) // clean: sanitize() may validate
 }
+
+// LOG002-safe: allowlist-validated, sanitised and %-args log values.
+func logUserInputSafe(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	allowed := map[string]bool{"alice": true, "bob": true}
+	if !allowed[name] {
+		return
+	}
+	log.Println("Login attempt for user: " + name)
+	log.Println("Login attempt for user: " + strings.ReplaceAll(name, "\n", ""))
+	log.Printf("Login attempt for user: %s", name)
+}

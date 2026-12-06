@@ -29,6 +29,9 @@ if (in_array($cmd, $allowed, true)) {
     error_log("action: " . $cmd);
 }
 
+$nick = $_GET['user'] ?? '';
+error_log("action: " . str_replace(["\n", "\r"], '', $nick)); // LOG002-safe: newlines stripped
+
 $hash = password_hash($_POST['password'], PASSWORD_ARGON2ID);
 
 $checksum = hash("sha256", file_get_contents('/data/static.json')); // safe: file checksum

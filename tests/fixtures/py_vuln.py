@@ -4,6 +4,7 @@ import subprocess
 import hashlib
 import random
 import requests
+import logging
 from flask import Flask, request
 
 app = Flask(__name__)
@@ -144,6 +145,15 @@ cipher = DES.new(key, DES.MODE_CBC, iv)  # CRY003
 
 def log_attempt(token):
     app.logger.info("login token: " + token)  # LOG001
+
+
+def log_user_input():
+    username = request.form["username"]
+    logging.info("Login attempt for user: " + username)  # LOG002 (concat)
+    logging.info(f"Login attempt for user: {username}")  # LOG002 (f-string)
+    logging.info("Login attempt for user: %s" % username)  # LOG002 (%-format)
+    logging.info(username)  # LOG002 (bare tainted value)
+    logging.info("Login attempt for user: " + request.form["username"])  # LOG002 (direct source)
 
 
 def ldap_lookup(user):

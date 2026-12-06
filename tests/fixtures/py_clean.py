@@ -5,6 +5,7 @@ import subprocess
 import hashlib
 import secrets
 import requests
+import logging
 from flask import Flask, request
 from flask_wtf.csrf import CSRFProtect
 from functools import wraps
@@ -267,4 +268,18 @@ safe_path = sanitize(raw_name)
 open(safe_path)  # clean: sanitize() may validate
 escaped_path = escape(raw_name)
 open(escaped_path)  # clean: escape() may validate
+
+
+def log_user_input_safe():
+    # LOG002-safe: %-args form (documented gap), structured fields, and
+    # values sanitised or allowlist-validated before logging.
+    username = request.form["username"]
+    logging.info("Login attempt for user: %s", username)  # %-args: silent in v1
+    logging.info("login", extra={"user": username})  # structured field: silent
+    clean = username.replace("\n", "").replace("\r", "")
+    logging.info("Login attempt for user: " + clean)  # sanitised: silent
+    logging.info("Login attempt for user: " + re.sub(r"[\r\n]", "", username))  # sanitised: silent
+    allowed = {"alice", "bob"}
+    if username in allowed:
+        logging.info("Login attempt for user: " + username)  # allowlisted: silent
 

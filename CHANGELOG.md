@@ -6,6 +6,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **LOG002 added — log injection via unsanitised user input (fixes #572)** — a tainted value concatenated, interpolated or passed bare into a log call's message argument now fires LOG002 (medium, CWE-117) in JavaScript, Python, Go, PHP and Ruby: `logging.info("user: " + username)`, `console.log(`user: ${name}`)`, `log.Println("user: " + name)`, `error_log("user: " . $username)`, `Rails.logger.info("user #{username}")`. Values passed as a separate argument (`logging.info("user: %s", username)`, `log.Printf("user: %s", name)`) or a structured field (`extra={...}`) stay silent in v1 (documented gap), as do values sanitised on a nearby line (`.replace("\n", …)`, `re.sub`, `strings.ReplaceAll`, `str_replace`, `.gsub`, `CGI.escape`) and values validated against an allowlist. Fixtures extended and covered by selftest; `scan --rules` lists LOG002 with `js,py,go,php,rb`; `CACHE_VERSION` 45.
+
 - **AUTH001 ported to Ruby (fixes #355)** — a Rails admin controller
   (`Admin::UsersController`, or a controller nested in `module Admin`)
   with no authentication now fires AUTH001 (medium, CWE-306) once per

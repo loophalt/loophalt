@@ -106,6 +106,14 @@ function debugLogin(password) {
   console.log('login attempt for', password); // LOG001
 }
 
+function logUserInput(req) {
+  const name = req.query.name;
+  console.log("Login attempt for user: " + name); // LOG002 (concat)
+  console.log(`Login attempt for user: ${name}`); // LOG002 (template)
+  console.log(name); // LOG002 (bare tainted value)
+  console.log("Login attempt for user: " + req.query.name); // LOG002 (direct source)
+}
+
 const AdmZip = require('adm-zip');
 new AdmZip('up.zip').extractAllTo('/tmp/out', true); // ZIP001
 

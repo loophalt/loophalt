@@ -145,7 +145,7 @@ VERSION = "1.4.0"
 # v44: AUTH001 now checks Ruby files (issue #355), so previously silent
 # Rails admin controllers without authentication are now reported and
 # caches need rescanning.
-CACHE_VERSION = 44
+CACHE_VERSION = 45
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -10753,6 +10753,393 @@ def rule_LOG001(ctx):
 
 
 # ---------------------------------------------------------------------------
+# LOG002 — user input interpolated into a log message (log injection)
+# ---------------------------------------------------------------------------
+
+# First-argument (message) call patterns per language. Ruby is separate
+# (paren-less calls need _rb_call_args).
+_LOG002_CALLS = {
+    "py": (r"\blogging\.\w+", r"\blogger\.\w+", r"\bprint"),
+    "js": (r"\bconsole\.\w+", r"\blogger\.\w+"),
+    "go": (r"\blog\.(?:Print|Printf|Println|Fatal|Fatalf)",
+           r"\bfmt\.(?:Print|Printf|Println)"),
+    "php": (r"\berror_log", r"\bvar_dump", r"\bprint_r"),
+}
+
+_LOG002_RB_CALLS = (
+    r"Rails\.logger\.(?:info|debug|warn|error|fatal)",
+    r"(?<![\w.])logger\.(?:info|debug|warn|error|fatal)",
+    r"(?:STDOUT|\$stdout)\.puts",
+    r"(?<![\w.])puts\b",
+)
+
+# Newline-stripping calls (issue #572). A method counts only when its
+# first argument names a newline; a function counts when the argument
+# carrying the value does (ReplaceAll/Replace take the needle second);
+# the quote-style calls encode every newline, so they always count.
+_LOG_NEWLINE_METHODS = ("replace", "replaceAll", "gsub", "delete", "tr")
+_LOG_NEWLINE_FUNCS = (
+    "re.sub", "re.subn", "str_replace", "preg_replace", "strtr",
+    "strings.ReplaceAll", "strings.Replace",
+)
+_LOG_NEWLINE_QUOTE_FUNCS = (
+    "urllib.parse.quote", "urllib.parse.quote_plus", "quote_plus",
+    "encodeURIComponent", "encodeURI", "CGI.escape",
+)
+
+# A sanitiser-call receiver: an identifier (or $var) with attribute,
+# subscript and simple-call steps, e.g. `request.form["u"]`.
+_LOG_RECV = (r"(?:[A-Za-z_$][\w$]*|\$[A-Za-z_]\w*)"
+             r"(?:\.[A-Za-z_$][\w$]*|\[[^\]]*\]|\([^()]*\))*")
+
+
+def _log_call_end(text, open_idx):
+    """Index just past the ')' matching the '(' at open_idx, or len(text).
+
+    String-aware, so a ')' inside a literal does not end the call.
+    """
+    depth = 0
+    in_str = None
+    i = open_idx
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_str:
+            if ch == chr(92):
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+        elif ch == '"' or ch == "'" or ch == "`":
+            in_str = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return n
+
+
+def _log_has_newline(arg):
+    """True if a call argument names a CR or LF (as an escape in source
+    text, or as a real newline character)."""
+    bs = chr(92)
+    return (bs + "n" in arg or bs + "r" in arg
+            or chr(10) in arg or chr(13) in arg)
+
+
+def _log_strip_sanitizers(text, lang):
+    """Text with newline-stripping sanitiser calls removed (issue #572).
+
+    A newline-stripping `.replace` / `re.sub` / `str_replace` /
+    `strings.ReplaceAll` / `encodeURIComponent` call — receiver and
+    all — is deleted, so a tainted value that only reaches the sink
+    through one no longer looks tainted. Calls that do not name a
+    newline are left alone, as are matches inside string literals.
+    """
+    method_re = re.compile(
+        _LOG_RECV + r"\s*\.\s*(" + "|".join(_LOG_NEWLINE_METHODS) + r")\s*\(")
+    func_re = re.compile(
+        r"(" + "|".join(_LOG_NEWLINE_FUNCS + _LOG_NEWLINE_QUOTE_FUNCS) +
+        r"|strings\.NewReplacer)\s*\(")
+    out = text
+    pos = 0
+    while True:
+        cands = []
+        for rx, kind in ((method_re, "method"), (func_re, "func")):
+            m = rx.search(out, pos)
+            if m is not None:
+                cands.append((m.start(), kind, m))
+        if not cands:
+            return out
+        _start, kind, m = min(cands, key=lambda c: c[0])
+        if _in_string(out, m.start(), lang):
+            pos = m.start() + 1
+            continue
+        end = _log_call_end(out, m.end() - 1)
+        closed = end > m.end() and out[end - 1] == ")"
+        args = out[m.end():end - 1] if closed else out[m.end():end]
+        parts = _split_top_level_args(args)
+        if kind == "method":
+            newlines = bool(parts) and _log_has_newline(parts[0])
+        else:
+            name = m.group(1)
+            if name in _LOG_NEWLINE_QUOTE_FUNCS:
+                newlines = True
+            elif name in ("strings.ReplaceAll", "strings.Replace"):
+                newlines = len(parts) > 1 and _log_has_newline(parts[1])
+            elif name == "strings.NewReplacer":
+                newlines = any(_log_has_newline(p) for p in parts)
+                if newlines:
+                    rest = out[end:]
+                    rm = re.match(r"\s*\.\s*Replace\s*\(", rest)
+                    if rm:
+                        end = end + _log_call_end(rest, rm.end() - 1)
+            elif name == "strtr":
+                newlines = any(_log_has_newline(p) for p in parts[:2])
+            else:
+                newlines = bool(parts) and _log_has_newline(parts[0])
+        if newlines:
+            out = out[:m.start()] + out[end:]
+        else:
+            pos = end
+    return out
+
+
+def _rb_interp_exprs(text):
+    """Full `#{...}` interpolation expressions in Ruby text, in order.
+
+    Brace-aware, so a `}` inside a nested string or hash cannot end
+    the interpolation early. The `#@var` / `#$var` shorthand forms
+    yield the bare name.
+    """
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i] == "#" and i + 1 < n and text[i + 1] == "{":
+            depth = 1
+            j = i + 2
+            in_str = None
+            while j < n:
+                ch = text[j]
+                if in_str:
+                    if ch == chr(92):
+                        j += 2
+                        continue
+                    if ch == in_str:
+                        in_str = None
+                elif ch == '"' or ch == "'" or ch == "`":
+                    in_str = ch
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            out.append(text[i + 2:j])
+            i = j + 1
+        elif text[i] == "#" and i + 1 < n and text[i + 1] in "@$":
+            m = re.match(r"[A-Za-z_]\w*", text[i + 2:])
+            if m:
+                out.append(m.group(0))
+                i = i + 2 + m.end()
+            else:
+                i += 1
+        else:
+            i += 1
+    return out
+
+
+def _log_probe(msg, lang):
+    """Message argument with inert literal text blanked, live
+    interpolations kept, and newline sanitisers stripped.
+
+    Ruby interpolations are pulled out of their string first, so a
+    sanitiser inside `#{...}` stays visible to the stripper; the other
+    languages strip first (their sanitiser arguments name the newline
+    inside a string literal, which blanking would erase).
+    """
+    if lang == "rb":
+        probe = _strip_strings(msg) + " " + " ".join(_rb_interp_exprs(msg))
+        return _log_strip_sanitizers(probe, lang)
+    stripped = _log_strip_sanitizers(msg, lang)
+    return _blank_strings_keep_interp(stripped, lang)
+
+
+_LOG_FUNC_START = {
+    "py": re.compile(r"^\s*(?:async\s+)?def\s+\w+|^\s*class\s+\w+"),
+    "js": re.compile(r"^\s*function\s+\w+|^\s*(?:const|let|var)\s+\w+\s*=\s*(?:async\s*)?\("),
+    "go": re.compile(r"^\s*func\s+"),
+    "php": re.compile(r"^\s*function\s+\w+"),
+    "rb": re.compile(r"^\s*(?:def|class|module)\s+\w+"),
+}
+
+
+def _log_func_start(ctx, lineno):
+    """0-index of the line starting the function enclosing lineno, or 0
+    when the sink sits at top level."""
+    pat = _LOG_FUNC_START.get(ctx.lang)
+    if pat is None:
+        return 0
+    for j in range(lineno - 2, -1, -1):
+        if pat.search(ctx.lines[j]):
+            return j
+    return 0
+
+
+def _log_code_line(line, lang):
+    """Line with comments stripped, for allowlist/assignment scans."""
+    if lang == "py":
+        at = _py_comment_at(line)
+        return line[:at] if at is not None else line
+    if lang in ("js", "php"):
+        return _strip_line_comment(line, ("//",), lang)
+    return _code_line(line, lang)
+
+
+_LOG_ASSIGN = {
+    "py": r"\s*{v}\s*(?::[^=\n]+?)?=(?!=)\s*(.+?)\s*$",
+    "js": r"\s*(?:(?:const|let|var)\s+)?{v}\s*=(?!=)\s*(.+?)\s*$",
+    "go": r"\s*{v}\s*(?::)?=(?!=)\s*(.+?)\s*$",
+    "php": r"\s*{v}\s*=(?!=)\s*(.+?)\s*$",
+    "rb": r"\s*{v}\s*=(?!=)\s*(.+?)\s*$",
+}
+
+
+def _log_last_rhs(ctx, var, lineno):
+    """(rhs, line_no) of var's last assignment before lineno, or (None, 0)."""
+    pat = _LOG_ASSIGN.get(ctx.lang)
+    if pat is None:
+        return None, 0
+    rx = re.compile(pat.format(v=re.escape(var)))
+    start = _log_func_start(ctx, lineno)
+    rhs = None
+    at = 0
+    for j in range(start, lineno - 1):
+        m = rx.match(_log_code_line(ctx.lines[j], ctx.lang))
+        if m:
+            rhs, at = m.group(1), j + 1
+    return rhs, at
+
+
+def _log_var_sanitised(ctx, var, lineno):
+    """True if var's last assignment before the sink strips newlines
+    from every tainted value it uses (issue #572): the assignment RHS,
+    with its sanitiser calls removed, carries no taint."""
+    rhs, at = _log_last_rhs(ctx, var, lineno)
+    if rhs is None:
+        return False
+    stripped = _log_strip_sanitizers(rhs, ctx.lang)
+    if stripped.strip() == rhs.strip():
+        return False
+    probe = _log_probe(stripped, ctx.lang)
+    var2, src2 = ctx.flow(probe, at)
+    return not var2 and not src2
+
+
+def _log_allowlist_hit(code, var, lang):
+    """True if a code line validates var against an allowlist."""
+    if lang == "php":
+        if re.search(r"in_array\s*\(\s*" + re.escape(var) + r"\b", code):
+            return True
+        if re.search(r"array_key_exists\s*\(\s*" + re.escape(var) + r"\b",
+                     code):
+            return True
+        return re.search(
+            r"isset\s*\(\s*\$[A-Za-z_]\w*\s*\[\s*" + re.escape(var) +
+            r"\s*\]", code) is not None
+    if lang == "py":
+        return re.search(r"\bif\s+" + re.escape(var) + r"\s+(?:not\s+)?in\s+",
+                         code) is not None
+    if lang == "js":
+        if re.search(r"\.\s*(?:includes|has)\s*\(\s*" + re.escape(var) + r"\b",
+                     code):
+            return True
+        return re.search(r"\b" + re.escape(var) + r"\s+in\s+",
+                         code) is not None
+    return False
+
+
+def _log_var_allowlisted(ctx, var, lineno):
+    """True if var was checked against an allowlist before the sink at
+    lineno (issue #572). Go and Ruby reuse their existing helpers; the
+    other languages take the same shape (a guard line earlier in the
+    enclosing function)."""
+    if ctx.lang == "go":
+        return _go_allowlisted(ctx, "", var, lineno)
+    if ctx.lang == "rb":
+        return _rb_allowlisted(ctx, "", var, lineno)
+    start = _log_func_start(ctx, lineno)
+    for j in range(start, lineno - 1):
+        if _log_allowlist_hit(_log_code_line(ctx.lines[j], ctx.lang),
+                              var, ctx.lang):
+            return True
+    return False
+
+
+def _log002_message(ctx, i, line):
+    """First (message) argument of the first log call on this line, or
+    None when the line holds no log call."""
+    if ctx.lang == "rb":
+        for pat in _LOG002_RB_CALLS:
+            for _m, args in _rb_call_args(ctx, i, pat):
+                return _first_arg(args)
+        return None
+    for pat in _LOG002_CALLS.get(ctx.lang, ()):
+        for args in call_args_all(line, pat, lang=ctx.lang):
+            return _first_arg(args)
+    return None
+
+
+def rule_LOG002(ctx):
+    """User input interpolated into a log message (log injection).
+
+    A newline (or carriage return) inside logged user input is written
+    out as a second log line, so an attacker can forge entries — a fake
+    error blaming another user, or a fake audit record (CWE-117). Only
+    the message argument counts: a tainted value passed as a separate
+    argument (logging's %-args, a structured `extra=` field) stays
+    silent in v1 — it is still written raw, so that shape is a known
+    gap, not a clean bill of health. A value sanitised before the sink
+    (newline-stripping `.replace` / `re.sub` / `str_replace` /
+    `strings.ReplaceAll` / `gsub`, or an allowlist check) stays silent
+    too. A sanitiser written inside an f-string or template
+    interpolation is not recognised in v1 — sanitise the value in a
+    separate statement or a concatenation instead. One finding per
+    line, like LOG001.
+    """
+    out = []
+    why = ("A newline inside logged user input is written out as a "
+           "second log line, so an attacker can forge entries — a fake "
+           "error blaming another user, or a fake audit record. The "
+           "value reaches the log through concatenation or "
+           "interpolation into the message string.")
+    fix = ("Strip CR and LF from any user-controlled value before "
+           "logging it, validate it against an allowlist where it has "
+           "a known shape, or pass it as a structured field instead of "
+           "building the message string from it.")
+    for i, line in enumerate(ctx.lines, 1):
+        msg = _log002_message(ctx, i, line)
+        if msg is None:
+            continue
+        probe = _log_probe(msg, ctx.lang)
+        var0, src0 = ctx.flow(probe, i)
+        if var0 is None and src0 is None:
+            continue
+        state = ctx.taint_asof(i)
+        var = None
+        src = None
+        for name in state:
+            if not word_in(probe, name):
+                continue
+            if _log_var_sanitised(ctx, name, i):
+                continue
+            if _log_var_allowlisted(ctx, name, i):
+                continue
+            var = name
+            src = state[name]
+            break
+        if var is None:
+            for pat in TAINT_SOURCES[ctx.lang]:
+                m = re.search(pat, probe)
+                if m:
+                    src = _source_call_text(probe, m)
+                    break
+        if var is None and src is None:
+            continue
+        out.append(ctx.hit(
+            "LOG002", "medium",
+            "User input interpolated into a log message", i,
+            why, fix,
+            taint=_taint_note(var, src, "log call")))
+    return out
+
+
+# ---------------------------------------------------------------------------
 # LDAP — LDAP injection
 # ---------------------------------------------------------------------------
 
@@ -14333,7 +14720,7 @@ def rule_EXTRACT001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 118 rules
+# Rule registry — 119 rules
 
 # ---------------------------------------------------------------------------
 
@@ -14411,6 +14798,7 @@ RULES = [
     ("TLS002", ("js", "py", "go", "php", "rb"), rule_TLS002),
     ("CRY005", ("js", "py", "php", "go", "cs"), rule_CRY005),
     ("LOG001", ("js", "py", "go", "php", "rb"), rule_LOG001),
+    ("LOG002", ("js", "py", "go", "php", "rb"), rule_LOG002),
     ("LDAP001", ("js", "py", "php", "rb", "cs"), rule_LDAP001),
     ("HDR001", ("js", "py", "go", "php", "cs", "rs"), rule_HDR001),
     ("SSTI001", ("js", "py", "go", "php", "rb"), rule_SSTI001),
@@ -14566,6 +14954,7 @@ RULE_CWE = {
     # the PR base, so the map covers it to stay complete on rebase).
     "REDOS002": "CWE-1333",
     "LOG001": "CWE-532",
+    "LOG002": "CWE-117",
     "LDAP001": "CWE-90",
     "XPATH001": "CWE-643",
     "HDR001": "CWE-693",
@@ -14609,6 +14998,7 @@ _CWE_NAMES = {
               "Evaluated Code ('Eval Injection')",
     "CWE-113": "Improper Neutralization of CRLF Sequences in HTTP "
                "Headers ('HTTP Response Splitting')",
+    "CWE-117": "Improper Output Neutralization for Logs",
     "CWE-208": "Observable Timing Discrepancy",
     "CWE-209": "Generation of Error Message Containing Sensitive "
                "Information",
@@ -14953,7 +15343,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 118 rules, fired or not) stays fast. Returns {} when the file
+    all 119 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META

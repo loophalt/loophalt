@@ -181,3 +181,15 @@ app.get('/safe-derived', (req, res) => {
   fs.readFile(p); // clean: sanitize() may validate
   res.send('ok');
 });
+
+// LOG002-safe: %-args form (documented gap), sanitised and allowlisted values.
+function logUserInputSafe(req) {
+  const user = req.query.user;
+  console.log("Login attempt for user: %s", user);
+  const clean = user.replace(/\n/g, "").replace(/\r/g, "");
+  console.log("Login attempt for user: " + clean);
+  console.log("Login attempt for user: " + encodeURIComponent(user));
+  if (["alice", "bob"].includes(user)) {
+    console.log("Login attempt for user: " + user);
+  }
+}

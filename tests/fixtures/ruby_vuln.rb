@@ -242,6 +242,14 @@ Rails.logger.warn(params[:password]) # LOG001 (direct source)
 logger.error("auth #@token") # LOG001 (shorthand interpolation)
 STDOUT.puts("secret=#{secret}") # LOG001 (STDOUT)
 puts "api_key=#{api_key}" # LOG001 (puts)
+
+# User input interpolated into a log message (LOG002).
+username = params[:username]
+Rails.logger.info("login #{username}") # LOG002 (interpolation)
+Rails.logger.info("login " + username) # LOG002 (concatenation)
+logger.warn(username) # LOG002 (bare tainted value)
+Rails.logger.info("login #{params[:username]}") # LOG002 (direct source)
+puts "login #{username}" # LOG002 (puts)
 # Zip Slip: rubyzip extracts member names verbatim (ZIP001).
 require 'zip'
 Zip::File.open('uploads/archive.zip') do |zip|

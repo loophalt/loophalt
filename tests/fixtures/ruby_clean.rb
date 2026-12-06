@@ -16,6 +16,9 @@ if allowed.include?(cmd)
   puts "action: #{cmd}"
 end
 
+username = params[:username] || ''
+Rails.logger.info("login #{username.gsub("\n", "")}") # LOG002-safe: newlines stripped
+
 system("ls", "-la")
 system("ls", cmd)
 Open3.capture3("ls", "-la")
