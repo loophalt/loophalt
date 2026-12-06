@@ -603,6 +603,16 @@ ASSIGN_PATTERNS = {
 }
 
 
+def _rb_is_heredoc_context(prefix, flag):
+    prefix = prefix.rstrip()
+    assignment = _RB_ASSIGN_TARGET.search(prefix)
+    command = re.fullmatch(
+        r"(?:puts|print|warn|p|system|exec|eval|where|find_by_sql|"
+        r"execute|query)\s*", prefix)
+    return (bool(flag) or assignment is not None or command is not None
+            or prefix.endswith(("(", ",", "[")) or not prefix)
+
+
 def _rb_string_spans(text):
     """(start, end, interpolates) for top-level Ruby string spans in text.
 
@@ -721,7 +731,9 @@ def _rb_string_spans(text):
         if text.startswith("<<", i) and value_position:
             header = re.match(
                 r"<<([-~]?)(['\"`]?)([A-Za-z_]\w*)\2[ \t]*\r?\n", text[i:])
-            if header:
+            line_start = text.rfind("\n", 0, i) + 1
+            if header and _rb_is_heredoc_context(
+                    text[line_start:i], header.group(1)):
                 indent = r"[ \t]*" if header.group(1) else ""
                 # Constant indentation + escaped identifier. # loophalt: skip=REDOS002
                 end = re.search(r"(?m)^" + indent
@@ -842,9 +854,6 @@ def _rb_mask_string_contents(text):
 def _rb_mask_heredoc_bodies(text):
     """Strip comments and mask Ruby heredoc text, preserving live interpolation."""
     lines = text.splitlines(keepends=True)
-    opener = re.compile(
-        r"(?<![\w)\]}])<<(?P<indent>[-~]?)(?P<quote>['\"]?)(?P<marker>[A-Za-z_]\w*)(?P=quote)"
-    )
     output = []
     pending = []
     body = []
@@ -896,11 +905,7 @@ def _rb_mask_heredoc_bodies(text):
 
         code_line = _rb_code_line(content)
         output.append(code_line + newline)
-        strings = _rb_string_spans(code_line)
-        for match in opener.finditer(code_line):
-            if any(start <= match.start() < end
-                   for start, end, _interpolates in strings):
-                continue
+        for match, _target in _rb_heredoc_matches(code_line):
             pending.append((
                 match.group("marker"),
                 bool(match.group("indent")),
@@ -1698,6 +1703,9 @@ def find_tainted_vars(lines, lang, returners=None, seeds=None):
     tainted = dict(seeds or {})
     if lang not in ASSIGN_PATTERNS:
         return tainted  # e.g. Dockerfile: no taint model, rules are textual
+    heredoc_targets = _rb_heredoc_assignments(lines) if lang == "rb" else {}
+    if lang == "rb":
+        lines = _rb_mask_heredoc_bodies("\n".join(lines)).splitlines()
     for line in lines:
         code = _code_line(line, lang)
         stmts = _rb_statements(code) if lang == "rb" else [code]
@@ -1757,6 +1765,19 @@ def find_tainted_vars(lines, lang, returners=None, seeds=None):
                         tainted[lhs] = tainted[src_var]
                         changed = True
                     break
+    if lang == "rb":
+        for _ in range(len(lines) + 1):
+            changed = False
+            for targets in heredoc_targets.values():
+                for target, _operator, expressions in targets:
+                    if target in tainted:
+                        continue
+                    source = _rb_heredoc_source(expressions, tainted)
+                    if source:
+                        tainted[target] = source
+                        changed = True
+            if not changed:
+                break
     return tainted
 
 
@@ -2711,6 +2732,11 @@ class Ctx:
         self.path = path
         self.lang = lang
         self.lines = lines
+        self._rb_heredoc_targets = (
+            _rb_heredoc_assignments(lines) if lang == "rb" else {})
+        self._rb_code_lines = (
+            _rb_mask_heredoc_bodies("\n".join(lines)).splitlines()
+            if lang == "rb" else None)
         scoped, returners = _interproc_facts(lines, lang)
         self.returners = returners
         self.scoped = scoped
@@ -2743,7 +2769,6 @@ class Ctx:
         self._fmt_hash_state = {}  # var -> indent of its hash assignment
         self._fmt_truthy = {}   # var -> True/False (nil/false is False)
         self._loop_tail_cache = {}  # loop head -> whole-body back-edge taint
-        self._rb_code_lines = None  # comment-stripped lines, built once
 
     def formatted_at(self, lineno):
         """Formatted vars whose assignment's function encloses lineno."""
@@ -2983,6 +3008,18 @@ class Ctx:
                 self._seed_saved[k] = self._asof_state.get(name)
                 self._asof_state[name] = desc
 
+    def _taint_step_at(self, index, tainted, origin):
+        line = (self._rb_code_lines[index] if self.lang == "rb"
+                else self.lines[index])
+        _taint_step(tainted, origin, line, self.lang,
+                    returners=self.returners)
+        for target, _operator, expressions in \
+                self._rb_heredoc_targets.get(index, ()):
+            source = _rb_heredoc_source(expressions, tainted)
+            if source:
+                tainted[target] = source
+                origin[target] = _indent(self.lines[index])
+
     def taint_asof(self, lineno):
         """Tainted variables as of a sink line (1-based, inclusive).
 
@@ -3000,8 +3037,7 @@ class Ctx:
         while self._asof_line < lineno:
             j = self._asof_line
             self._scope_seeds(j)
-            _taint_step(self._asof_state, self._asof_origin,
-                        self.lines[j], self.lang, returners=self.returners)
+            self._taint_step_at(j, self._asof_state, self._asof_origin)
             self._asof_line += 1
         idx = lineno - 1
         self._scope_seeds(idx)
@@ -3017,9 +3053,8 @@ class Ctx:
             tail = self._loop_tail_cache.get(j)
             if tail is None:
                 tail, tail_origin = {}, {}
-                for line in self.lines[j + 1:_loop_end(self.lines, j) + 1]:
-                    _taint_step(tail, tail_origin, line, self.lang,
-                                returners=self.returners)
+                for k in range(j + 1, _loop_end(self.lines, j) + 1):
+                    self._taint_step_at(k, tail, tail_origin)
                 self._loop_tail_cache[j] = tail
             result.update(tail)
         return result
@@ -3848,8 +3883,15 @@ def _rb_call_args(ctx, start_line, func_pat, code_lines=None):
         # list, so sharing it is safe. An explicitly passed code_lines
         # (e.g. _rb_hash_code output) still wins.
         if ctx._rb_code_lines is None:
-            ctx._rb_code_lines = [_code_line(l, "rb") for l in ctx.lines]
+            ctx._rb_code_lines = _rb_mask_heredoc_bodies(
+                "\n".join(ctx.lines)).splitlines()
         code_lines = ctx._rb_code_lines
+    elif ctx.lang == "rb":
+        code_lines = list(code_lines)
+        masked = ctx._rb_code_lines
+        for index, line in enumerate(ctx.lines):
+            if masked[index] != _code_line(line, "rb"):
+                code_lines[index] = masked[index]
     first_line = code_lines[start_line - 1]
     if not re.search(func_pat, first_line):
         return
@@ -3955,12 +3997,14 @@ def _rb_interp_flow(ctx, text, lineno):
         pos = e
     parts.append(text[pos:])
     text = "".join(parts)
-    for expr in re.findall(r"#\{([^}]*)\}", text):
-        # Mask string literals inside the expression: "#{ 'params' }"
-        # interpolates a constant word, not the params source.
-        var, src = ctx.flow(_rb_mask_string_contents(expr), lineno)
-        if var or src:
-            return var, src
+    for start, end, interpolates in _rb_string_spans(text):
+        if not interpolates:
+            continue
+        for expr_start, expr_end in _rb_interpolation_spans(text, start, end):
+            expr = _rb_mask_string_contents(text[expr_start:expr_end])
+            var, src = ctx.flow(expr, lineno)
+            if var or src:
+                return var, src
     # Shorthand interpolation: "#@path", "#@@count", "#$home" inside
     # a double-quoted (or %Q / backtick) string interpolate the
     # variable directly, with no #{...} wrapper. Only interpolating
@@ -11180,8 +11224,76 @@ def rule_CORS002(ctx):
 # ---------------------------------------------------------------------------
 
 _RB_HEREDOC_OPEN = re.compile(
-    r"(?<![\w)\]}])<<(?P<indent>[-~]?)(?P<quote>['\"]?)"
+    r"(?<![\w)\]}])<<(?P<indent>[-~]?)(?P<quote>['\"`]?)"
     r"(?P<marker>[A-Za-z_]\w*)(?P=quote)")
+
+_RB_ASSIGN_TARGET = re.compile(
+    r"([@$]{0,2}[A-Za-z_]\w*)\s*(\|\|=|&&=|=(?![=>~]))\s*$")
+
+
+def _rb_heredoc_matches(line):
+    """Heredoc openers outside Ruby string literals on one line."""
+    code = _rb_code_line(line)
+    strings = _rb_string_spans(code)
+    matches = []
+    for match in _RB_HEREDOC_OPEN.finditer(code):
+        if any(start <= match.start() < end
+               for start, end, _interpolates in strings):
+            continue
+        prefix = code[:match.start()]
+        target = _RB_ASSIGN_TARGET.search(prefix)
+        if not _rb_is_heredoc_context(prefix, match.group("indent")):
+            continue
+        matches.append((match, (target.group(1), target.group(2))
+                        if target else None))
+    return matches
+
+
+def _rb_heredoc_assignments(lines):
+    """Map heredoc opener lines to assignment targets and expressions."""
+    pending = []
+    assignments = {}
+    for index, line in enumerate(lines):
+        if pending:
+            marker, allow_indent, opener, target, interpolates, body = pending[0]
+            content = line.rstrip("\r\n")
+            terminator = content.lstrip(" \t") if allow_indent else content
+            if terminator == marker:
+                if target and interpolates:
+                    wrapped = '"' + "\n".join(body) + '"'
+                    expressions = [wrapped[start:end] for start, end in
+                                   _rb_interpolation_spans(
+                                       wrapped, 0, len(wrapped))]
+                    assignments.setdefault(opener, []).append(
+                        (target[0], target[1], expressions))
+                pending.pop(0)
+            else:
+                body.append(line)
+            continue
+        for match, target in _rb_heredoc_matches(line):
+            pending.append((match.group("marker"),
+                            bool(match.group("indent")), index, target,
+                            match.group("quote") != "'", []))
+    for marker, _indent, opener, target, interpolates, body in pending:
+        if target and interpolates:
+            wrapped = '"' + "\n".join(body) + '"'
+            expressions = [wrapped[start:end] for start, end in
+                           _rb_interpolation_spans(wrapped, 0, len(wrapped))]
+            assignments.setdefault(opener, []).append(
+                (target[0], target[1], expressions))
+    return assignments
+
+
+def _rb_heredoc_source(expressions, tainted):
+    """Source description when a live heredoc expression is tainted."""
+    for expr in expressions:
+        var, src = _flow_in(_rb_mask_string_contents(expr), tainted, "rb")
+        if var or src:
+            return src or var
+    for expr in expressions:
+        if _source_hit(expr, "rb"):
+            return expr.strip()[:60]
+    return None
 
 _RB_SHORTHAND_INTERP = re.compile(
     r"(?<!\\)#(@@?[A-Za-z_]\w*|\$[A-Za-z_]\w*)")

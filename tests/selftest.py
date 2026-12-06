@@ -1221,6 +1221,64 @@ class TestFixtures(unittest.TestCase):
             [3],
         )
 
+    def test_ruby_sqli_heredoc_tracks_live_interpolation(self):
+        cases = (
+            "User.where(<<~SQL\n"
+            "  SELECT * FROM t WHERE x = '#{params[:query]}'\n"
+            "SQL\n)\n",
+            "q = params[:query]\nsql = <<~SQL\n"
+            "  #{q.to_s}\nSQL\nUser.where(sql)\n",
+            "q = params[:query]\nsql = <<~SQL\n"
+            "  #{wrap({x: q})}\nSQL\nUser.where(sql)\n",
+            "q = params[:query]\nsql = <<~SQL\n"
+            "  #{wrap(\n    q)}\nSQL\nUser.where(sql)\n",
+            "q = params[:query]\nsql = <<~SQL\n"
+            "  #{q} #{1}\nSQL\nUser.where(sql)\n",
+            "$q = params[:query]\n$sql = <<~SQL\n"
+            "  #{$q}\nSQL\nUser.where($sql)\n",
+            "q = params[:query]\nsql = nil\nsql ||= <<~SQL\n"
+            "  #{q}\nSQL\nUser.where(sql)\n",
+            "q = params[:query]\na = <<~A; b = <<~B\nconstant\nA\n"
+            "#{q}\nB\nUser.where(b)\n",
+            "doc = <<~TXT\n  #{User.where(params[:query])}\nTXT\n",
+        )
+        for code in cases:
+            with self.subTest(code=code):
+                findings = self._scan_source(code, ".rb")
+                self.assertTrue(
+                    any(f["rule_id"] == "SQLI005" for f in findings),
+                    f"SQL injection through heredoc interpolation was missed: {code!r}",
+                )
+
+    def test_ruby_sqli_heredoc_literal_text_is_not_code(self):
+        cases = (
+            "sql = <<~SQL\n  \\#{params[:query]}\nSQL\nUser.where(sql)\n",
+            "User.where(<<~SQL\n  params[:query]\nSQL\n)\n",
+            "User.where(<<~'SQL'\n  #{params[:query]}\nSQL\n)\n",
+            "doc = <<'sql'\n  q = params[:query]\nsql\nUser.where(q)\n",
+            "doc = <<sql\n  q = params[:query]\nsql\nUser.where(q)\n",
+        )
+        for code in cases:
+            with self.subTest(code=code):
+                findings = self._scan_source(code, ".rb")
+                self.assertFalse(
+                    any(f["rule_id"] == "SQLI005" for f in findings),
+                    f"heredoc literal text caused SQLI005: {code!r}",
+                )
+
+    def test_ruby_heredoc_shift_and_string_syntax_stay_code(self):
+        cases = (
+            'doc = "<<~TXT"\nq = params[:query]\nUser.where(q)\n',
+            "n = 1 <<ERROR\nq = params[:query]\nUser.where(q)\n",
+        )
+        for code in cases:
+            with self.subTest(code=code):
+                findings = self._scan_source(code, ".rb")
+                self.assertTrue(
+                    any(f["rule_id"] == "SQLI005" for f in findings),
+                    f"ordinary Ruby code after shift/string was suppressed: {code!r}",
+                )
+
     def test_ruby_jwt002_matches_constant_case_and_command_modifiers(self):
         code = (
             "jwt.decode(token, nil, false)\n"
