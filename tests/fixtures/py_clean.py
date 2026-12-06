@@ -268,3 +268,11 @@ open(safe_path)  # clean: sanitize() may validate
 escaped_path = escape(raw_name)
 open(escaped_path)  # clean: escape() may validate
 
+
+# --- Issue #359: literal attribute names stay clean (DISP001-safe) ---
+name = getattr(user, "display_name")
+method = getattr(handler, "list_items")
+setattr(obj, "status", "active")
+obj.__getattribute__("name")
+import operator
+operator.attrgetter("name")(obj)

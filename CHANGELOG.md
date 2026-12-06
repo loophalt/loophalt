@@ -20,6 +20,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   comment, and nested-class actions (checked against their own class).
   Ruby fixtures extended and covered by selftest; `scan --rules` lists
   AUTH001 with `rb`; `CACHE_VERSION` 44.
+- **DISP001 ported to Python (fixes #359)** — `getattr(obj, name)` /
+  `setattr(obj, name, value)` with a tainted or dynamically-built
+  attribute name now fire DISP001 (high, CWE-470), as do
+  `obj.__getattribute__(name)` and `operator.attrgetter(name)` on the
+  same hole. A literal attribute name (`getattr(obj, "name")`) stays
+  silent, as do names assigned from literals and names mentioned only
+  in a comment or a string literal. Python fixtures extended and
+  covered by selftest; `scan --rules` lists DISP001 with `py`;
+  `CACHE_VERSION` 45.
 
 - **MASS001 ported to Python (fixes #364)** — `Model(**request.form)` /
   `Model(**request.form.to_dict())`, `Model.objects.create(**request.POST)`

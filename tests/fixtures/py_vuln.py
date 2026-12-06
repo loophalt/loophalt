@@ -413,3 +413,14 @@ req_args = request.args
 aliased = req_args.get("x")
 open(aliased)  # PATH001
 
+
+# --- Issue #359: DISP001 ported to Python ---
+# getattr / setattr with a user-controlled attribute name (DISP001).
+method = request.args.get("method")
+result = getattr(obj, method)()
+setattr(obj, request.args.get("attr"), value)
+getattr(obj, f"do_{method}")()
+getattr(obj, "run_" + method)()
+obj.__getattribute__(method)
+import operator
+operator.attrgetter(method)(obj)
