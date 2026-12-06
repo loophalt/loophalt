@@ -76,6 +76,14 @@ public class Clean
         app.MapGet("/", () => "Hello World");
         app.Run();
     }
+
+    // SSRF001 clean (issue #476): fixed URLs stay silent
+    public async Task FetchHealth()
+    {
+        var http = new HttpClient();
+        var health = await http.GetAsync("https://api.example.com/health");
+        var status = await http.GetStringAsync("https://status.example.com/");
+    }
 }
 
 // AUTH001 clean: authorized controller on a sensitive route

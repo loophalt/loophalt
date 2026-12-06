@@ -6,6 +6,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **SSRF001 ported to C# and Rust (fixes #476)** — `HttpClient.GetAsync / PostAsync / PutAsync / DeleteAsync / SendAsync / GetStringAsync / GetStreamAsync` on a variable the file constructs with `new HttpClient(...)` (or a `new HttpClient().<verb>(...)` chain) and `reqwest::get / post / put / delete / head / patch` plus `Client::new().<verb>(...)` chains (inline or via a variable bound from `Client::new()`) now fire SSRF001 (high, CWE-918) when the URL carries user input — a tainted variable, a direct `Request.Query[...]` / `env::args()` use, concatenation, or `$"..."` / `format!` interpolation. A fixed literal URL stays silent, as does a `GetAsync` / `.get(...)` call on a receiver that is not a proven HttpClient / reqwest client, and a sink named only in a comment. C# and Rust fixtures extended and covered by selftest; `scan --rules` lists SSRF001 with `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 44.
+
 - **MASS001 ported to Python (fixes #364)** — `Model(**request.form)` /
   `Model(**request.form.to_dict())`, `Model.objects.create(**request.POST)`
   and `model.update(request.json)` now fire MASS001 (high, CWE-915),

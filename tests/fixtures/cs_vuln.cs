@@ -90,6 +90,18 @@ public class Vulnerable
         var apiToken = "Zx9kQ2mV7pL4tR8wB3nF6yH1cJ5dG0sA"; // SEC005
     }
 
+    // SSRF001 (issue #476): HttpClient calls with a user-controlled URL
+    public async Task FetchUrl(HttpRequest Request)
+    {
+        var http = new HttpClient();
+        var target = Request.Query["url"]; // tainted
+        var resp = await http.GetAsync(target); // SSRF001 (tainted var)
+        var resp2 = await http.PostAsync(Request.Query["endpoint"], null); // SSRF001 (direct source)
+        var resp3 = await http.GetStringAsync("https://api.example.com/" + target); // SSRF001 (concat)
+        var resp4 = await http.GetAsync($"https://api.example.com/{target}"); // SSRF001 (interpolation)
+        var safe = await http.GetAsync("https://api.example.com/health"); // safe: literal URL
+    }
+
     public void ConfigureApp(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args); // HDR001: no headers set

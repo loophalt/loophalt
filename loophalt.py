@@ -142,7 +142,11 @@ VERSION = "1.4.0"
 # v43: DBG001 now checks Ruby files (issue #295), so previously silent
 # consider_all_requests_local / debugger calls are now reported and
 # caches need rescanning.
-CACHE_VERSION = 43
+# v44: SSRF001 now checks C# HttpClient calls and Rust reqwest calls
+# (issue #476), so previously silent user-controlled URLs in
+# GetAsync / reqwest::get and friends are now reported and caches need
+# rescanning.
+CACHE_VERSION = 44
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -7290,6 +7294,12 @@ def rule_SSRF001(ctx):
                r"HTTParty\.(get|post|put|delete|patch|head)\s*\(",
                r"RestClient\.(get|post|put|delete|patch)\s*\(",
                r"Faraday\.(get|post|put|delete|patch)\s*\("],
+        # Rust free functions are self-gating on the `reqwest::`
+        # prefix; a file with no reqwest use cannot match them.
+        # C# has no ungated sink: every HttpClient call needs a
+        # proven receiver (see the gate below).
+        "rs": [r"reqwest::(get|post|put|delete|head|patch)\s*\("],
+        "cs": [],
     }
     pats = list(sinks[ctx.lang])
     # Client-object sinks, gated on the client library being imported so a
@@ -7319,10 +7329,53 @@ def rule_SSRF001(ctx):
         # above. The lookbehind keeps File.open / URI.open out (they have
         # their own patterns or are file opens).
         pats.append(r"(?<![\w.])open\s*\(")
+    if ctx.lang == "cs":
+        # An HttpClient call is only a sink on a receiver the file
+        # actually constructs as an HttpClient: a bare
+        # `client.GetAsync(...)` on some other object takes an id, not
+        # a URL, so the receiver must be proven. `var c = new
+        # HttpClient();`, `HttpClient c = new HttpClient();` and the
+        # target-typed `HttpClient c = new();` all count, as does a
+        # `new HttpClient().GetAsync(...)` chain (issue #476).
+        methods = (r"(GetAsync|PostAsync|PutAsync|DeleteAsync|"
+                   r"SendAsync|GetStringAsync|GetStreamAsync)")
+        receivers = set()
+        for line in ctx.lines:
+            m = re.search(r"([A-Za-z_]\w*)\s*=\s*new\s+HttpClient\s*\(",
+                          line)
+            if m:
+                receivers.add(m.group(1))
+            m = re.search(r"HttpClient\s+([A-Za-z_]\w*)\s*=\s*new\s*\(\s*\)",
+                          line)
+            if m:
+                receivers.add(m.group(1))
+        for recv in sorted(receivers):
+            pats.append(r"\b" + re.escape(recv) + r"\." + methods + r"\s*\(")
+        if any(re.search(r"new\s+HttpClient\s*\(", l) for l in ctx.lines):
+            pats.append(r"new\s+HttpClient\s*\(\s*\)\s*\.\s*"
+                        + methods + r"\s*\(")
+    if ctx.lang == "rs" and any("reqwest" in l for l in ctx.lines):
+        # Client chains need the receiver to be a reqwest client:
+        # `Client::new().get(...)` inline, or a variable bound from
+        # `Client::new()` (bare or `reqwest::`-qualified). The gate is
+        # the same file-local `reqwest` mention as the Go `net/http`
+        # import gate above (issue #476).
+        methods = r"(get|post|put|delete|head|patch)"
+        pats.append(r"reqwest::Client::new\s*\(\s*\)\s*\.\s*"
+                    + methods + r"\s*\(")
+        pats.append(r"(?<![\w:])Client::new\s*\(\s*\)\s*\.\s*"
+                    + methods + r"\s*\(")
+        for line in ctx.lines:
+            m = re.search(
+                r"(?<![A-Za-z0-9_:])([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*"
+                r"(?:reqwest::)?Client::new\s*\(", line)
+            if m:
+                pats.append(r"\b" + re.escape(m.group(1)) + r"\."
+                            + methods + r"\s*\(")
     out = []
     for i, line in enumerate(ctx.lines, 1):
-        if ctx.lang == "rb":
-            line = _code_line(line, "rb")  # a sink named in a comment is silent
+        if ctx.lang in ("rb", "cs", "rs"):
+            line = _code_line(line, ctx.lang)  # a sink named in a comment is silent
         for pat in pats:
             m = re.search(pat, line)
             if not m:
@@ -14238,7 +14291,7 @@ RULES = [
     ("EVAL006", ("py",), rule_EVAL006),
     ("EVAL008", ("js",), rule_EVAL008),
     ("EVAL009", ("php",), rule_EVAL009),
-    ("SSRF001", ("js", "py", "go", "php", "rb"), rule_SSRF001),
+    ("SSRF001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_SSRF001),
     ("AUTH001", ("js", "py", "go", "php", "cs"), rule_AUTH001),
     ("CORS001", ("js", "py", "go", "php", "rs"), rule_CORS001),
     ("JWT001", ("js", "py", "php", "go"), rule_JWT001),
