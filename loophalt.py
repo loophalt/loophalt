@@ -145,7 +145,10 @@ VERSION = "1.4.0"
 # v44: AUTH001 now checks Ruby files (issue #355), so previously silent
 # Rails admin controllers without authentication are now reported and
 # caches need rescanning.
-CACHE_VERSION = 44
+# v45: DISP001 now checks Python files (issue #359), so previously
+# silent getattr()/setattr() calls with a user-controlled attribute
+# name are now reported and caches need rescanning.
+CACHE_VERSION = 45
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -6979,7 +6982,54 @@ def rule_DISP001(ctx):
     public_send / __send__ with a tainted method name, and
     String#constantize on a tainted class name. PHP: call_user_func /
     call_user_func_array with a tainted callable, variable method calls
-    ($obj->$method()), and variable variables ($$var / ${$var})."""
+    ($obj->$method()), and variable variables ($$var / ${$var}).
+    Python: getattr / setattr with a tainted attribute name, plus
+    obj.__getattribute__ and operator.attrgetter on the same hole."""
+    if ctx.lang == "py":
+        out = []
+        # getattr(obj, name) / setattr(obj, name, value) with a tainted
+        # or dynamically-built attribute name turns a string into a
+        # method call / attribute write, so a user-controlled name
+        # hands the attacker every attribute on the object — including
+        # private and dunder ones (issue #359). obj.__getattribute__
+        # (name) and operator.attrgetter(name) are the same hole. A
+        # literal name stays silent, as do names assigned from
+        # literals; a name mentioned only in a comment or a string
+        # literal stays silent too.
+        sinks = (
+            (r"(?<![\w.])getattr", 1, "getattr()"),
+            (r"(?<![\w.])setattr", 1, "setattr()"),
+            (r"\.__getattribute__", 0, "__getattribute__()"),
+            (r"(?<![\w.])operator\.attrgetter", 0, "operator.attrgetter()"),
+        )
+        for i, line in enumerate(ctx.lines, 1):
+            code = _strip_line_comment(line, ("#",), "py")
+            for pat, idx, label in sinks:
+                if not any(
+                        m for m in re.finditer(pat + r"\s*\(", code)
+                        if not _in_string(code, m.start(), "py")):
+                    continue
+                for args in _iter_call_args(ctx.lines, i, pat):
+                    parts = _split_top_level_args(args)
+                    if len(parts) <= idx:
+                        continue
+                    name = parts[idx].strip()
+                    if not name or is_single_string_literal(name):
+                        continue
+                    taint_var, taint_src = ctx.flow(name, i)
+                    if taint_var is None and taint_src is None:
+                        continue
+                    out.append(ctx.hit(
+                        "DISP001", "high",
+                        f"{label} with user-controlled attribute name", i,
+                        "getattr()/setattr() turn a string into an "
+                        "attribute reference, so a user-controlled name "
+                        "hands the attacker every attribute on the object "
+                        "— including private and dunder ones.",
+                        "Only dispatch attribute names from an allowlist, "
+                        "or map the input to a fixed set of attributes.",
+                        taint=_taint_note(taint_var, taint_src, label)))
+        return out
     if ctx.lang == "php":
         out = []
         for i, line in enumerate(ctx.lines, 1):
@@ -14412,7 +14462,7 @@ RULES = [
     ("DESER003", ("rb",), rule_DESER003),
     ("DESER004", ("cs",), rule_DESER004),
     ("MASS001", ("rb", "py"), rule_MASS001),
-    ("DISP001", ("rb", "php"), rule_DISP001),
+    ("DISP001", ("rb", "php", "py"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
     ("SEC007", ("py", "js"), rule_SEC007),
@@ -14903,6 +14953,7 @@ CATALOGUE_TEXT = {
     "CMD006": {"title": "Shell invocation via a C# process API"},
     "CRY007": {"title": "Weak bcrypt/argon2 cost factor"},
     "SEC007": {"title": "Credential in URL query string"},
+    "DISP001": {"title": "Dynamic dispatch with user-controlled name"},
     "EVAL001": {
         "title": "eval()/exec() with dynamic input",
         "why": "Evaluating attacker-controlled strings runs them as code in "
