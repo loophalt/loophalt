@@ -94,6 +94,17 @@ fn main() {
     let _local = TcpListener::bind("127.0.0.1:8080"); // safe
 }
 
+// SSRF001 (issue #476): reqwest calls with a user-controlled URL.
+async fn fetch_remote() {
+    let target = std::env::args().nth(11).unwrap(); // tainted
+    let _body = reqwest::get(&target).await.unwrap().text().await.unwrap(); // SSRF001 (tainted var)
+    let _direct = reqwest::post(&std::env::args().nth(12).unwrap()).await.unwrap(); // SSRF001 (direct source)
+    let http = reqwest::Client::new();
+    let _resp = http.get(&target).send().await.unwrap(); // SSRF001 (client var)
+    let _chained = reqwest::Client::new().get(&target).send().await.unwrap(); // SSRF001 (Client::new chain)
+    let _safe = reqwest::get("https://api.example.com/health").await.unwrap(); // safe: literal URL
+}
+
 async fn download(path: web::Path<String>) {
     let _d = fs::read(path.into_inner()).unwrap(); // PATH001 (extractor param)
 }
