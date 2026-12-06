@@ -145,7 +145,10 @@ VERSION = "1.4.0"
 # v44: AUTH001 now checks Ruby files (issue #355), so previously silent
 # Rails admin controllers without authentication are now reported and
 # caches need rescanning.
-CACHE_VERSION = 44
+# v45: DISP001 now checks Python files (issue #359), so previously
+# silent getattr()/setattr() calls on user-controlled attribute names
+# are now reported and caches need rescanning.
+CACHE_VERSION = 45
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -6913,7 +6916,8 @@ def rule_EVAL004(ctx):
 
 # ---------------------------------------------------------------------------
 # DISP001 — Ruby dynamic dispatch: send / public_send / __send__ /
-# constantize on user-controlled input
+# constantize on user-controlled input. Python: getattr / setattr with
+# a user-controlled attribute name.
 # ---------------------------------------------------------------------------
 
 def _rb_allowlist_hit(code, name):
@@ -6979,7 +6983,49 @@ def rule_DISP001(ctx):
     public_send / __send__ with a tainted method name, and
     String#constantize on a tainted class name. PHP: call_user_func /
     call_user_func_array with a tainted callable, variable method calls
-    ($obj->$method()), and variable variables ($$var / ${$var})."""
+    ($obj->$method()), and variable variables ($$var / ${$var}).
+    Python: getattr() / setattr() with a tainted attribute name."""
+    if ctx.lang == "py":
+        out = []
+        # getattr()/setattr() with a user-controlled attribute name.
+        # The name is the second argument: the first is the object
+        # and (for setattr) the third is the value. A literal name is
+        # safe, as is a name assigned from a literal; a tainted
+        # variable, a direct source, or a dynamically built name
+        # (concatenation / f-string with user input) is not.
+        # call_args_all skips matches inside strings or comments
+        # (issue #386), and the (?<![\\w.]) guard keeps method calls
+        # (obj.getattr(...)) out, as in EVAL003.
+        for fname in ("getattr", "setattr"):
+            for i, line in enumerate(ctx.lines, 1):
+                for args in call_args_all(
+                        line, r"(?<![\w.])" + fname, lang="py"):
+                    parts = _split_top_level_args(args)
+                    if len(parts) < 2:
+                        continue
+                    name = parts[1].strip()
+                    # getattr(obj, name="x") — keyword form.
+                    m_kw = re.match(r"name\s*=\s*(.+)$", name)
+                    if m_kw:
+                        name = m_kw.group(1).strip()
+                    if not name or is_single_string_literal(name):
+                        continue
+                    taint_var, taint_src = ctx.flow(name, i)
+                    if taint_var is None and taint_src is None:
+                        continue
+                    out.append(ctx.hit(
+                        "DISP001", "high",
+                        f"{fname}() with user-controlled attribute name",
+                        i,
+                        f"{fname}() turns a string into an attribute "
+                        "reference, so a user-controlled attribute name "
+                        "hands the attacker every attribute on the "
+                        "object — including private and dunder ones.",
+                        "Only dispatch attribute names from an allowlist, "
+                        "or map the input to a fixed set of names.",
+                        taint=_taint_note(taint_var, taint_src,
+                                         f"{fname}()")))
+        return out
     if ctx.lang == "php":
         out = []
         for i, line in enumerate(ctx.lines, 1):
@@ -14412,7 +14458,7 @@ RULES = [
     ("DESER003", ("rb",), rule_DESER003),
     ("DESER004", ("cs",), rule_DESER004),
     ("MASS001", ("rb", "py"), rule_MASS001),
-    ("DISP001", ("rb", "php"), rule_DISP001),
+    ("DISP001", ("rb", "php", "py"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
     ("SEC007", ("py", "js"), rule_SEC007),
@@ -14925,6 +14971,7 @@ CATALOGUE_TEXT = {
         "fix": "Use JSON for untrusted data; never Marshal.load anything you "
                "did not produce yourself.",
     },
+    "DISP001": {"title": "Dynamic dispatch on user-controlled input"},
 }
 def _load_all_rule_meta():
     """Metadata variants for every rule in RULES, parsed once.
