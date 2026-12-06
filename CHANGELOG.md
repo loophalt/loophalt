@@ -6,6 +6,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **GQL001 (fixes #308)** — flags GraphQL queries built from user input
+  (high, CWE-943): an interpolated `gql` template, a `graphql()` /
+  `gql()` call whose query argument is dynamic (template literal,
+  f-string, or string concatenation), or a `client.execute()` passed a
+  tainted query document (JS/Python). Literal queries and the
+  parameterised form — a fixed document plus a separate variables dict —
+  stay silent. SQLI001/SQLI002 no longer fire on GraphQL documents
+  passed to a client, so a parameterised `client.execute(query, {...})`
+  is no longer misreported as SQL injection. JS/Python fixtures extended
+  and covered by selftest.
 - **AUTH001 ported to Ruby (fixes #355)** — a Rails admin controller
   (`Admin::UsersController`, or a controller nested in `module Admin`)
   with no authentication now fires AUTH001 (medium, CWE-306) once per
