@@ -127,7 +127,9 @@ VERSION = "1.4.0"
 # v37: MASS001 now checks Python files (issue #364), so previously
 # silent model construction/update from raw request data is now
 # reported and caches need rescanning.
-CACHE_VERSION = 37
+# v38: SQLI006 also covers EF Core FromSqlRaw / ExecuteSqlRaw (issue
+# #481), so cached C# results can miss new findings.
+CACHE_VERSION = 38
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -4036,7 +4038,8 @@ def _cs_interp_present(text):
 
 
 def _sqli_cs(ctx):
-    """C# SqlCommand / SqlDataAdapter / CommandText built from user input."""
+    """C# SqlCommand / SqlDataAdapter / CommandText / EF Core FromSqlRaw
+    and ExecuteSqlRaw built from user input."""
     out = []
     for i, line in enumerate(ctx.lines, 1):
         code = _code_line(line, "cs")
@@ -4063,6 +4066,34 @@ def _sqli_cs(ctx):
                 out.append(ctx.hit(
                     "SQLI006", "high", "Tainted input into SQL query (C#)", i,
                     SQLI_WHY, SQLI_FIX,
+                    taint=_taint_note(taint_var, taint_src, name)))
+        # EF Core raw SQL (issue #481): FromSqlRaw / ExecuteSqlRaw[Async]
+        # take the query text as the first argument, so a built string
+        # there is injection. A constant query with {0}/@p parameters
+        # passed after it stays silent, and FromSqlInterpolated /
+        # ExecuteSqlInterpolated / FromSql are never sinks here: EF turns
+        # their interpolation holes into parameters.
+        for name in ("FromSqlRaw", "ExecuteSqlRaw", "ExecuteSqlRawAsync"):
+            for args in call_args_all(code, r"\." + name, lang="cs"):
+                first = _first_arg(args).strip()
+                plain = re.sub(r'@"(?:[^"]|"")*"|"(?:\\.|[^"\\])*"', '""', first)
+                plain = re.sub(r'(?<![\w$@])@(?=[A-Za-z_])', '', plain)
+                interpolated = _cs_interp_present(first)
+                if not interpolated and re.fullmatch(r'(?:\s|[()+]|"")+', plain):
+                    continue
+                taint_var, taint_src = ctx.flow(first if interpolated else plain, i)
+                dynamic = (interpolated
+                           or re.search(r'"\s*\+|\+\s*"', plain)
+                           or re.search(r'\b[Ss]tring\s*\.\s*Format\s*\(', plain)
+                           or first in ctx.formatted_at(i))
+                if dynamic:
+                    title = "SQL injection via string building (C#)"
+                elif taint_var or taint_src:
+                    title = "Tainted input into SQL query (C#)"
+                else:
+                    continue
+                out.append(ctx.hit(
+                    "SQLI006", "high", title, i, SQLI_WHY, SQLI_FIX,
                     taint=_taint_note(taint_var, taint_src, name)))
         # cmd.CommandText = <query> — the query can be set after the
         # parameterless constructor, so the assignment is a sink too.

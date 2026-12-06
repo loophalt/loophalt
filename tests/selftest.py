@@ -9293,6 +9293,35 @@ class TestLdapCs(unittest.TestCase):
              if f["rule_id"] == "LDAP001"}, {"high"})
 
 
+class TestSqliCs(unittest.TestCase):
+    def test_cs_sqli006_efcore_fixture_lines(self):
+        """Issue #481: EF Core FromSqlRaw / ExecuteSqlRaw[Async] built
+        from strings fire SQLI006; parameterised and *Interpolated
+        forms stay silent. Every marked line fires, no other does."""
+        _code, findings = scan(os.path.join(FIX, "cs_vuln.cs"))
+        got = {f["line"] for f in findings if f["rule_id"] == "SQLI006"}
+        with open(os.path.join(FIX, "cs_vuln.cs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        want = {i for i, line in enumerate(lines, 1)
+                if "// SQLI006" in line}
+        self.assertEqual(
+            got, want, f"missing {sorted(want - got)}, "
+            f"extra {sorted(got - want)}")
+        self.assertTrue(any("EF Core" in lines[i - 1] for i in got))
+
+    def test_cs_efcore_safe_forms_silent(self):
+        code = ('string name = Request.Query["name"];\n'
+                'const string sql = "SELECT * FROM U WHERE name = {0}";\n'
+                'db.Users.FromSqlRaw(sql, name);\n'
+                'db.Users.FromSqlRaw("SELECT * FROM U WHERE name = {0}", name);\n'
+                'db.Users.FromSqlRaw("SELECT * FROM U " + "WHERE name = {0}", name);\n'
+                'db.Users.FromSqlInterpolated($"SELECT * FROM U WHERE name = {name}");\n'
+                'db.Database.ExecuteSqlInterpolated($"SELECT * FROM U WHERE name = {name}");\n')
+        _code, findings = scan_stdin(code, "--stdin-lang", "cs")
+        self.assertEqual(findings, [])
+
+
 class TestCookieSecureExplicitOff(unittest.TestCase):
     """COOKIE001 (issue #163): cookies with Secure explicitly disabled
     (secure: false / secure=False / 'secure' => false) must fire, while
@@ -9797,13 +9826,14 @@ class TestCache(unittest.TestCase):
         CORS002 was ported to Ruby (issue #283), and to 35 when
         HDR001 was ported to Rust (issue #598), and to 36 when
         SEC001-SEC006 gained IaC coverage (issue #485), and to
-        37 when MASS001 was ported to Python (issue #364); the
+        37 when MASS001 was ported to Python (issue #364), and to
+        38 when SQLI006 was extended to EF Core (issue #481); the
         version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 37,
-                         "CACHE_VERSION must be 37 after the MASS001 Python port "
+        self.assertEqual(loophalt.CACHE_VERSION, 38,
+                         "SQLI006 EF Core detection must invalidate version-37 caches; CACHE_VERSION must be 38 after the MASS001 Python port "
                          "(issue #364) landed on top of the SEC001-SEC006 IaC "
                          "coverage (issue #485) landed on top of the HDR001 Rust "
                          "port (issue #598) landed on top of the CORS002 Ruby "

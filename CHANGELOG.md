@@ -6,6 +6,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **SQLI006 covers EF Core raw SQL (fixes #481)** — `FromSqlRaw`,
+  `ExecuteSqlRaw` and `ExecuteSqlRawAsync` now fire SQLI006 (high) when
+  the query is an interpolated or concatenated string, a
+  `String.Format` result or a tainted variable. A constant query with
+  `{0}` parameters, and `FromSqlInterpolated` / `ExecuteSqlInterpolated`
+  (which EF parameterises), stay silent. `FromSql` is not covered yet.
+  The SQL argument must start on the same line as the EF call.
+  Fixtures and selftest extended; `CACHE_VERSION` 38.
+
 - **MASS001 ported to Python (fixes #364)** — `Model(**request.form)` /
   `Model(**request.form.to_dict())`, `Model.objects.create(**request.POST)`
   and `model.update(request.json)` now fire MASS001 (high, CWE-915),

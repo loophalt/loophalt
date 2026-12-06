@@ -25,6 +25,8 @@ public class Clean
         var cmd = new SqlCommand("SELECT * FROM users WHERE id = @id", conn);
         cmd.Parameters.AddWithValue("@id", id);
         var cmd2 = new SqlCommand("SELECT * FROM users WHERE name = @name", conn);
+        var efSafe = db.Users.FromSqlRaw("SELECT * FROM Users WHERE Name = {0}", name).ToList();
+        var efSafe2 = db.Users.FromSqlInterpolated($"SELECT * FROM Users WHERE Name = {name}").ToList();
         cmd2.Parameters.AddWithValue("@name", name);
 
         Process.Start("notepad.exe");

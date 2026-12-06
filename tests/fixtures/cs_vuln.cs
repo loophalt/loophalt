@@ -35,6 +35,13 @@ public class Vulnerable
         var cmd5 = new SqlCommand(q2, conn); // SQLI006 (String.Format)
         var cmd6 = new SqlCommand();
         cmd6.CommandText = $"SELECT * FROM users WHERE id = {id}"; // SQLI006 (CommandText)
+        var ef1 = db.Users.FromSqlRaw($"SELECT * FROM Users WHERE Name = '{name}'").ToList(); // SQLI006 (EF Core interpolation)
+        var ef2 = db.Users.FromSqlRaw("SELECT * FROM Users WHERE Name = '" + name + "'").ToList(); // SQLI006 (EF Core concat)
+        db.Database.ExecuteSqlRaw($"DELETE FROM Users WHERE Id = {id}"); // SQLI006 (EF Core ExecuteSqlRaw)
+        db.Database.ExecuteSqlRawAsync("DELETE FROM Users WHERE Id = " + id); // SQLI006 (EF Core Async)
+        var efOk1 = db.Users.FromSqlRaw("SELECT * FROM Users WHERE Name = {0}", name).ToList(); // safe: parameter
+        var efOk2 = db.Users.FromSqlInterpolated($"SELECT * FROM Users WHERE Name = {name}").ToList(); // safe: EF parameterises
+        db.Database.ExecuteSqlInterpolated($"DELETE FROM Users WHERE Id = {id}"); // safe: EF parameterises
         var safeCmd = new SqlCommand("SELECT * FROM users WHERE id = @id", conn);
         safeCmd.Parameters.AddWithValue("@id", id); // safe: parameter
 
