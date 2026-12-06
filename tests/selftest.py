@@ -9066,6 +9066,60 @@ class TestNosqlCs(unittest.TestCase):
         self.assertNotIn("NOSQL001", got)
 
 
+class TestDeser004Cs(unittest.TestCase):
+    """DESER004 on C# (issue #505): every unsafe .NET deserializer,
+    not just BinaryFormatter."""
+
+    def _deser_findings(self, source):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "app.cs")
+            with open(path, "w") as fh:
+                fh.write(source)
+            _, findings = scan(path)
+        return [f for f in findings if f["rule_id"] == "DESER004"]
+
+    def test_net_data_contract_serializer_flagged_high(self):
+        got = self._deser_findings(
+            "var obj = new NetDataContractSerializer()"
+            ".ReadObject(Request.InputStream);\n")
+        self.assertEqual([f["severity"] for f in got], ["high"],
+                         f"expected one high DESER004 (got {got})")
+
+    def test_los_formatter_viewstate_flagged_high(self):
+        got = self._deser_findings(
+            "var obj = new LosFormatter()"
+            ".Deserialize(Request[\"viewstate\"]);\n")
+        self.assertEqual([f["severity"] for f in got], ["high"],
+                         f"expected one high DESER004 (got {got})")
+
+    def test_soap_formatter_variable_flagged_high(self):
+        got = self._deser_findings(
+            "var soap = new SoapFormatter();\n"
+            "var stream = Request.Body;\n"
+            "var obj = soap.Deserialize(stream);\n")
+        self.assertEqual([f["severity"] for f in got], ["high"],
+                         f"expected one high DESER004 (got {got})")
+
+    def test_dynamic_data_flagged_medium(self):
+        got = self._deser_findings(
+            "var data = File.ReadAllBytes(\"data.bin\");\n"
+            "var obj = new LosFormatter()"
+            ".Deserialize(new MemoryStream(data));\n")
+        self.assertEqual([f["severity"] for f in got], ["medium"],
+                         f"expected one medium DESER004 (got {got})")
+
+    def test_constant_payload_not_flagged(self):
+        got = self._deser_findings(
+            "var obj = new LosFormatter().Deserialize(\"aGVsbG8=\");\n")
+        self.assertEqual(got, [])
+
+    def test_safe_serializer_not_flagged(self):
+        got = self._deser_findings(
+            "var stream = Request.Body;\n"
+            "var user = JsonSerializer.Deserialize<User>(stream);\n")
+        self.assertEqual(got, [])
+
+
 class TestXpath001(unittest.TestCase):
     """XPATH001 (issue #161): XPath injection via user input in queries
     (Python lxml, JS document.evaluate, PHP DOMXPath::query, Ruby
@@ -9911,25 +9965,29 @@ class TestCache(unittest.TestCase):
         was ported to Rust (issue #570), and to 40 when CSRF002 was added
         for Rails CSRF opt-outs (issue #309), and to 41 when CRY004 was
         ported to Ruby (issue #289), and to 42 when taint started
-        flowing through derived expressions (issue #222); the version-3
-        rejection behaviour is unchanged."""
+        flowing through derived expressions (issue #222), and to 43 when
+        DESER004 learned the other unsafe .NET deserializers
+        (issue #505); the version-3 rejection behaviour is
+        unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 42,
-                         "CACHE_VERSION must be 42 after taint flows through derived "
-                         "expressions (issue #222) landed on top of the CRY004 Ruby "
-                         "port (issue #289), CSRF002 "
-                         "(issue #309), the CORS001 Rust port "
-                         "(issue #570), the SQLI006 EF Core sinks "
+        self.assertEqual(loophalt.CACHE_VERSION, 43,
+                         "CACHE_VERSION must be 43 after DESER004 learned "
+                         "the other unsafe .NET deserializers (issue #505) "
+                         "landed on top of taint flows through derived "
+                         "expressions (issue #222), the CRY004 Ruby port "
+                         "(issue #289), CSRF002 (issue #309), the CORS001 "
+                         "Rust port (issue #570), the SQLI006 EF Core sinks "
                          "(issue #481), the MASS001 Python port (issue #364), "
                          "the SEC001-SEC006 IaC coverage (issue #485), the "
                          "HDR001 Rust port (issue #598), the CORS002 Ruby "
-                         "port (issue #283), the LDAP001 C# port (issue #569), "
-                         "the CRY005 C# port (issue #566), the CRY007 Go port "
-                         "(issue #567), the CSRF001 PHP port (issue #165), "
-                         "the CRY007 PHP port (issue #589), the EXC001 C# "
-                         "port (issue #592), CRLF002 (issue #486), the "
-                         "HDR001 C# port (issue #467) and the EXC001 Go "                         "port (#361)")
+                         "port (issue #283), the LDAP001 C# port "
+                         "(issue #569), the CRY005 C# port (issue #566), "
+                         "the CRY007 Go port (issue #567), the CSRF001 PHP "
+                         "port (issue #165), the CRY007 PHP port "
+                         "(issue #589), the EXC001 C# port (issue #592), "
+                         "CRLF002 (issue #486), the HDR001 C# port "
+                         "(issue #467) and the EXC001 Go port (#361)")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.
