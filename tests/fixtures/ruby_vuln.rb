@@ -390,3 +390,8 @@ config.consider_all_requests_local = true # DBG001
 binding.pry # DBG001
 byebug # DBG001
 debugger # DBG001
+
+# --- Issue #356: HDR001 ported to Ruby ---
+# Rails entrypoint with no security headers configured (HDR001).
+require_relative "config/environment"
+run Rails.application # HDR001
