@@ -188,3 +188,12 @@ public string ReadTraversal(HttpRequest Request)
 {
     return File.ReadAllText("data/../" + Request.Query["f"]); // PATH002
 }
+
+public TokenValidationParameters WeakTokenValidation()
+{
+    return new TokenValidationParameters
+    {
+        ValidateIssuerSigningKey = false, // JWT002
+        ValidAlgorithms = new[] { SecurityAlgorithms.None } // JWT002
+    };
+}

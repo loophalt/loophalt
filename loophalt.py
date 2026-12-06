@@ -10250,6 +10250,14 @@ def rule_JWT002(ctx):
         r"|\.set_required_spec_claims\s*(?:::<[^>]*>)?\s*\(\s*&\s*\[\s*\]"
         r"|\.insecure_disable_signature_validation\s*\("
         r"|\bdangerous_insecure_decode(?:_with_validation)?\s*(?:::<[^>]*>)?\s*\(")
+    cs_validation_off_pat = re.compile(
+        r"\bValidateIssuerSigningKey\s*=\s*(?i:false)\b"
+        r"|\bValidAlgorithms\s*=\s*(?:new\s*(?:[\w.<>]+\s*)?\[\s*\]\s*\{[^;\n]*"
+        r"|new\s+List<\s*string\s*>\s*\{[^;\n]*|\[)"
+        r"[^\n;]*(?:\bSecurityAlgorithms\.None\b|(?i:['\"]none['\"]))"
+        r"|\bSignatureValidator\s*=\s*[^;\n]*=>\s*new\s+JwtSecurityToken\b"
+        r"|\bnew\s+SymmetricSecurityKey\s*\([^\n;]*['\"]"
+        r"(?i:secret|changeme|password|123456|key)['\"]")
     if ctx.lang == "rb":
         # Recognize heredoc bodies before stripping comments: plain body
         # text is inert, but interpolation in an unquoted heredoc executes.
@@ -10372,14 +10380,37 @@ def rule_JWT002(ctx):
                     "'none', keep verification on, and use a long random "
                     "secret from the environment / a KMS."))
         return out
+    in_cs_valid_algs = False
     for i, line in enumerate(ctx.lines, 1):
-        code = _code_line(line, ctx.lang) if ctx.lang == "rs" else line
+        code = _code_line(line, ctx.lang) if ctx.lang in ("rs", "cs") else line
+        cs_hit = False
+        if ctx.lang == "cs":
+            cs_hit = bool(cs_validation_off_pat.search(code))
+            if not cs_hit and in_cs_valid_algs:
+                cs_hit = bool(
+                    re.search(r"\bSecurityAlgorithms\.None\b|(?i:['\"]none['\"])",
+                              code))
+            if re.search(r"\bValidAlgorithms\s*=", code):
+                in_cs_valid_algs = ";" not in code.split("ValidAlgorithms", 1)[1]
+            elif in_cs_valid_algs and (";" in code or "}" in code or "]" in code):
+                in_cs_valid_algs = False
         if none_pat.search(code) or weak_pat.search(code) \
                 or verify_off.search(code) \
                 or (ctx.lang == "go" and (
                     go_none_pat.search(code)
                     or go_no_validation_pat.search(code))) \
-                or (ctx.lang == "rs" and rs_validation_off_pat.search(code)):
+                or (ctx.lang == "rs" and rs_validation_off_pat.search(code)) \
+                or cs_hit:
+            fix = (
+                "Keep ValidateIssuerSigningKey = true on "
+                "TokenValidationParameters, pin ValidAlgorithms to e.g. "
+                "SecurityAlgorithms.HmacSha256 (never SecurityAlgorithms.None), "
+                "and load a strong signing key from configuration / a KMS."
+                if ctx.lang == "cs" else
+                "Pin algorithms to ['HS256'] (or your RS256), remove "
+                "'none', keep verification on, and use a long random "
+                "secret from the environment / a KMS."
+            )
             out.append(ctx.hit(
                 "JWT002", "high",
                 "JWT 'none' algorithm or weak secret accepted", i,
@@ -10387,9 +10418,7 @@ def rule_JWT002(ctx):
                 "verification, or signing with a guessable secret "
                 "('secret', 'changeme') lets anyone forge tokens for any "
                 "user — full authentication bypass.",
-                "Pin algorithms to ['HS256'] (or your RS256), remove "
-                "'none', keep verification on, and use a long random "
-                "secret from the environment / a KMS."))
+                fix))
     return out
 
 
@@ -14256,7 +14285,7 @@ RULES = [
     ("UPL001", ("js", "py", "php", "go", "rb", "cs"), rule_UPL001),
     ("REDOS001", ("js", "py", "go", "php", "rb", "rs"), rule_REDOS001),
     ("REDOS002", ("js", "py", "go", "php", "rb"), rule_REDOS002),
-    ("JWT002", ("js", "py", "php", "go", "rb", "rs"), rule_JWT002),
+    ("JWT002", ("js", "py", "php", "go", "rb", "rs", "cs"), rule_JWT002),
     ("TLS002", ("js", "py", "go", "php", "rb"), rule_TLS002),
     ("CRY005", ("js", "py", "php", "go", "cs"), rule_CRY005),
     ("LOG001", ("js", "py", "go", "php", "rb"), rule_LOG001),
