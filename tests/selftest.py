@@ -330,7 +330,7 @@ EXPECTED = {
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
-                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001"},
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "HDR001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
@@ -415,7 +415,7 @@ PINNED_MATRIX = {
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
     ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
-    ("HDR001", "cs"), ("HDR001", "rs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
+    ("HDR001", "cs"), ("HDR001", "rs"), ("HDR001", "rb"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
     ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
@@ -2635,6 +2635,102 @@ class TestFixtures(unittest.TestCase):
                 # HttpServer::new from a crate other than actix-web.
                 "fn main() { let s = HttpServer::new(config); }\n"):
             self.assertEqual(hdr001(source), [], source)
+
+    def test_issue356_hdr001_ruby(self):
+        """Issue #356: HDR001 ports to Ruby — a Rails entrypoint
+        (config.ru running the app, or config/application.rb
+        defining it) with no security-header protection anywhere
+        fires HDR001 exactly once, at the entrypoint line. The
+        secure_headers gem, an action_dispatch default_headers
+        config, force_ssl, or middleware setting a baseline header
+        silences it, as does a file that only mentions
+        Rails.application without starting or defining the app."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def hdr001(source, name=None):
+            if name is None:
+                with tempfile.NamedTemporaryFile(
+                        suffix=".rb", mode="w", delete=False) as tmp:
+                    tmp.write(source)
+                    path = tmp.name
+            else:
+                tmpdir = tempfile.mkdtemp()
+                path = os.path.join(tmpdir, name)
+                with open(path, "w") as fh:
+                    fh.write(source)
+            try:
+                return [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "HDR001"]
+            finally:
+                os.unlink(path)
+
+        # The issue's vulnerable config.ru example.
+        hits = hdr001(
+            "require_relative \"config/environment\"\n"
+            "run Rails.application\n")
+        self.assertEqual(len(hits), 1,
+                         "bare Rails config.ru must fire HDR001 exactly once")
+        self.assertEqual(hits[0].line, 2,
+                         "HDR001 must report at the run Rails.application line")
+        self.assertEqual(hits[0].severity, "medium")
+        # config/application.rb defines the app the same way.
+        hits = hdr001(
+            "module MyApp\n"
+            "  class Application < Rails::Application\n"
+            "    config.load_defaults 7.1\n"
+            "  end\n"
+            "end\n")
+        self.assertEqual(len(hits), 1,
+                         "bare Rails application class must fire HDR001 once")
+        self.assertEqual(hits[0].line, 2,
+                         "HDR001 must report at the Application class line")
+        # The same shape in a file actually named application.rb.
+        self.assertEqual(len(hdr001(
+            "module MyApp\n"
+            "  class Application < Rails::Application\n"
+            "  end\n"
+            "end\n", name="application.rb")), 1,
+            "config/application.rb must fire HDR001 once")
+        # The issue's clean example stays silent.
+        self.assertEqual(hdr001(
+            "config.force_ssl = true\n"
+            "config.action_dispatch.default_headers = {\n"
+            "  'X-Frame-Options' => 'SAMEORIGIN',\n"
+            "  'X-Content-Type-Options' => 'nosniff'\n"
+            "}\n"), [],
+            "Rails app with force_ssl and default headers must stay silent")
+        # The secure_headers gem counts as protection too.
+        self.assertEqual(hdr001(
+            "require_relative \"config/environment\"\n"
+            "SecureHeaders::Configuration.default do |config|\n"
+            "  config.csp = { default_src: %w('self') }\n"
+            "end\n"
+            "run Rails.application\n"), [],
+            "Rails app using the secure_headers gem must stay silent")
+        # Middleware setting a baseline header name silences the rule.
+        self.assertEqual(hdr001(
+            "headers['Content-Security-Policy'] = "
+            "\"default-src 'self'\"\n"
+            "run Rails.application\n"), [],
+            "Rails app with CSP-setting middleware must stay silent")
+        # force_ssl = false is not protection.
+        self.assertEqual(len(hdr001(
+            "config.force_ssl = false\n"
+            "run Rails.application\n")), 1,
+            "force_ssl = false must not silence HDR001")
+        # A file that only mentions Rails.application (routes, a lib
+        # helper) is not an entrypoint.
+        self.assertEqual(hdr001(
+            "Rails.application.routes.draw do\n"
+            "  root 'home#index'\n"
+            "end\n", name="routes.rb"), [],
+            "routes.rb must stay silent")
+        self.assertEqual(hdr001(
+            "def app_name\n"
+            "  Rails.application.class.module_parent_name\n"
+            "end\n"), [],
+            "a lib file merely mentioning Rails.application must stay silent")
 
     def test_issue368_dos001_unbounded_body_read(self):
         """Issue #368: DOS001 — io.ReadAll / ioutil.ReadAll on a
@@ -9912,13 +10008,15 @@ class TestCache(unittest.TestCase):
         for Rails CSRF opt-outs (issue #309), and to 41 when CRY004 was
         ported to Ruby (issue #289), and to 42 when taint started
         flowing through derived expressions (issue #222), and to 43
-        when DBG001 was ported to Ruby (issue #295); the version-3
+        when DBG001 was ported to Ruby (issue #295), and to 44 when
+        HDR001 was ported to Ruby (issue #356); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 43,
-                         "CACHE_VERSION must be 43 after the DBG001 Ruby "
-                         "port (issue #295) landed on top of taint flowing "
+        self.assertEqual(loophalt.CACHE_VERSION, 44,
+                         "CACHE_VERSION must be 44 after the HDR001 Ruby "
+                         "port (issue #356) landed on top of the DBG001 Ruby "
+                         "port (issue #295) on top of taint flowing "
                          "through derived expressions (issue #222) on top "
                          "of the CRY004 Ruby port (issue #289) on top of "
                          "CSRF002 (issue #309), the CORS001 Rust port "

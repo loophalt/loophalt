@@ -290,3 +290,11 @@ config.consider_all_requests_local = Rails.env.development?
 # binding.pry was removed before shipping
 example = 'binding.pry' # safe: quoted example
 debugger = build_debugger # safe: local variable, not the debugger call
+
+# --- Issue #356: Rails app with security headers configured (HDR001-safe) ---
+# force_ssl (HSTS) plus default headers silence the rule.
+config.force_ssl = true
+config.action_dispatch.default_headers = {
+  'X-Frame-Options' => 'SAMEORIGIN',
+  'X-Content-Type-Options' => 'nosniff'
+}
