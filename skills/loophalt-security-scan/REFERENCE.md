@@ -23,7 +23,7 @@ itself (`loophalt scan --rules`); regenerate after any rule change.
 Exit codes: `0` clean at the `--fail-on` threshold, `1` findings at or
 above it, `2` usage/environment errors (missing path, bad git ref).
 
-## Rules (118)
+## Rules (119)
 | Rule | CWE | Languages |
 | --- | --- | --- |
 | SEC001 | CWE-798 | js,py,go,php,cs,rs,rb,tf,yaml,docker |
@@ -72,7 +72,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | SSRF001 | CWE-918 | js,py,go,php,rb |
 | AUTH001 | CWE-306 | js,py,go,php,rb,cs |
 | CORS001 | CWE-942 | js,py,go,php,rs |
-| JWT001 | CWE-347 | js,py,php,go |
+| JWT001 | CWE-347 | js,py,php,go,rs |
 | TLS001 | CWE-295 | js,py,php,rb,rs |
 | DBG001 | CWE-489 | js,py,go,php,rb |
 | ERR001 | CWE-209 | js,py,go,php,rb |
@@ -80,7 +80,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | DESER001 | CWE-502 | js,py,php |
 | NOSQL001 | CWE-943 | js,py,php,go,cs |
 | XXE001 | CWE-611 | py,php |
-| REDIR001 | CWE-601 | js,py,go,php,rb |
+| REDIR001 | CWE-601 | js,py,go,php,rb,cs |
 | ZIP001 | CWE-22 | js,py,php,go,rb |
 | CSRF001 | CWE-352 | js,py,go,php |
 | CSRF002 | CWE-352 | rb |
@@ -91,6 +91,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | TLS002 | CWE-327 | js,py,go,php,rb |
 | CRY005 | CWE-327 | js,py,php,go,cs |
 | LOG001 | CWE-532 | js,py,go,php,rb |
+| LOG002 | CWE-117 | js,py,go,php,rb |
 | LDAP001 | CWE-90 | js,py,php,rb,cs |
 | HDR001 | CWE-693 | js,py,go,php,cs,rs |
 | SSTI001 | CWE-1336 | js,py,go,php,rb |

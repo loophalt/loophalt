@@ -130,3 +130,8 @@ fn weak_jwt_validation(token: &str, key: &DecodingKey) {
 fn weak_cookie(token: &str) {
     let _c = Cookie::build("session", token).path("/").finish(); // COOKIE001
 }
+
+fn unverified_jwt(token: &str, key: &DecodingKey) {
+    let _data = jsonwebtoken::dangerous_insecure_decode::<Claims>(&token); // JWT001 (also JWT002)
+    let _data2 = decode::<Claims>(&token, key, &Validation::new(Algorithm::None)); // JWT001
+}

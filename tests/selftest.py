@@ -284,7 +284,7 @@ EXPECTED = {
                    "CMD001", "EVAL001", "EVAL002", "JWT001", "CORS001", "TLS001",
                    "ERR001", "RAND001", "SSRF001",
                    "PROTO001", "NOSQL001", "REDIR001", "JWT002", "UPL001",
-                   "REDOS001", "REDOS002", "LOG001", "ZIP001", "TLS002", "CRY001", "CRY005",
+                   "REDOS001", "REDOS002", "LOG001", "LOG002", "ZIP001", "TLS002", "CRY001", "CRY005",
                    "LDAP001", "CSRF001", "HDR001", "DESER001", "DBG001",
                    "CRY002", "CRY003", "SEC003", "SEC004", "XPATH001", "CRY006", "EVAL005",
                    "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "SEC007", "EVAL008"},
@@ -296,7 +296,7 @@ EXPECTED = {
                    "AUTH001", "DBG001", "ERR001",
                    "DESER001", "NOSQL001", "XXE001", "REDIR001", "ZIP001",
                    "CSRF001", "UPL001", "REDOS001", "REDOS002", "JWT002", "TLS002",
-                   "CRY005", "LOG001", "LDAP001", "HDR001", "XSS006",
+                   "CRY005", "LOG001", "LOG002", "LDAP001", "HDR001", "XSS006",
                    "CRY003", "CRY004", "XPATH001", "CRY006", "EXTRACT001", "SSH001", "ASSERT001",
                    "CLEAR001", "CRY007", "SEC007", "EXC001", "MASS001"},
     "py_suppress_next.py": {"EVAL001", "SEC001"},
@@ -304,7 +304,7 @@ EXPECTED = {
     "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", },
     "k8s_vuln.yaml": {"KUB001", "KUB002", "KUB003", "KUB004", "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", },
     "go_vuln.go": {"SEC006", "SEC001", "SEC002", "SQLI003", "CMD003", "CRY003", "CRY004", "RAND003",
-                   "TLS004", "TLS002", "REDOS001", "LOG001", "XSS005", "AUTH001",
+                   "TLS004", "TLS002", "REDOS001", "LOG001", "LOG002", "XSS005", "AUTH001",
                    "HDR001", "UPL001", "CRY005", "ERR001", "CORS001", "JWT002",
                    "SSRF001", "PATH001", "PATH002",
                    "CRY001", "CRY002", "SEC003", "SEC004", "REDIR001", "EVAL001", "JWT001",
@@ -314,7 +314,7 @@ EXPECTED = {
     "php_vuln.php": {"CRY007", "SEC006", "SEC001", "SEC002", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003", "EVAL009",
                      "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",
                      "DESER001", "XXE001", "REDIR001", "ZIP001", "UPL001",
-                     "REDOS001", "REDOS002", "TLS002", "CRY005", "LOG001", "LDAP001",
+                     "REDOS001", "REDOS002", "TLS002", "CRY005", "LOG001", "LOG002", "LDAP001",
                      "RAND004", "JWT001", "JWT002", "NOSQL001", "ERR001", "CORS001", "DBG001",
                      "CRY003", "CRY004", "SEC003", "SEC004", "PATH002", "XPATH001", "CRY006",
                      "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001"},
@@ -330,14 +330,14 @@ EXPECTED = {
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
-                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001"},
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "CRY001", "CRY002", "CRY006",
-                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001"},
+                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -360,7 +360,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-06 against current main (339 of 352 supported pairs).
+# 2026-12-06 against current main (344 of 357 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -416,11 +416,13 @@ PINNED_MATRIX = {
     ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
     ("HDR001", "cs"), ("HDR001", "rs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
+     ("JWT001", "rs"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
     ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
     ("LDAP001", "rb"), ("LDAP001", "cs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
-    ("LOG001", "py"), ("LOG001", "rb"), ("LS001", "js"), ("MASS001", "py"), ("MASS001", "rb"), ("MSG001", "js"),
+    ("LOG001", "py"), ("LOG001", "rb"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
+    ("LOG002", "py"), ("LOG002", "rb"), ("LS001", "js"), ("MASS001", "py"), ("MASS001", "rb"), ("MSG001", "js"),
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
     ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
@@ -460,6 +462,7 @@ PINNED_MATRIX = {
     ("ZIP001", "rb"),
     ("JWT002", "rs"),
     ("PATH002", "cs"),
+    ("REDIR001", "cs"),
 }
 
 EXEMPT_MATRIX = {
@@ -1255,8 +1258,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 118, "SARIF should list all 118 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 118,
+        self.assertEqual(len(rules), 119, "SARIF should list all 119 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 119,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -1290,7 +1293,7 @@ class TestFixtures(unittest.TestCase):
         with workflow-command escaping, and exit code unchanged."""
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"))
         self.assertEqual(code, 1)
-        # 92 = 74 before the SEC007 fixture block (issue #571) plus
+        # 94 = 74 before the SEC007 fixture block (issue #571) plus
         # the five findings that block adds, plus the four MASS001
         # findings (issue #364), plus the nine findings the issue #222
         # fixture lines add: SEC001 (high) on the api_key assignment,
@@ -1298,12 +1301,13 @@ class TestFixtures(unittest.TestCase):
         # findings, four MASS001 (high) findings on the
         # **request.form.to_dict(), .update(request.json),
         # .objects.create(**request.POST) and **data lines, and eight
-        # PATH001 + one SSRF001 (all high) from #222.
-        self.assertEqual(len(lines), 92)
+        # PATH001 + one SSRF001 (all high) from #222, plus the two
+        # LOG002 (medium) findings from the issue #572 fixture lines.
+        self.assertEqual(len(lines), 94)
         errors = [l for l in lines if l.startswith("::error ")]
         warnings = [l for l in lines if l.startswith("::warning ")]
         self.assertEqual(len(errors), 64)
-        self.assertEqual(len(warnings), 28)
+        self.assertEqual(len(warnings), 30)
         for line in lines:
             self.assertRegex(
                 line,
@@ -1498,12 +1502,12 @@ class TestFixtures(unittest.TestCase):
                     validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 118 rules with full        descriptions and help links (issue #7)."""
+        """A clean scan (0 results) still lists all 119 rules with full        descriptions and help links (issue #7)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
         self.assertEqual(code, 0)
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
-        self.assertEqual(len(rules), 118)
+        self.assertEqual(len(rules), 119)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -1867,7 +1871,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("118 rules total", proc.stdout)
+        self.assertIn("119 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2208,8 +2212,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 118,
-                         "--rules should list 118 rule IDs")
+        self.assertEqual(len(ids), 119,
+                         "--rules should list 119 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -9705,6 +9709,164 @@ class TestCookieSameSite(unittest.TestCase):
                 self.assertEqual(self._cookie_findings(source, suffix), [])
 
 
+class TestLog002(unittest.TestCase):
+    """LOG002 (issue #572): user input concatenated or interpolated
+    into a log message fires (medium, CWE-117) with a taint note;
+    a %-args call, a structured extra={...} field, a bare variable
+    and a value sanitised on a nearby line stay silent."""
+
+    def _log_findings(self, source, suffix):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "app" + suffix)
+            with open(path, "w") as fh:
+                fh.write(source)
+            _, findings = scan(path)
+        return [f for f in findings if f["rule_id"] == "LOG002"]
+
+    def test_py_concat_and_fstring_fire(self):
+        got = self._log_findings(
+            "import logging\n"
+            "from flask import request\n"
+            "username = request.form[\"username\"]\n"
+            "logging.info(\"Login attempt for user: \" + username)\n"
+            "logging.info(f\"Login attempt for user: {username}\")\n"
+            "logging.info(\"Login attempt for user: %s\" % username)\n",
+            ".py")
+        self.assertEqual([(f["title"], f["line"]) for f in got],
+                         [("Log injection via unsanitised user input", 4),
+                          ("Log injection via unsanitised user input", 5),
+                          ("Log injection via unsanitised user input", 6)])
+        self.assertEqual(got[0]["severity"], "medium")
+        self.assertEqual(got[0]["cwe"], "CWE-117")
+        self.assertIn("request.form[\"username\"] -> username",
+                      got[0]["taint_flow"])
+
+    def test_py_percent_args_structured_and_bare_stay_silent(self):
+        got = self._log_findings(
+            "import logging\n"
+            "from flask import request\n"
+            "username = request.form[\"username\"]\n"
+            "logging.info(\"Login attempt for user: %s\", username)\n"
+            "logging.info(\"login\", extra={\"user\": username})\n"
+            "logging.info(username)\n",
+            ".py")
+        self.assertEqual(got, [])
+
+    def test_py_sanitised_stays_silent(self):
+        got = self._log_findings(
+            "import logging, re\n"
+            "from flask import request\n"
+            "username = request.form[\"username\"]\n"
+            "clean = username.replace(\"\\n\", \"\")\n"
+            "logging.info(\"Login attempt for user: \" + clean)\n"
+            "scrubbed = re.sub(r\"[\\r\\n]\", \"\", username)\n"
+            "logging.info(\"Login attempt for user: \" + scrubbed)\n"
+            "if username not in [\"alice\", \"bob\"]:\n"
+            "    raise ValueError(\"unknown user\")\n"
+            "logging.info(\"Login attempt for user: \" + username)\n",
+            ".py")
+        self.assertEqual(got, [])
+
+    def test_py_sanitised_then_retainted_fires(self):
+        got = self._log_findings(
+            "import logging\n"
+            "from flask import request\n"
+            "username = request.form[\"username\"]\n"
+            "clean = username.replace(\"\\n\", \"\")\n"
+            "logging.info(\"Login attempt for user: \" + clean)\n"
+            "username = request.form[\"username\"]\n"
+            "logging.info(\"Login attempt for user: \" + username)\n",
+            ".py")
+        self.assertEqual([(f["title"], f["line"]) for f in got],
+                         [("Log injection via unsanitised user input", 7)])
+
+    def test_py_prebuilt_message_fires(self):
+        got = self._log_findings(
+            "import logging\n"
+            "from flask import request\n"
+            "username = request.form[\"username\"]\n"
+            "msg = \"Login attempt for user: \" + username\n"
+            "logging.info(msg)\n",
+            ".py")
+        self.assertEqual([(f["title"], f["line"]) for f in got],
+                         [("Log injection via unsanitised user input", 5)])
+
+    def test_py_commented_sink_stays_silent(self):
+        got = self._log_findings(
+            "import logging\n"
+            "from flask import request\n"
+            "username = request.form[\"username\"]\n"
+            "# logging.info(\"Login attempt for user: \" + username)\n",
+            ".py")
+        self.assertEqual(got, [])
+
+    def test_js_concat_and_template_fire(self):
+        got = self._log_findings(
+            "function login(req) {\n"
+            "  const username = req.query.username;\n"
+            "  console.log('Login attempt for user: ' + username);\n"
+            "  console.log(`Login attempt for user: ${username}`);\n"
+            "  console.log('Login attempt for user: %s', username);\n"
+            "}\n",
+            ".js")
+        self.assertEqual([(f["title"], f["line"]) for f in got],
+                         [("Log injection via unsanitised user input", 3),
+                          ("Log injection via unsanitised user input", 4)])
+
+    def test_go_concat_fires_percent_args_silent(self):
+        got = self._log_findings(
+            "package main\n"
+            "import (\n"
+            "  \"log\"\n"
+            "  \"net/http\"\n"
+            ")\n"
+            "func login(w http.ResponseWriter, r *http.Request) {\n"
+            "  username := r.FormValue(\"username\")\n"
+            "  log.Printf(\"Login attempt for user: \" + username)\n"
+            "  log.Printf(\"Login attempt for user: %s\", username)\n"
+            "}\n",
+            ".go")
+        self.assertEqual([(f["title"], f["line"]) for f in got],
+                         [("Log injection via unsanitised user input", 8)])
+
+    def test_php_concat_and_interp_fire_allowlist_silent(self):
+        got = self._log_findings(
+            "<?php\n"
+            "$username = $_GET['username'];\n"
+            "error_log(\"Login attempt for user: \" . $username);\n"
+            "error_log(\"Login attempt for user: $username\");\n"
+            "$cmd = $_POST['cmd'] ?? '';\n"
+            "$allowed = ['resize', 'rotate'];\n"
+            "if (in_array($cmd, $allowed, true)) {\n"
+            "    error_log(\"action: \" . $cmd);\n"
+            "}\n",
+            ".php")
+        self.assertEqual([(f["title"], f["line"]) for f in got],
+                         [("Log injection via unsanitised user input", 3),
+                          ("Log injection via unsanitised user input", 4)])
+
+    def test_rb_interp_and_puts_fire(self):
+        got = self._log_findings(
+            "username = params[:username] # tainted\n"
+            "Rails.logger.info(\"Login attempt for user: #{username}\")\n"
+            "puts \"Login attempt for user: #{username}\"\n"
+            "logger.info(username)\n",
+            ".rb")
+        self.assertEqual([(f["title"], f["line"]) for f in got],
+                         [("Log injection via unsanitised user input", 2),
+                          ("Log injection via unsanitised user input", 3)])
+
+    def test_rb_allowlist_guard_stays_silent(self):
+        got = self._log_findings(
+            "cmd = params[:cmd] || ''\n"
+            "allowed = %w[resize rotate]\n"
+            "if allowed.include?(cmd)\n"
+            "  puts \"action: #{cmd}\"\n"
+            "end\n",
+            ".rb")
+        self.assertEqual(got, [])
+
+
 class TestPrecommit(unittest.TestCase):
     """pre-commit hook (issue #53): the hooks file parses, the hook
     entry is executable, and the entry fails on vulnerable fixtures
@@ -10015,14 +10177,16 @@ class TestCache(unittest.TestCase):
         flowing through derived expressions (issue #222), and to 43
         when DBG001 was ported to Ruby (issue #295), and to 44 when
         AUTH001 was ported to Ruby (issue #355), and to 45 when
+        LOG002 was added for log injection (issue #572), and to 46 when
         multi-line sink calls stopped being missed (issue #574); the
         version-3 rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 45,
-                         "CACHE_VERSION must be 45 after multi-line sink "
+        self.assertEqual(loophalt.CACHE_VERSION, 46,
+                         "CACHE_VERSION must be 46 after multi-line sink "
                          "calls stopped being missed (issue #574) landed "
-                         "on top of the AUTH001 Ruby "
+                         "on top of LOG002 (issue #572) landed on top of "
+                         "the AUTH001 Ruby "
                          "port (issue #355) landed on top of the DBG001 Ruby "
                          "port (issue #295) landed on top of taint flowing "
                          "through derived expressions (issue #222) on top "
@@ -13134,6 +13298,45 @@ class TestJwt002Rust(unittest.TestCase):
             "let _d = decode::<Claims>(&tok, &key, &Validation::default());\n"
         )
         self.assertEqual(self._scan_rs(clean), [])
+
+
+class TestJwt001Rust(unittest.TestCase):
+    """Issue #471: JWT001 ported to Rust — jsonwebtoken decode with
+    Algorithm::None / dangerous_insecure_decode."""
+
+    def _scan_rs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".rs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "JWT001"]
+        finally:
+            os.unlink(path)
+
+    def test_unverified_shapes_flag_high(self):
+        cases = [
+            "let _d = dangerous_insecure_decode::<Claims>(&token);\n",
+            "let _d = jsonwebtoken::dangerous_insecure_decode::<Claims>(&token);\n",
+            "let _d = decode::<Claims>(&token, &key, &Validation::new(Algorithm::None));\n",
+        ]
+        for src in cases:
+            hits = self._scan_rs(src)
+            self.assertEqual(len(hits), 1, f"expected 1 JWT001 for:\n{src}")
+            self.assertEqual(hits[0].severity, "high")
+
+    def test_verified_decode_and_header_peek_stay_silent(self):
+        clean = (
+            "let _d = decode::<Claims>(&token, &key, &Validation::new(Algorithm::HS256));\n"
+            "let _d2 = decode::<Claims>(&token, &key, &Validation::default());\n"
+            "let _h = decode_header(&token);\n"
+        )
+        self.assertEqual(self._scan_rs(clean), [])
+
+
 class TestIssue222TaintDerived(unittest.TestCase):
     """Issue #222: taint flows through derived expressions — concat,
     method calls on the tainted value, interpolation, ternary,
@@ -13362,6 +13565,45 @@ class TestCookie001Rust(unittest.TestCase):
         )
         self.assertEqual(self._scan_rs(clean), [])
 
+
+class TestRedir001Cs(unittest.TestCase):
+    """Issue #595: REDIR001 C# Response.Redirect / Redirect / RedirectPermanent."""
+
+    def _scan_cs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "REDIR001"]
+        finally:
+            os.unlink(path)
+
+    def test_tainted_redirects_flag_medium_with_taint(self):
+        cases = [
+            'public IActionResult Go(HttpRequest Request) { return Redirect(Request.Query["next"]); }\n',
+            'public void Go(HttpRequest Request, HttpResponse Response) { Response.Redirect(Request.Query["next"]); }\n',
+            'public IActionResult Go(HttpRequest Request) { return RedirectPermanent(Request.Form["url"]); }\n',
+        ]
+        for src in cases:
+            hits = self._scan_cs(src)
+            self.assertEqual(len(hits), 1, f"expected 1 REDIR001 for:\n{src}")
+            self.assertEqual(hits[0].severity, "medium")
+            self.assertTrue(hits[0].taint)
+
+    def test_static_and_local_redirect_stay_silent(self):
+        clean = (
+            'public IActionResult Safe(HttpRequest Request) {\n'
+            '    var next = Request.Query["next"];\n'
+            '    LocalRedirect(next);\n'
+            '    LocalRedirectPermanent(next);\n'
+            '    return Redirect("/home");\n'
+            '}\n'
+        )
+        self.assertEqual(self._scan_cs(clean), [])
 
 class TestIssue574MultilineSinkCalls(unittest.TestCase):
     """Issue #574: a sink call whose opening paren is the last thing

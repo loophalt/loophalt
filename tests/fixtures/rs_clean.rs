@@ -92,3 +92,7 @@ fn verify_jwt(token: &str, key: &DecodingKey) {
 fn safe_cookie(token: &str) {
     let _c = Cookie::build("session", token).http_only(true).secure(true).finish(); // COOKIE001-safe
 }
+
+fn verified_jwt_hs256(token: &str, key: &DecodingKey) {
+    let _data = decode::<Claims>(&token, key, &Validation::new(Algorithm::HS256)); // JWT001-safe
+}

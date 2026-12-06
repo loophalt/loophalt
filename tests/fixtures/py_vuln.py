@@ -146,6 +146,12 @@ def log_attempt(token):
     app.logger.info("login token: " + token)  # LOG001
 
 
+def log_user_input(request):
+    username = request.form["username"]  # tainted
+    app.logger.info("Login attempt for user: " + username)  # LOG002
+    app.logger.info(f"Login attempt for user: {username}")  # LOG002
+
+
 def ldap_lookup(user):
     return conn.search_s('dc=example,dc=com', ldap.SCOPE_SUBTREE, "(uid=" + user + ")")  # LDAP001
 
