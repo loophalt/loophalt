@@ -1,4 +1,5 @@
 # Fixture: clean Python — the scanner must report ZERO findings here.
+import logging
 import os
 import shlex
 import subprocess
@@ -267,4 +268,13 @@ safe_path = sanitize(raw_name)
 open(safe_path)  # clean: sanitize() may validate
 escaped_path = escape(raw_name)
 open(escaped_path)  # clean: escape() may validate
+
+
+# --- Issue #572: LOG002 safe counterparts (must stay silent) ---
+def log_login_attempt_safe():
+    username = request.form["username"]  # tainted
+    logging.info("Login attempt for user: %s", username)  # LOG002-safe: %-args, value is a separate argument
+    logging.info("login", extra={"user": username})  # LOG002-safe: structured field, not in the message
+    clean = username.replace("\n", "")
+    logging.info("Login attempt for user: " + clean)  # LOG002-safe: newline stripped
 

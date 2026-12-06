@@ -10752,6 +10752,201 @@ def rule_LOG001(ctx):
     return out
 
 
+# A value counts as sanitised for log-injection purposes when the sink
+# line itself or the tainted variable's assignment strips or escapes
+# the newline that forges log lines (.replace / re.sub / str_replace /
+# quote / escape / sanitize). A sanitiser applied to some other value
+# on the same line still silences the line — a deliberate precision
+# trade-off, documented here rather than hidden.
+_LOG_SANITISERS = re.compile(
+    r"\.replace\w*\s*\(|re\.sub\s*\(|str_replace\s*\(|"
+    r"preg_replace\s*\(|\bquote(?:_plus)?\s*\(|"
+    r"\bescape\s*\(|\bsanitiz\w*\s*\(|"
+    r"\bgsub\s*\(|\bsub\s*\(|\btr\s*\(|\bdelete\s*\(", re.I)
+
+# Per-language call shapes for the _LOG_SINKS sinks, without the
+# trailing "(" the sink patterns carry — call_args_all() appends its
+# own "\s*\(", so reusing the sink patterns would demand two parens.
+_LOG_CALL = {
+    "js": r"console\.(?:log|info|debug|warn|error)|\blogger\.\w+",
+    "py": r"\bprint|\blogging\.\w+|\blogger\.\w+",
+    "go": r"\blog\.(?:Print|Printf|Println|Fatal|Fatalf)|"
+          r"\bfmt\.(?:Print|Printf|Println)",
+    "php": r"\berror_log|\bvar_dump|\bprint_r",
+    "rb": r"\bRails\.logger\.(?:info|debug|warn|error|fatal)|"
+          r"(?<![\w.])logger\.(?:info|debug|warn|error|fatal)|"
+          r"\b(?:STDOUT|\$stdout)\.puts|(?<![\w.])puts\b",
+}
+
+
+def _log_messages(ctx, line):
+    """Message (first) arguments of the log calls on one line.
+
+    Paren-style sinks (logging.info(...), console.log(...),
+    log.Printf(...), error_log(...), Rails.logger.info(...)) yield
+    their first argument; Ruby's paren-less sinks (puts "x",
+    logger.warn x) yield the text after the sink.
+    """
+    out = []
+    if ctx.lang == "rb":
+        # A sink named only in a comment (or a tainted name that only
+        # appears in a trailing comment) must not flag — strip comments
+        # before the paren-less scan, keeping #{...} interpolation.
+        line = _code_line(line, "rb")
+    # Non-capturing group: call_args_all() appends "\s*\(", which
+    # would otherwise bind only to the last alternative of the
+    # alternation and return the parens as part of the arguments.
+    pat = "(?:" + _LOG_CALL[ctx.lang] + ")"
+    for args in call_args_all(line, pat, lang=ctx.lang):
+        out.append(_first_arg(args))
+    if ctx.lang == "rb":
+        for m in _LOG_SINKS["rb"].finditer(line):
+            rest = line[m.end():]
+            if rest.lstrip().startswith("("):
+                continue  # paren-style: already collected above
+            rest = rest.strip()
+            if rest:
+                out.append(rest)
+    return out
+
+
+def _log002_sanitised(ctx, taint_var, lineno, line):
+    """True when the tainted value is sanitised at or before the sink."""
+    if _LOG_SANITISERS.search(line):
+        return True
+    if taint_var:
+        aline = ctx._assignment_line(taint_var, lineno)
+        if aline and _LOG_SANITISERS.search(ctx.lines[aline - 1]):
+            return True
+    return False
+
+
+def _allowlist_check(line, var):
+    """Membership test of `var` against an allowlist, on one line."""
+    v = re.escape(var)
+    pats = [
+        r"in_array\s*\(\s*" + v + r"\b",          # PHP
+        r"\.include\?\s*\(\s*" + v + r"\b",       # Ruby
+        r"\b" + v + r"\s+in\s+",                  # Python: x in ALLOWED
+        r"\.includes\s*\(\s*" + v + r"\b",        # JS
+        r"Contains\s*\(\s*[^,]+,\s*" + v + r"\b",  # Go slices.Contains
+    ]
+    return any(re.search(p, line) for p in pats)
+
+
+def _allowlist_guard(line, var):
+    """Negated membership test of `var` — a guard clause rejecting
+    non-members (raise / return / exit on the following lines)."""
+    v = re.escape(var)
+    pats = [
+        r"\b" + v + r"\s+not\s+in\s+",
+        r"!\s*in_array\s*\(\s*" + v + r"\b",
+        r"!\s*[\w.]*include\w*\s*\(\s*" + v + r"\b",
+        r"!\s*[\w.]*includes\s*\(\s*" + v + r"\b",
+        r"unless\b[^#]*\.include\?\s*\(\s*" + v + r"\b",
+    ]
+    return any(re.search(p, line) for p in pats)
+
+
+def _log002_allowlisted(ctx, taint_var, lineno):
+    """True when the tainted value was allowlist-validated before the sink.
+
+    Two shapes: the sink sits inside the validating block (the
+    nearest enclosing less-indented line tests membership), or a
+    guard clause just above rejects non-members. Best-effort: a
+    validation two blocks up, or in another function, is not seen.
+    """
+    if not taint_var:
+        return False
+    lines = ctx.lines
+    sink_indent = len(lines[lineno - 1]) - len(lines[lineno - 1].lstrip())
+    # Nearest enclosing less-indented line: the block the sink sits in.
+    for j in range(lineno - 2, max(-1, lineno - 17), -1):
+        line = lines[j]
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        if indent < sink_indent:
+            return _allowlist_check(line, taint_var)
+    # Guard clause: a negated membership test a few lines above.
+    for j in range(max(0, lineno - 9), lineno - 1):
+        if _allowlist_guard(lines[j], taint_var):
+            return True
+    return False
+
+
+def rule_LOG002(ctx):
+    """Unsanitised user input interpolated into a log message (CWE-117).
+
+    LOG001 only fires on sensitive names and never calls ctx.flow(),
+    so attacker-controlled input written verbatim into a log line is
+    never flagged even though a newline inside it forges extra log
+    entries. LOG002 flags a tainted value only when it is
+    concatenated or interpolated into the log message — the shape
+    where "\\n" forges a line. It stays silent when the value is
+    passed as a separate / structured argument (logger.info("login",
+    extra={"user": u}), or as a %-format argument
+    (logging.info("... %s", u) — a documented v1 gap, since the %s
+    form still writes raw text), and when the value is sanitised on
+    the sink line or its assignment (.replace, re.sub, quote, escape,
+    sanitize), or allowlist-validated in the enclosing block
+    (in_array / include? / x in ALLOWED / includes / Contains) or by
+    a guard clause just above the sink. A validation two blocks up,
+    or in another function, is a known gap.
+    """
+    out = []
+    sink = _LOG_SINKS[ctx.lang]
+    for i, line in enumerate(ctx.lines, 1):
+        if not sink.search(line):
+            continue
+        for msg in _log_messages(ctx, line):
+            if not msg:
+                continue
+            taint_var, taint_src = ctx.flow(msg, i)
+            if not taint_var and not taint_src:
+                continue
+            if _log002_sanitised(ctx, taint_var, i, line):
+                continue
+            if _log002_allowlisted(ctx, taint_var, i):
+                continue
+            # The tainted value must reach the message string as code
+            # (concatenation, bare variable, direct source) or as an
+            # interpolation — a tainted name that merely appears inside
+            # a string literal is inert text, not a reference, so the
+            # literal contents are blanked before the code check.
+            code = _strip_strings(msg)
+            interp = _interpolated(msg)
+            dynamic = False
+            if taint_var:
+                if word_in(code, taint_var) or word_in(interp, taint_var):
+                    dynamic = True
+                elif ctx.lang == "php" and re.search(
+                        r"\$" + re.escape(taint_var.lstrip("$")) + r"\b",
+                        msg):
+                    # PHP double-quoted interpolation: "hi $name"
+                    # (taint vars carry the $ sigil; strip it here).
+                    dynamic = True
+            if taint_src:
+                # Direct source (request.form[...] etc.) in the message.
+                if any(re.search(p, code) or re.search(p, interp)
+                       for p in TAINT_SOURCES[ctx.lang]):
+                    dynamic = True
+            if not dynamic:
+                continue
+            out.append(ctx.hit(
+                "LOG002", "medium",
+                "Log injection via unsanitised user input", i,
+                "A newline (or carriage return) inside user input "
+                "written verbatim into a log line forges extra log "
+                "entries — fake errors, fake audit trails (CWE-117).",
+                "Never write raw user input into a log message. Strip "
+                "newlines first (value.replace(chr(10), '')), validate "
+                "against an allowlist, or log the value as a structured "
+                "field instead of inside the message string.",
+                taint=_taint_note(taint_var, taint_src, "log call")))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # LDAP — LDAP injection
 # ---------------------------------------------------------------------------
@@ -14333,7 +14528,7 @@ def rule_EXTRACT001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 118 rules
+# Rule registry — 119 rules
 
 # ---------------------------------------------------------------------------
 
@@ -14411,6 +14606,7 @@ RULES = [
     ("TLS002", ("js", "py", "go", "php", "rb"), rule_TLS002),
     ("CRY005", ("js", "py", "php", "go", "cs"), rule_CRY005),
     ("LOG001", ("js", "py", "go", "php", "rb"), rule_LOG001),
+    ("LOG002", ("js", "py", "go", "php", "rb"), rule_LOG002),
     ("LDAP001", ("js", "py", "php", "rb", "cs"), rule_LDAP001),
     ("HDR001", ("js", "py", "go", "php", "cs", "rs"), rule_HDR001),
     ("SSTI001", ("js", "py", "go", "php", "rb"), rule_SSTI001),
@@ -14566,6 +14762,7 @@ RULE_CWE = {
     # the PR base, so the map covers it to stay complete on rebase).
     "REDOS002": "CWE-1333",
     "LOG001": "CWE-532",
+    "LOG002": "CWE-117",
     "LDAP001": "CWE-90",
     "XPATH001": "CWE-643",
     "HDR001": "CWE-693",
@@ -14609,6 +14806,7 @@ _CWE_NAMES = {
               "Evaluated Code ('Eval Injection')",
     "CWE-113": "Improper Neutralization of CRLF Sequences in HTTP "
                "Headers ('HTTP Response Splitting')",
+    "CWE-117": "Improper Output Neutralization for Logs",
     "CWE-208": "Observable Timing Discrepancy",
     "CWE-209": "Generation of Error Message Containing Sensitive "
                "Information",
@@ -14953,7 +15151,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 118 rules, fired or not) stays fast. Returns {} when the file
+    all 119 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META

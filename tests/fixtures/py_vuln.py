@@ -413,3 +413,10 @@ req_args = request.args
 aliased = req_args.get("x")
 open(aliased)  # PATH001
 
+
+
+# --- Issue #572: log injection via unsanitised user input (LOG002) ---
+def log_login_attempt():
+    username = request.form["username"]  # tainted
+    app.logger.info("Login attempt for user: " + username)  # LOG002 (concatenation)
+    app.logger.info(f"Login attempt for user: {username}")  # LOG002 (f-string interpolation)

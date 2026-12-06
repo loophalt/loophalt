@@ -29,6 +29,9 @@ if (in_array($cmd, $allowed, true)) {
     error_log("action: " . $cmd);
 }
 
+// Issue #572: LOG002 safe counterpart (must stay silent).
+error_log("login attempt for user: " . str_replace("\n", "", $name)); // LOG002-safe: newline stripped
+
 $hash = password_hash($_POST['password'], PASSWORD_ARGON2ID);
 
 $checksum = hash("sha256", file_get_contents('/data/static.json')); // safe: file checksum

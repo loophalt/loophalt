@@ -181,3 +181,11 @@ app.get('/safe-derived', (req, res) => {
   fs.readFile(p); // clean: sanitize() may validate
   res.send('ok');
 });
+
+// --- Issue #572: LOG002 safe counterparts (must stay silent) ---
+function logLoginAttemptSafe(req) {
+  const username = req.query.username; // tainted
+  console.log("login attempt for user: %s", username); // LOG002-safe: %-style separate argument
+  const clean = username.replace(/\n/g, "");
+  console.log("login attempt for user: " + clean); // LOG002-safe: newline stripped
+}

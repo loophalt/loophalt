@@ -382,3 +382,11 @@ func safeDerived(w http.ResponseWriter, r *http.Request) {
 	p := sanitize(q)
 	os.ReadFile(p) // clean: sanitize() may validate
 }
+
+// --- Issue #572: LOG002 safe counterparts (must stay silent) ---
+func logLoginAttemptSafe(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name") // tainted
+	log.Printf("login attempt for user: %s", name) // LOG002-safe: %-format argument, not in the message string
+	safe := strings.ReplaceAll(name, "\n", "")
+	log.Println("login attempt for user: " + safe) // LOG002-safe: newline stripped
+}

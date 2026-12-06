@@ -70,6 +70,10 @@ curl_setopt($ch, CURLOPT_SSLVERSION, 'TLSv1.0'); // TLS002
 $password = $_POST['password'];
 error_log("login attempt: " . $password); // LOG001
 
+$logname = $_GET['name']; // tainted
+error_log("login attempt for user: " . $logname); // LOG002 (concatenation)
+error_log("login attempt for user: $logname"); // LOG002 (double-quoted interpolation)
+
 $res = ldap_search($ldap, 'dc=example,dc=com', '(uid=' . $_GET['u'] . ')'); // LDAP001
 
 $cipher = 'aes-256-ecb'; // CRY005

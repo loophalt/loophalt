@@ -134,6 +134,12 @@ func logToken(token string) {
 	log.Printf("user token: %s", token) // LOG001
 }
 
+func logLoginAttempt(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name") // tainted
+	log.Println("login attempt for user: " + name) // LOG002 (concatenation)
+	log.Println(name) // LOG002 (bare tainted value)
+}
+
 func renderBio(w http.ResponseWriter, r *http.Request) {
 	bio := r.URL.Query().Get("bio") // tainted
 	out := template.HTML(bio) // XSS005: escaping bypass on tainted input
