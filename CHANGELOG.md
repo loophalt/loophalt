@@ -6,6 +6,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **DISP001 ported to Python (fixes #359)** — `getattr(obj, name)` /
+  `setattr(obj, name, value)` now fire DISP001 (high, CWE-470) when the
+  attribute name is user-controlled — a tainted variable, a direct
+  `request.args` / `request.form` / `input()` use, or a name built from
+  user input with an f-string, `%` formatting, `.format()` or
+  concatenation — as do `obj.__getattribute__(name)`,
+  `obj.__setattr__(name, value)` and `operator.attrgetter(name)`.
+  Literal attribute names (`getattr(obj, "name")`) stay silent, as do
+  names built only from constants and sinks named only in a comment or
+  a string literal. Python fixtures extended and covered by selftest;
+  `scan --rules` lists DISP001 with `rb,php,py`; `CACHE_VERSION` 45.
+
 - **AUTH001 ported to Ruby (fixes #355)** — a Rails admin controller
   (`Admin::UsersController`, or a controller nested in `module Admin`)
   with no authentication now fires AUTH001 (medium, CWE-306) once per
