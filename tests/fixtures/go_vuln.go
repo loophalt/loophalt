@@ -402,3 +402,10 @@ func derivedPath(w http.ResponseWriter, r *http.Request) {
 	s := fmt.Sprintf("/data/%s", q)
 	os.ReadFile(s) // PATH001 (Sprintf)
 }
+
+// Log injection: user input interpolated into a log message (LOG002).
+func logSearch(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("q")
+	log.Printf("search: " + q) // LOG002
+	log.Printf("search: %s", q) // LOG002-safe: %-args form (known gap)
+}

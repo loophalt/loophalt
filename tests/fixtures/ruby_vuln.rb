@@ -404,3 +404,6 @@ class Admin::UsersController < ApplicationController
     render json: @user
   end
 end
+
+# Log injection: user input interpolated into a log message (LOG002).
+Rails.logger.info("Login attempt for user: #{params[:username]}") # LOG002

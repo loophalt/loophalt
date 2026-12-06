@@ -302,3 +302,8 @@ app.get('/derived', (req, res) => {
   fs.readFile(q); // PATH001 (destructured request object)
   res.send('ok');
 });
+
+// Log injection: user input interpolated into a log message (LOG002).
+const logUser = req.query.username;
+console.log("Login attempt for user: " + logUser); // LOG002
+console.log(`Login attempt for user: ${logUser}`); // LOG002

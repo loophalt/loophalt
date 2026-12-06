@@ -219,3 +219,6 @@ file_get_contents($interpPath); // PATH001 (interpolated)
 $accPath = "/data/";
 $accPath .= $userInput;
 file_get_contents($accPath); // PATH001 (concat-assign)
+
+// Log injection: user input interpolated into a log message (LOG002).
+error_log("Login attempt for user: " . $_GET["username"]); // LOG002

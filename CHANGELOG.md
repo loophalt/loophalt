@@ -6,6 +6,22 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **LOG002: new rule for log injection (fixes #572)** — user input
+  concatenated or interpolated into a log message now fires LOG002
+  (medium, CWE-117): `logging.info("Login attempt for user: " +
+  username)`, f-strings, JS template literals, Go `log.Printf` with
+  `+`, PHP `.` concatenation and double-quoted interpolation, and
+  Ruby `#{...}` interpolation, including direct sources
+  (`request.form[...]`, `r.FormValue(...)`, `params[...]`) and a bare
+  tainted variable as the whole message. Values passed as separate
+  arguments (`logger.info("login %s", username)`, structured fields)
+  stay silent, as do values sanitised inline (`.replace("\n", ...)`,
+  `re.sub`, `quote()`/`json.dumps()` and equivalents) or where last
+  assigned, and values checked against an allowlist before the sink.
+  The `%-args` form is a documented gap: it still writes raw text.
+  Fixtures extended and covered by selftest; `scan --rules` lists
+  LOG002 with `js,py,go,php,rb`; `CACHE_VERSION` 45.
+
 - **AUTH001 ported to Ruby (fixes #355)** — a Rails admin controller
   (`Admin::UsersController`, or a controller nested in `module Admin`)
   with no authentication now fires AUTH001 (medium, CWE-306) once per

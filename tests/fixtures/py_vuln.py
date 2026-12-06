@@ -413,3 +413,7 @@ req_args = request.args
 aliased = req_args.get("x")
 open(aliased)  # PATH001
 
+# Log injection: user input interpolated into a log message (LOG002).
+username = request.form["username"]  # tainted
+logging.info("Login attempt for user: " + username)  # LOG002
+logging.info(f"Login attempt for user: {username}")  # LOG002
