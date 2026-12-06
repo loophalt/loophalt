@@ -196,6 +196,14 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 - **Scan `<script>` blocks of .vue / .svelte components (fixes #146)** — Vue and Svelte single-file components are now recognised as JavaScript and only their `<script>` blocks (plain, `setup`, `lang="ts"`) are scanned, with template markup and styles blanked so reported line numbers and snippets point at the real lines in the component file. A component with `eval(location.search)` in its script block now fires EVAL001; the same text in `<template>` markup stays silent. Fixtures for both extensions added and covered by selftest.
 
+- **JWT001 ported to C# (fixes #470)** — `new JwtSecurityToken(token)`
+  and `JwtSecurityTokenHandler.ReadJwtToken()` / `.ReadToken()` now fire
+  JWT001 (high, CWE-347), as does a `TokenValidationParameters` with
+  `ValidateIssuerSigningKey = false`; a real `ValidateToken()` call with
+  verification enabled stays silent, as do comment-only and string-only
+  mentions. C# fixtures extended and covered by selftest;
+  `CACHE_VERSION` 45.
+
 - **XPATH001 ported to Ruby (fixes #357)** — Nokogiri
   `.xpath()` / `.search()` / `.at_xpath()` / `.at()` with a user-controlled
   expression (tainted variable, direct source, `#{...}` interpolation, or
