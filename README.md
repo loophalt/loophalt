@@ -483,7 +483,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-dbg001"></a>DBG001 | medium | Debug mode enabled (`debug=True`, `DEBUG = True`, Go `net/http/pprof` / `expvar` debug endpoints) |
 | <a name="rule-err001"></a>ERR001 | medium | Stack traces / exception details sent to client |
 | <a name="rule-proto001"></a>PROTO001 | high | Prototype pollution via deep-merge of user input (JS/TS) |
-| <a name="rule-deser001"></a>DESER001 | high | Unsafe deserialization (`pickle`, `shelve`, `unserialize`, `yaml.load`) — PHP `unserialize()` on dynamic data of unknown origin is medium |
+| <a name="rule-deser001"></a>DESER001 | high | Unsafe deserialization (`pickle`, `shelve`, `torch.load`, `joblib.load`, `numpy.load` with `allow_pickle=True`, `unserialize`, `yaml.load`) — PHP `unserialize()` on dynamic data of unknown origin is medium |
 | <a name="rule-nosql001"></a>NOSQL001 | high | NoSQL injection — input flowing into MongoDB-style queries (JS/TS, Python, PHP, Go mongo-driver, C# MongoDB.Driver) |
 | <a name="rule-xxe001"></a>XXE001 | high | XML external entity — XML parsers without hardening |
 | <a name="rule-redir001"></a>REDIR001 | medium | Open redirect — target taken from user input (JS/TS, Python, Go, PHP, Ruby `redirect_to`) |

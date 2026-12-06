@@ -6,6 +6,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **DESER001 extended to torch.load / joblib.load / numpy.load (fixes #479)** — `torch.load()` and `joblib.load()` on a non-constant first argument now fire DESER001 (high, with a taint note on user-controlled input), as does `numpy.load()` / `np.load()` with `allow_pickle=True` (including multi-line calls). A literal path stays silent, as do `numpy.load()` with `allow_pickle=False` (the default) or no `allow_pickle`, and `torch.jit.load()` (TorchScript, not pickle). New `deser_torch.py` fixture and clean counterparts, covered by selftest; `CACHE_VERSION` 36.
 - **HDR001 ported to Rust (fixes #598)** — an axum (`axum::serve`,
   `axum::Server`, `axum_server`) or actix-web (`HttpServer::new`)
   server with no security-header protection anywhere in the file now

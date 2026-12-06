@@ -101,6 +101,13 @@ from werkzeug.utils import secure_filename
 
 cfg = yaml.safe_load(text)  # DESER001-safe
 cfg2 = yaml.load(text, Loader=yaml.SafeLoader)  # DESER001-safe
+import torch
+import joblib
+import numpy
+
+model = torch.load("model.pt")  # DESER001-safe
+clf = joblib.load("clf.pkl")  # DESER001-safe
+arr = numpy.load(open("data.npy", "rb"), allow_pickle=False)  # DESER001-safe
 
 
 def unzip(zf, dest):
