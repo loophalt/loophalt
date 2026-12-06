@@ -268,3 +268,30 @@ open(safe_path)  # clean: sanitize() may validate
 escaped_path = escape(raw_name)
 open(escaped_path)  # clean: escape() may validate
 
+# --- Issue #359: DISP001 safe counterparts (must stay silent) ---
+import operator
+
+
+def dispatch_safe(user, handler):
+    name = getattr(user, "display_name")  # DISP001-safe: literal attribute name
+    method = getattr(handler, "list_items")  # DISP001-safe: literal attribute name
+    return name, method
+
+
+def set_attr_safe(obj):
+    setattr(obj, "display_name", "x")  # DISP001-safe: literal attribute name
+    return obj
+
+
+def dispatch_dunder_safe(obj):
+    value = obj.__getattribute__("display_name")  # DISP001-safe: literal name
+    obj.__setattr__("display_name", value)  # DISP001-safe: literal name
+    get = operator.attrgetter("display_name")  # DISP001-safe: literal name
+    return get
+
+
+def dispatch_literal_named(obj, request):
+    # A literal that merely spells a tainted variable's name is inert text.
+    method = request.args.get("method")  # tainted
+    return getattr(obj, "method")  # DISP001-safe: literal, not the variable
+

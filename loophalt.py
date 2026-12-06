@@ -145,7 +145,10 @@ VERSION = "1.4.0"
 # v44: AUTH001 now checks Ruby files (issue #355), so previously silent
 # Rails admin controllers without authentication are now reported and
 # caches need rescanning.
-CACHE_VERSION = 44
+# v45: DISP001 now checks Python files (issue #359), so previously silent
+# getattr / setattr calls with user-controlled attribute names are now
+# reported and caches need rescanning.
+CACHE_VERSION = 45
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -6912,8 +6915,10 @@ def rule_EVAL004(ctx):
 
 
 # ---------------------------------------------------------------------------
-# DISP001 — Ruby dynamic dispatch: send / public_send / __send__ /
-# constantize on user-controlled input
+# DISP001 — dynamic dispatch on user-controlled input: Ruby send /
+# public_send / __send__ / constantize, PHP call_user_func and variable
+# method calls / variables, Python getattr / setattr / __getattribute__ /
+# __setattr__ / operator.attrgetter
 # ---------------------------------------------------------------------------
 
 def _rb_allowlist_hit(code, name):
@@ -6979,7 +6984,70 @@ def rule_DISP001(ctx):
     public_send / __send__ with a tainted method name, and
     String#constantize on a tainted class name. PHP: call_user_func /
     call_user_func_array with a tainted callable, variable method calls
-    ($obj->$method()), and variable variables ($$var / ${$var})."""
+    ($obj->$method()), and variable variables ($$var / ${$var}).
+    Python: getattr / setattr with a tainted attribute name, plus
+    obj.__getattribute__ / obj.__setattr__ and operator.attrgetter."""
+    if ctx.lang == "py":
+        out = []
+        # getattr(obj, name[, default]) / setattr(obj, name, value): the
+        # attribute NAME is the second argument; the object and the value
+        # are inert. obj.__getattribute__(name) /
+        # obj.__setattr__(name, value) take the name first, and
+        # operator.attrgetter(name, ...) takes one name per argument.
+        # call_args_all skips matches inside strings and # comments
+        # (issue #386), so a sink named only in either stays silent.
+        sinks = [
+            ("getattr", r"(?<![\w.])getattr", 1, False),
+            ("setattr", r"(?<![\w.])setattr", 1, False),
+            ("__getattribute__", r"\.__getattribute__", 0, False),
+            ("__setattr__", r"\.__setattr__", 0, False),
+        ]
+        if _py_imports_module(ctx.lines, "operator"):
+            sinks.append(
+                ("operator.attrgetter",
+                 r"(?<![\w.])operator\s*\.\s*attrgetter", 0, True))
+        for name, pat, name_idx, all_args in sinks:
+            for i, line in enumerate(ctx.lines, 1):
+                for args in call_args_all(line, pat, lang="py"):
+                    parts = _split_top_level_args(args)
+                    names = parts if all_args else (
+                        [parts[name_idx]] if len(parts) > name_idx else [])
+                    for first in names:
+                        first = first.strip()
+                        if not first:
+                            continue
+                        # Literal attribute names are safe, as literal
+                        # method names are in the Ruby branch — and the
+                        # check must come first, since a literal naming a
+                        # tainted variable ("method") is inert text, not a
+                        # reference to that variable. A dynamically built
+                        # name (f-string, %, .format, concatenation) is
+                        # caught by ctx.flow whenever user input flows
+                        # into it, tainted variable or direct source
+                        # alike — the taint engine tracks formatted
+                        # assignments, so no separate dynamic check is
+                        # needed, and a name built only from constants
+                        # stays silent.
+                        if (is_string_literal(first)
+                                or is_single_string_literal(first)):
+                            continue
+                        taint_var, taint_src = ctx.flow(first, i)
+                        if taint_var is None and taint_src is None:
+                            continue
+                        out.append(ctx.hit(
+                            "DISP001", "high",
+                            f"{name}() with user-controlled attribute name",
+                            i,
+                            f"{name}() turns a string into an attribute "
+                            "lookup, so a user-controlled attribute name "
+                            "hands the attacker every attribute on the "
+                            "object — including private and dunder ones.",
+                            "Only dispatch attribute names from an "
+                            "allowlist, or map the input to a fixed set "
+                            "of attributes.",
+                            taint=_taint_note(taint_var, taint_src,
+                                             f"{name}()")))
+        return out
     if ctx.lang == "php":
         out = []
         for i, line in enumerate(ctx.lines, 1):
@@ -14412,7 +14480,7 @@ RULES = [
     ("DESER003", ("rb",), rule_DESER003),
     ("DESER004", ("cs",), rule_DESER004),
     ("MASS001", ("rb", "py"), rule_MASS001),
-    ("DISP001", ("rb", "php"), rule_DISP001),
+    ("DISP001", ("rb", "php", "py"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
     ("SEC007", ("py", "js"), rule_SEC007),
@@ -14924,6 +14992,15 @@ CATALOGUE_TEXT = {
                "attacker-controlled.",
         "fix": "Use JSON for untrusted data; never Marshal.load anything you "
                "did not produce yourself.",
+    },
+    "DISP001": {
+        "title": "Dynamic dispatch on user-controlled input",
+        "why": "Dynamic dispatch turns a string into a method or attribute "
+               "lookup, so a user-controlled name hands the attacker every "
+               "method or attribute on the object — including destructive "
+               "and private ones.",
+        "fix": "Only dispatch names from an allowlist, or map the input to "
+               "a fixed set of names.",
     },
 }
 def _load_all_rule_meta():
