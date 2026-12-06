@@ -369,3 +369,8 @@ requests.get(url, timeout=10)  # SEC007 (variable: sensitive param in query stri
 token = request.args.get("token")  # tainted
 requests.get("https://api.example.com/data?token=" + token, timeout=10)  # SEC007 (taint shape)
 requests.get("https://api.example.com/data?password=hunter2", timeout=10)  # SEC007 (literal shape)
+
+# --- MASS001: mass assignment from raw request data ---
+user = User(**request.form.to_dict())  # MASS001
+profile.update(request.json)  # MASS001
+admin = User.objects.create(**request.POST.dict())  # MASS001
