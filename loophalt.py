@@ -165,7 +165,10 @@ VERSION = "1.4.0"
 # bcrypt::hash() calls with a low cost are now reported.
 # v52: LOG001 now checks C# files (issue #590), so ILogger / Serilog
 # calls writing a password/token/secret to the log are now reported.
-CACHE_VERSION = 52
+# v53: CSRF001 now checks C# files (issue #468), so ASP.NET Core
+# state-changing actions with no antiforgery token are now reported
+# and caches need rescanning.
+CACHE_VERSION = 53
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -9963,7 +9966,8 @@ def _is_app_entrypoint(ctx, start_pat):
 _CSRF_MARKERS = re.compile(
     r"(?i)(csurf|csrf|xsrf|flask_wtf|validate_on_submit|FlaskForm|"
     r"csrf_exempt_check|authenticity_token|SameSiteStrictMode|"
-    r"SameSite\s*=\s*Strict)")
+    r"SameSite\s*=\s*Strict|ValidateAntiForgeryToken|"
+    r"AutoValidateAntiforgeryToken|IAntiforgery)")
 
 
 def _go_state_changing_registration(code):
@@ -10113,6 +10117,39 @@ def rule_CSRF001(ctx):
                 "hash_equals($_SESSION['csrf_token'], "
                 "$_POST['csrf_token'])) on every state-changing "
                 "request."))
+    elif ctx.lang == "cs":
+        # ASP.NET Core: a state-changing action attribute
+        # ([HttpPost]/[HttpPut]/[HttpPatch]/[HttpDelete]) or a
+        # minimal-API MapPost/MapPut/MapPatch/MapDelete handler with
+        # no antiforgery marker anywhere in the file. The marker
+        # check above covers [ValidateAntiForgeryToken] on an action
+        # or controller, a globally registered
+        # AutoValidateAntiforgeryToken filter, and manual IAntiforgery
+        # validation, keeping the file-level semantics of the other
+        # branches. [IgnoreAntiforgeryToken] is deliberately not a
+        # marker: it opts out of validation, so it must still fire.
+        # [HttpGet]/MapGet alone are safe methods and stay silent.
+        for i, line in enumerate(ctx.lines, 1):
+            code = _code_line(line, "cs")
+            if re.search(r"\[\s*Http(?:Post|Put|Patch|Delete)\b", code) \
+                    or re.search(r"\.\s*Map(?:Post|Put|Patch|Delete)"
+                                 r"\s*\(", code):
+                out.append(ctx.hit(
+                    "CSRF001", "medium",
+                    "State-changing routes, no CSRF protection "
+                    "(ASP.NET Core)", i,
+                    "This ASP.NET Core controller/minimal-API handler "
+                    "accepts state-changing requests but no antiforgery "
+                    "defence ([ValidateAntiForgeryToken], a global "
+                    "AutoValidateAntiforgeryToken filter, or IAntiforgery "
+                    "validation) appears anywhere in the file — a "
+                    "malicious page can ride a logged-in victim's "
+                    "session. (Heuristic.)",
+                    "Add [ValidateAntiForgeryToken] to the action or "
+                    "controller, or register AutoValidateAntiforgeryToken "
+                    "globally; for minimal APIs validate the token with "
+                    "IAntiforgery."))
+                break
     return out
 
 
@@ -15507,7 +15544,7 @@ RULES = [
     ("XXE001", ("py", "php", "cs"), rule_XXE001),
     ("REDIR001", ("js", "py", "go", "php", "rb", "cs"), rule_REDIR001),
     ("ZIP001", ("js", "py", "php", "go", "rb"), rule_ZIP001),
-    ("CSRF001", ("js", "py", "go", "php"), rule_CSRF001),
+    ("CSRF001", ("js", "py", "go", "php", "cs"), rule_CSRF001),
     ("CSRF002", ("rb",), rule_CSRF002),
     ("UPL001", ("js", "py", "php", "go", "rb", "cs"), rule_UPL001),
     ("REDOS001", ("js", "py", "go", "php", "rb", "rs"), rule_REDOS001),

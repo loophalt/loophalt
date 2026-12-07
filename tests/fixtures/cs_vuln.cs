@@ -262,3 +262,12 @@ public XmlDocument ParseUnsafeXml(string userXml)
     doc.LoadXml(userXml); // XXE001
     return doc;
 }
+// Issue #468: state-changing action with no token validation
+public class ProfileController : Controller
+{
+    [HttpPost]
+    public IActionResult Save(string name)
+    {
+        return Ok();
+    }
+}

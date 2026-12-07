@@ -6,6 +6,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **CSRF001 ported to C# (fixes #468)** — an ASP.NET Core
+  state-changing action (`[HttpPost]` / `[HttpPut]` / `[HttpPatch]` /
+  `[HttpDelete]`) or minimal-API `MapPost` / `MapPut` / `MapPatch` /
+  `MapDelete` handler with no antiforgery defence anywhere in the
+  file now fires CSRF001 (medium), mirroring the other branches.
+  `[ValidateAntiForgeryToken]`, a globally registered
+  `AutoValidateAntiforgeryToken` filter, or manual `IAntiforgery`
+  validation silences it; `[HttpGet]` / `MapGet` alone stay silent
+  and `[IgnoreAntiforgeryToken]` still fires. C# fixtures extended
+  and covered by selftest; `scan --rules` lists CSRF001 with `cs`;
+  `CACHE_VERSION` 53.
+
 - **BIND001 ported to C# (fixes #695)** — Kestrel / socket binds to all interfaces now fire BIND001 (medium, CWE-200): `UseUrls("http://0.0.0.0:5000")` and `Urls.Add("http://0.0.0.0:5000")` (including the `http://*:5000` wildcard), `ConfigureKestrel(o => o.ListenAnyIP(5000))` / `Listen(IPAddress.Any, ...)`, and `new TcpListener(IPAddress.Any, port)` / `new IPEndPoint(IPAddress.Any, port)`. `127.0.0.1`, `IPAddress.Loopback` and `ListenLocalhost` stay silent. C# fixtures extended and covered by selftest; `scan --rules` lists BIND001 with `js,py,go,php,rb,rs,cs`; `CACHE_VERSION` 50.
 
 - **CRY007 ported to Rust (fixes #699)** — `bcrypt::hash(pw, <n>)` and `bcrypt::hash_with_result(pw, <n>)` with a numeric cost below 10 now fire CRY007 (high at cost <= 4, medium at 5-9, CWE-916), matching the existing C#/Go branches. `bcrypt::hash(pw, 12)`, `bcrypt::DEFAULT_COST`, a variable cost and the boundary cost of 10 stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists CRY007 with `js,py,cs,php,go,rs`; `CACHE_VERSION` 51.

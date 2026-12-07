@@ -371,7 +371,7 @@ EXPECTED = {
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "CSRF001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007"},
@@ -397,7 +397,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-07 against current main (364 of 377 supported pairs).
+# 2026-12-07 against current main (365 of 378 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -442,7 +442,7 @@ PINNED_MATRIX = {
     ("CRY006", "go"), ("CRY006", "js"), ("CRY006", "php"), ("CRY006", "py"),
     ("CRY006", "rb"), ("CRY006", "rs"), ("CRY007", "cs"), ("CRY007", "go"), ("CRY007", "js"),
     ("CRY007", "php"), ("CRY007", "py"), ("CRY007", "rs"), ("CSRF001", "go"), ("CSRF001", "js"),
-    ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),
+    ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "cs"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),
     ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
     ("DISP001", "php"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
@@ -3193,6 +3193,62 @@ class TestFixtures(unittest.TestCase):
                 self.assertEqual(fired, set(),
                                  "hash_equals session-token control "
                                  "should stay silent")
+
+    def test_csrf001_cs(self):
+        """Issue #468: CSRF001 C# port — a bare [HttpPost] action (or a
+        minimal-API MapPost handler) with no antiforgery marker fires
+        once, at the state-changing line; [ValidateAntiForgeryToken]
+        and a global AutoValidateAntiforgeryToken registration stay
+        silent, [HttpGet]/MapGet alone stay silent, and
+        [IgnoreAntiforgeryToken] (an explicit opt-out) still fires."""
+        controller = (
+            "using Microsoft.AspNetCore.Mvc;\n\n"
+            "public class ProfileController : Controller\n{\n"
+            "    [HttpPost]\n"
+            "    public IActionResult Save(string name)\n"
+            "    {\n        return Ok();\n    }\n}\n")
+        minimal = (
+            "var builder = WebApplication.CreateBuilder(args);\n"
+            "var app = builder.Build();\n"
+            "app.MapPost(\"/save\", () => \"saved\");\n")
+        cases = [
+            (controller, "[HttpPost]"),
+            (minimal, "app.MapPost"),
+            # [IgnoreAntiforgeryToken] opts out — still fires
+            (controller.replace("[HttpPost]",
+                                "[HttpPost]\n    [IgnoreAntiforgeryToken]"),
+             "[HttpPost]"),
+            # validated action stays silent
+            (controller.replace(
+                "[HttpPost]", "[HttpPost]\n    [ValidateAntiForgeryToken]"),
+             None),
+            # global AutoValidateAntiforgeryToken filter stays silent
+            ("builder.Services.AddControllersWithViews(o => "
+             "o.Filters.Add(new AutoValidateAntiforgeryTokenAttribute()));\n"
+             + controller, None),
+            # safe methods alone stay silent
+            (controller.replace("[HttpPost]", "[HttpGet]"), None),
+            (minimal.replace("MapPost", "MapGet"), None),
+        ]
+        for source, want in cases:
+            findings = self._scan_source(source, ".cs")
+            hits = [f for f in findings if f["rule_id"] == "CSRF001"]
+            if want is None:
+                self.assertEqual(
+                    hits, [],
+                    "CSRF001 must stay silent, got "
+                    f"{[(f['rule_id'], f['line']) for f in hits]}:\n{source}")
+            else:
+                self.assertEqual(
+                    len(hits), 1,
+                    "CSRF001 must fire exactly once, got "
+                    f"{[(f['rule_id'], f['line']) for f in hits]}:\n{source}")
+                self.assertEqual(hits[0]["severity"], "medium")
+                hit_line = source.splitlines()[hits[0]["line"] - 1]
+                self.assertIn(
+                    want, hit_line,
+                    "CSRF001 hit the wrong line "
+                    f"(want {want!r} on {hit_line!r}):\n{source}")
 
     def test_auth001_php(self):
         """Issue #164: AUTH001 PHP port — Laravel ``Route::`` routes and
@@ -10766,13 +10822,15 @@ class TestCache(unittest.TestCase):
         when SSRF001 was ported to C# and Rust (issue #476), and to 49
         when TIMEOUT001 was ported to Rust (issue #692), and to 50 when
         BIND001 was ported to C# (issue #695), and to 51 when
-        CRY007 was ported to Rust (issue #699), and to 52 when
-        LOG001 was ported to C# (issue #590); the version-3
+        CRY007 was ported to Rust (issue #699), to 52 when
+        LOG001 was ported to C# (issue #590), and to 53 when
+        CSRF001 was ported to C# (issue #468); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 52,
-                         "CACHE_VERSION must be 52 after the LOG001 C# port "
+        self.assertEqual(loophalt.CACHE_VERSION, 53,
+                         "CACHE_VERSION must be 53 after the CSRF001 C# port "
+                         "(issue #468) landed on top of the LOG001 C# port "
                          "(issue #590) landed on top of the CRY007 Rust "
                          "port (issue #699) landed on top of the BIND001 C# "
                          "port (issue #695) landed on top of the TIMEOUT001 Rust "
