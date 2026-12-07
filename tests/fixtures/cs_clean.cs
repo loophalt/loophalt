@@ -9,6 +9,7 @@ using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Web;
 using Microsoft.IdentityModel.Tokens;
@@ -250,4 +251,11 @@ public XmlDocument ParseHardenedXml(string userXml)
     doc.XmlResolver = null;
     doc.LoadXml(userXml);
     return doc;
+}
+
+public bool CheckFixedPattern(string userInput)
+{
+    var fixedRx = new Regex("^abc$"); // REDOS002-safe (literal)
+    var escapedRx = new Regex(Regex.Escape(userInput)); // REDOS002-safe (escaped)
+    return fixedRx.IsMatch(userInput);
 }

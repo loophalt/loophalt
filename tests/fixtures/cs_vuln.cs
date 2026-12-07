@@ -11,6 +11,7 @@ using System.Net.Http;
 using System.Runtime.Serialization.Formatters.Binary;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -267,4 +268,15 @@ public XmlDocument ParseUnsafeXml(string userXml)
     var doc = new XmlDocument();
     doc.LoadXml(userXml); // XXE001
     return doc;
+}
+
+// Issue #708: new Regex() built from user input
+public bool CheckUserPattern(HttpRequest Request, string text)
+{
+    var userPattern = Request.Query["pattern"]; // tainted
+    var rx = new Regex(userPattern); // REDOS002 (tainted var)
+    var rx2 = new Regex(Request.Query["pattern"]); // REDOS002 (direct source)
+    var rx3 = new Regex($"^{userPattern}$"); // REDOS002 (interpolation)
+    var rx4 = new Regex("^" + userPattern + "$"); // REDOS002 (concat)
+    return rx.IsMatch(text);
 }

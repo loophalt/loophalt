@@ -371,7 +371,7 @@ EXPECTED = {
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "REDOS002"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007"},
@@ -397,7 +397,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-07 against current main (365 of 378 supported pairs).
+# 2026-12-07 against current main (366 of 379 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -470,7 +470,7 @@ PINNED_MATRIX = {
     ("REDIR001", "js"), ("REDIR001", "php"), ("REDIR001", "py"), ("REDIR001", "rb"),
     ("REDIR002", "js"), ("REDOS001", "go"), ("REDOS001", "js"), ("REDOS001", "php"),
     ("REDOS001", "py"), ("REDOS001", "rb"), ("REDOS001", "rs"), ("REDOS002", "go"),
-    ("REDOS002", "js"), ("REDOS002", "php"), ("REDOS002", "py"), ("REDOS002", "rb"), ("SEC001", "cs"),
+    ("REDOS002", "js"), ("REDOS002", "php"), ("REDOS002", "py"), ("REDOS002", "rb"), ("REDOS002", "cs"), ("SEC001", "cs"),
     ("SEC001", "go"), ("SEC001", "js"), ("SEC001", "php"), ("SEC001", "py"),
     ("SEC001", "rb"), ("SEC001", "rs"), ("SEC002", "cs"), ("SEC002", "go"),
     ("SEC002", "js"), ("SEC002", "php"), ("SEC002", "py"), ("SEC002", "rb"),
@@ -1072,6 +1072,49 @@ class TestFixtures(unittest.TestCase):
                        if f["rule_id"] == "REDOS002"}
         self.assertEqual(redos_lines, {2, 3, 4, 5, 6},
                          "only user-built Regexp.new/compile calls fire")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "REDOS002"}, {"high"})
+
+    def test_cs_redos002_each_vulnerable_call(self):
+        _code, findings = scan(os.path.join(FIX, "cs_vuln.cs"))
+        redos_lines = {f["line"] for f in findings
+                       if f["rule_id"] == "REDOS002"}
+        with open(os.path.join(FIX, "cs_vuln.cs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// REDOS002" in line
+        }
+        self.assertTrue(expected_lines.issubset(redos_lines),
+                        f"REDOS002 missing from fixture lines {sorted(expected_lines - redos_lines)}")
+        self.assertGreaterEqual(len(redos_lines), 4,
+                                "C# REDOS002 checks should catch each risky form")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "REDOS002"}, {"high"})
+
+    def test_cs_redos002(self):
+        """REDOS002 (issue #708): new Regex() built from user input
+        fires (direct source, tainted variable, concatenation, $"..."
+        interpolation) and stays silent on a fixed literal pattern, a
+        Regex.Escape()-wrapped value, a comment, and a sink named
+        inside a string."""
+        code = (
+            "var pat = Request.Query[\"q\"];\n"                    # 1
+            "var rx = new Regex(Request.Query[\"q\"]);\n"           # 2 REDOS002 high
+            "var rx2 = new Regex(pat);\n"                           # 3 REDOS002 high
+            "var rx3 = new Regex(\"prefix\" + Request.Query[\"q\"]);\n"  # 4 REDOS002 high
+            "var rx4 = new Regex($\"prefix{Request.Query[\"q\"]}\");\n"  # 5 REDOS002 high
+            "var rx5 = new Regex(\"^abc$\");\n"                     # 6 silent (literal)
+            "var rx6 = new Regex(Regex.Escape(Request.Query[\"q\"]));\n"  # 7 silent (escaped)
+            "// var rx7 = new Regex(Request.Query[\"q\"]);\n"        # 8 silent (comment)
+            "var s = \"new Regex(Request.Query[\\\"q\\\"])\";\n"     # 9 silent (in string)
+        )
+        findings = self._scan_source(code, ".cs")
+        redos_lines = {f["line"] for f in findings
+                       if f["rule_id"] == "REDOS002"}
+        self.assertEqual(redos_lines, {2, 3, 4, 5},
+                         "only user-built new Regex() calls fire")
         self.assertEqual({f["severity"] for f in findings
                           if f["rule_id"] == "REDOS002"}, {"high"})
 
@@ -10770,12 +10813,14 @@ class TestCache(unittest.TestCase):
         BIND001 was ported to C# (issue #695), and to 51 when
         CRY007 was ported to Rust (issue #699), and to 52 when
         LOG001 was ported to C# (issue #590), and to 53 when
-        TLS002 was ported to C# (issue #701); the version-3
+        TLS002 was ported to C# (issue #701), and to 54 when
+        REDOS002 was ported to C# (issue #708); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 53,
-                         "CACHE_VERSION must be 53 after the TLS002 C# "
+        self.assertEqual(loophalt.CACHE_VERSION, 54,
+                         "CACHE_VERSION must be 54 after the REDOS002 C# "
+                         "port (issue #708) landed on top of the TLS002 C# "
                          "port (issue #701) landed on top of the LOG001 C# port "
                          "(issue #590) landed on top of the CRY007 Rust "
                          "port (issue #699) landed on top of the BIND001 C# "

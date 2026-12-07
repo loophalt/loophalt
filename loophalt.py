@@ -167,7 +167,7 @@ VERSION = "1.4.0"
 # calls writing a password/token/secret to the log are now reported.
 # v53: TLS002 now checks C# files (issue #701), so previously silent
 # SslProtocols / SecurityProtocolType pins of TLS 1.0/1.1 are now reported.
-CACHE_VERSION = 53
+CACHE_VERSION = 54
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -10565,7 +10565,7 @@ _REDOS_PY_FUNCS = r"\bre\.(compile|match|search|fullmatch|findall|sub)"
 
 
 def rule_REDOS002(ctx):
-    """new RegExp() constructed from user input (JS/TS); re.compile() etc. (Python); regexp.Compile/MustCompile (Go); preg_*() (PHP); Regexp.new/compile (Ruby)."""
+    """new RegExp() constructed from user input (JS/TS); re.compile() etc. (Python); regexp.Compile/MustCompile (Go); preg_*() (PHP); Regexp.new/compile (Ruby); new Regex() (C#)."""
     out = []
     if ctx.lang == "py":
         for i, line in enumerate(ctx.lines, 1):
@@ -10756,6 +10756,53 @@ def rule_REDOS002(ctx):
                 "Regexp.compile().",
                 taint=_taint_note(taint_var, taint_src,
                                  f"Regexp.{m.group(1)}()")))
+        return out
+    if ctx.lang == "cs":
+        # new Regex(...) built from user input (issue #708): mirror
+        # the Go branch — a literal pattern is clean, and
+        # Regex.Escape() is the safe idiom (the C# analogue of
+        # re.escape()).
+        for i, line in enumerate(ctx.lines, 1):
+            code = _code_line(line, "cs")
+            m = re.search(r"\bnew\s+Regex\s*\(", code)
+            if not m:
+                continue
+            args = call_args(code, r"\bnew\s+Regex")
+            if args is None:
+                continue
+            first = _first_arg(args)
+            if first is None:
+                continue
+            f = first.strip()
+            if not f:
+                continue
+            if re.search(r"\bRegex\.Escape\s*\(", f):
+                continue  # Regex.Escape()-wrapped: the safe idiom
+            # C# interpolated strings ($"...{...}...") are dynamic
+            # even though is_single_string_literal() sees one literal
+            # (same idiom as rule_XPATH001's cs branch).
+            cs_interp = _cs_interp_present(f)
+            if not cs_interp and is_single_string_literal(f):
+                continue
+            taint_var, taint_src = ctx.flow(f, i)
+            dynamic = (
+                taint_var is not None or taint_src is not None
+                or cs_interp
+                or re.search(r'"\s*\+\s*|\+\s*"', f) is not None
+                or "string.Format(" in f or "String.Format(" in f
+                or f in ctx.formatted_at(i)
+            )
+            if not dynamic:
+                continue
+            out.append(ctx.hit(
+                "REDOS002", "high", "RegExp built from user input", i,
+                "Building a regular expression out of request data hands the "
+                "attacker control of a program that runs against server-side "
+                "strings: a crafted pattern can cause catastrophic backtracking "
+                "(ReDoS) or match far more than intended.",
+                "Validate the input against an allowlist, or escape it with "
+                "Regex.Escape() before passing it to new Regex().",
+                taint=_taint_note(taint_var, taint_src, "new Regex()")))
         return out
     for i, line in enumerate(ctx.lines, 1):
         m = re.search(r"\bnew\s+RegExp\s*\(", line)
@@ -15518,7 +15565,7 @@ RULES = [
     ("CSRF002", ("rb",), rule_CSRF002),
     ("UPL001", ("js", "py", "php", "go", "rb", "cs"), rule_UPL001),
     ("REDOS001", ("js", "py", "go", "php", "rb", "rs"), rule_REDOS001),
-    ("REDOS002", ("js", "py", "go", "php", "rb"), rule_REDOS002),
+    ("REDOS002", ("js", "py", "go", "php", "rb", "cs"), rule_REDOS002),
     ("JWT002", ("js", "py", "php", "go", "rb", "rs", "cs"), rule_JWT002),
     ("TLS002", ("js", "py", "go", "php", "rb", "cs"), rule_TLS002),
     ("CRY005", ("js", "py", "php", "go", "cs"), rule_CRY005),
