@@ -6,6 +6,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **XXE001 ported to Ruby (fixes #292)** — Nokogiri parses that enable
+  entity expansion now fire XXE001 (high): `NOENT` / `DTDLOAD` parse
+  options (constant, combined bitmask, `{ |config| config.noent }` and
+  `do |config| config.dtdload end` blocks, and multi-line calls), and
+  `REXML::Document.new` on untrusted input (direct source, tainted
+  variable, interpolation, multi-line). A bare `Nokogiri::XML(xml)`
+  stays silent — Nokogiri's defaults do not expand external entities —
+  as do `NONET` / `STRICT` options, a `noblanks` block, REXML on a
+  fixed literal or an untainted variable, and sink-shaped text in
+  comments or strings. Ruby fixtures extended and covered by selftest;
+  `scan --rules` lists XXE001 with `rb`; `CACHE_VERSION` 54.
+
 - **TLS002 ported to C# (fixes #701)** — `ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls / Tls11`, `SslClientAuthenticationOptions.EnabledSslProtocols = SslProtocols.Tls / Tls10 / Tls11` and `HttpClientHandler.SslProtocols = SslProtocols.Tls10 / Tls11` now fire TLS002 (medium, CWE-327). `SecurityProtocolType.Tls12` and `SslProtocols.Tls12 | SslProtocols.Tls13` stay silent, and `--fix-dry` suggests the TLS 1.2 pin. C# fixtures extended and covered by selftest; `scan --rules` lists TLS002 with `js,py,go,php,rb,cs`; `CACHE_VERSION` 53.
 
 - **BIND001 ported to C# (fixes #695)** — Kestrel / socket binds to all interfaces now fire BIND001 (medium, CWE-200): `UseUrls("http://0.0.0.0:5000")` and `Urls.Add("http://0.0.0.0:5000")` (including the `http://*:5000` wildcard), `ConfigureKestrel(o => o.ListenAnyIP(5000))` / `Listen(IPAddress.Any, ...)`, and `new TcpListener(IPAddress.Any, port)` / `new IPEndPoint(IPAddress.Any, port)`. `127.0.0.1`, `IPAddress.Loopback` and `ListenLocalhost` stay silent. C# fixtures extended and covered by selftest; `scan --rules` lists BIND001 with `js,py,go,php,rb,rs,cs`; `CACHE_VERSION` 50.

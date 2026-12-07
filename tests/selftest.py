@@ -367,7 +367,7 @@ EXPECTED = {
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005", "HDR002"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
-                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001"},
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "XXE001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
@@ -495,7 +495,7 @@ PINNED_MATRIX = {
     ("UPL001", "php"), ("UPL001", "py"), ("UPL001", "rb"), ("XPATH001", "js"), ("XPATH001", "php"),
     ("XPATH001", "py"), ("XPATH001", "rb"), ("XSS001", "js"), ("XSS002", "js"), ("XSS003", "js"),
     ("XSS004", "php"), ("XSS005", "go"), ("XSS005", "js"), ("XSS006", "py"),
-    ("XSS007", "rb"), ("XSS008", "cs"), ("XXE001", "php"), ("XXE001", "py"), ("XXE002", "js"),
+    ("XSS007", "rb"), ("XSS008", "cs"), ("XXE001", "php"), ("XXE001", "py"), ("XXE001", "rb"), ("XXE002", "js"),
     ("ZIP001", "go"), ("ZIP001", "js"), ("ZIP001", "php"), ("ZIP001", "py"),
     ("ZIP001", "rb"),
     ("JWT002", "rs"),
@@ -1133,6 +1133,65 @@ class TestFixtures(unittest.TestCase):
                          "only the tainted filename must fire")
         self.assertEqual({f["line"] for f in findings}, path_lines,
                          "the snippet must produce no other findings")
+
+    def test_ruby_xxe001(self):
+        """XXE001 (issue #292): Ruby Nokogiri parses fire only with an
+        explicit entity-expansion opt-in (NOENT / DTDLOAD, single-line,
+        block or multi-line), and REXML::Document.new fires only on
+        untrusted input; a bare parse, NONET / STRICT options, a
+        noblanks block, REXML on a literal or an untainted variable,
+        and sink-shaped text in comments or strings stay silent."""
+        code = (
+            "xml = params[:xml]\n"                                # 1
+            "Nokogiri::XML(xml, nil, nil, Nokogiri::XML::ParseOptions::NOENT)\n"  # 2 XXE001 high
+            "Nokogiri::XML::Document.parse(xml, nil, nil, Nokogiri::XML::ParseOptions::DTDLOAD)\n"  # 3 XXE001 high
+            "Nokogiri::XML(xml) { |c| c.noent }\n"                # 4 XXE001 high
+            "Nokogiri::XML(xml, nil, nil, Nokogiri::XML::ParseOptions::NOENT | Nokogiri::XML::ParseOptions::DTDLOAD)\n"  # 5 XXE001 high
+            "Nokogiri::XML(xml) do |c|\n"                         # 6 XXE001 high
+            "  c.dtdload\n"                                       # 7
+            "end\n"                                               # 8
+            "REXML::Document.new(params[:xml])\n"                 # 9 XXE001 high
+            "REXML::Document.new(xml)\n"                          # 10 XXE001 high
+            "REXML::Document.new(\"<root>#{params[:x]}</root>\")\n"  # 11 XXE001 high
+            "Nokogiri::XML(xml)\n"                                # 12 silent (defaults)
+            "Nokogiri::XML(xml, nil, nil, Nokogiri::XML::ParseOptions::NONET)\n"  # 13 silent (NONET)
+            "Nokogiri::XML(xml, nil, nil, Nokogiri::XML::ParseOptions::STRICT)\n"  # 14 silent (STRICT)
+            "Nokogiri::XML(xml) { |c| c.noblanks }\n"            # 15 silent (noblanks)
+            "REXML::Document.new(\"<root/>\")\n"                   # 16 silent (literal)
+            "REXML::Document.new(xml_data)\n"                     # 17 silent (untainted)
+            "# Nokogiri::XML(xml, nil, nil, Nokogiri::XML::ParseOptions::NOENT)\n"  # 18 silent (comment)
+            "example = \"Nokogiri::XML(xml, nil, nil, Nokogiri::XML::ParseOptions::NOENT)\"\n"  # 19 silent (in string)
+            "REXML::Document.new(\n"                             # 20 XXE001 high
+            "  params[:xml]\n"                                    # 21
+            ")\n"                                                 # 22
+            "Nokogiri::XML(\n"                                   # 23 XXE001 high
+            "  xml, nil, nil, Nokogiri::XML::ParseOptions::DTDLOAD\n"  # 24
+            ")\n"                                                 # 25
+        )
+        findings = self._scan_source(code, ".rb")
+        xxe_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "XXE001"}
+        self.assertEqual(xxe_lines, {2, 3, 4, 5, 6, 9, 10, 11, 20, 23},
+                         "only opt-in Nokogiri parses and untrusted REXML fire")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "XXE001"}, {"high"})
+        self.assertEqual({f["line"] for f in findings}, xxe_lines,
+                         "the snippet must produce no other findings")
+        # Each XXE001-marked line in the Ruby vulnerable fixture must
+        # fire on its own line.
+        _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
+        fixture_lines = {f["line"] for f in findings
+                         if f["rule_id"] == "XXE001"}
+        with open(os.path.join(FIX, "ruby_vuln.rb"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "# XXE001" in line
+        }
+        self.assertTrue(expected_lines.issubset(fixture_lines),
+                        f"XXE001 missing from fixture lines {sorted(expected_lines - fixture_lines)}")
+        self.assertGreaterEqual(len(fixture_lines), 10,
+                                "Ruby XXE001 checks should catch each risky form")
 
     def test_ruby_jwt002_interpolation_and_command_calls(self):
         code = (
@@ -10770,13 +10829,15 @@ class TestCache(unittest.TestCase):
         BIND001 was ported to C# (issue #695), and to 51 when
         CRY007 was ported to Rust (issue #699), and to 52 when
         LOG001 was ported to C# (issue #590), and to 53 when
-        TLS002 was ported to C# (issue #701); the version-3
+        TLS002 was ported to C# (issue #701), and to 54 when
+        XXE001 was ported to Ruby (issue #292); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 53,
-                         "CACHE_VERSION must be 53 after the TLS002 C# "
-                         "port (issue #701) landed on top of the LOG001 C# port "
+        self.assertEqual(loophalt.CACHE_VERSION, 54,
+                         "CACHE_VERSION must be 54 after the XXE001 Ruby "
+                         "port (issue #292) landed on top of the TLS002 C# "
+                         "port (issue #701), the LOG001 C# port "
                          "(issue #590) landed on top of the CRY007 Rust "
                          "port (issue #699) landed on top of the BIND001 C# "
                          "port (issue #695) landed on top of the TIMEOUT001 Rust "

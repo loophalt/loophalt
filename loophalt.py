@@ -167,7 +167,8 @@ VERSION = "1.4.0"
 # calls writing a password/token/secret to the log are now reported.
 # v53: TLS002 now checks C# files (issue #701), so previously silent
 # SslProtocols / SecurityProtocolType pins of TLS 1.0/1.1 are now reported.
-CACHE_VERSION = 53
+# v54: XXE001 was ported to Ruby (issue #292).
+CACHE_VERSION = 54
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -9453,6 +9454,24 @@ def rule_NOSQL001(ctx):
 # XXE — XML external entity
 # ---------------------------------------------------------------------------
 
+# Ruby Nokogiri parse calls: Nokogiri::XML(...), Nokogiri::HTML(...),
+# Nokogiri::XML::Document.parse(...) and friends (issue #292).
+_XXE001_RB_NOKOGIRI = re.compile(
+    r"Nokogiri::(?:XML|HTML\d*)(?:::Document)?\s*"
+    r"(?:\.\s*(?:parse|new))?\s*\(")
+# Explicit entity-expansion opt-ins for a Nokogiri parse: the NOENT /
+# DTDLOAD parse-option constants, their hash forms, the block-config
+# calls (config.noent / config.dtdload), and NONET switched off. A bare
+# NONET (network access forbidden) is hardening, not an opt-in, so it
+# is deliberately not listed.
+_XXE001_RB_OPTIN = re.compile(
+    r"\b(?:NOENT|DTDLOAD)\b"
+    r"|\bnoent\s*:\s*true\b|\bdtdload\s*:\s*true\b"
+    r"|\.\s*(?:noent|dtdload)\b"
+    r"|\bnonet\s*:\s*false\b|\.\s*nonet\s*=\s*false"
+    r"|~\s*(?:Nokogiri::XML::ParseOptions::)?NONET\b")
+
+
 def rule_XXE001(ctx):
     """XML parsing with external entities enabled / not hardened."""
     out = []
@@ -9600,6 +9619,60 @@ def rule_XXE001(ctx):
                         "XDocument allows external entity expansion (XXE).",
                         "Use DtdProcessing.Prohibit and XmlResolver = null "
                         "on XmlReaderSettings."))
+    elif ctx.lang == "rb":
+        # Ruby (issue #292): Nokogiri does not expand external entities
+        # by default, so a bare Nokogiri::XML(xml) stays silent — only
+        # an explicit opt-in (NOENT / DTDLOAD, or NONET switched off)
+        # fires, and REXML::Document.new on untrusted input fires.
+        # Work on comment- and literal-stripped lines (the PATH001 /
+        # ERR001 pattern) so a commented-out parse or a quoted example
+        # stays silent, while live #{...} interpolation is kept.
+        stripped = [_rb_strip_literals(_code_line(l, "rb"))
+                    for l in ctx.lines]
+        for i, line in enumerate(stripped, 1):
+            if _XXE001_RB_NOKOGIRI.search(line):
+                # Options may sit on later lines: a multi-line call, or
+                # a do/end block (config.noent / config.dtdload).
+                window = [line]
+                depth = line.count("(") - line.count(")")
+                in_block = bool(
+                    re.search(r"\bdo\s*\|[^|]*\|\s*$", line))
+                k = i
+                while k < len(stripped) and (depth > 0 or in_block) \
+                        and k - i < 10:
+                    nxt = stripped[k]
+                    window.append(nxt)
+                    depth += nxt.count("(") - nxt.count(")")
+                    if re.search(r"^\s*end\b", nxt):
+                        in_block = False
+                    k += 1
+                if _XXE001_RB_OPTIN.search("\n".join(window)):
+                    out.append(ctx.hit(
+                        "XXE001", "high",
+                        "Nokogiri parsing with entity expansion enabled", i,
+                        "NOENT / DTDLOAD switch entity expansion on — a "
+                        "crafted document can then read local files "
+                        "(file:///etc/passwd) or hit internal services "
+                        "(XXE / SSRF). Nokogiri's defaults do not expand "
+                        "external entities.",
+                        "Drop the NOENT / DTDLOAD option (keep NONET on) "
+                        "or parse with a parser that never resolves "
+                        "external entities."))
+            for args in _iter_call_args(
+                    stripped, i, re.escape("REXML::Document.new")):
+                taint_var, taint_src = ctx.flow(args, i)
+                if taint_var or taint_src:
+                    out.append(ctx.hit(
+                        "XXE001", "high",
+                        "REXML parsing untrusted XML", i,
+                        "REXML parses DTDs on untrusted input — a crafted "
+                        "document can expand external entities to read "
+                        "local files or hit internal services (XXE / "
+                        "SSRF).",
+                        "Parse only validated or trusted XML, or strip "
+                        "the DTD before parsing.",
+                        taint=_taint_note(taint_var, taint_src,
+                                          "REXML::Document.new()")))
     return out
 
 
@@ -15511,7 +15584,7 @@ RULES = [
     ("PROTO001", ("js",), rule_PROTO001),
     ("DESER001", ("js", "py", "php"), rule_DESER001),
     ("NOSQL001", ("js", "py", "php", "go", "cs", "rs"), rule_NOSQL001),
-    ("XXE001", ("py", "php", "cs"), rule_XXE001),
+    ("XXE001", ("py", "php", "rb", "cs"), rule_XXE001),
     ("REDIR001", ("js", "py", "go", "php", "rb", "cs"), rule_REDIR001),
     ("ZIP001", ("js", "py", "php", "go", "rb"), rule_ZIP001),
     ("CSRF001", ("js", "py", "go", "php"), rule_CSRF001),
