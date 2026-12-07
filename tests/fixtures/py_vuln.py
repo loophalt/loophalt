@@ -419,3 +419,25 @@ req_args = request.args
 aliased = req_args.get("x")
 open(aliased)  # PATH001
 
+
+# --- Issue #359: DISP001 ported to Python (getattr / setattr with a user-controlled attribute name) ---
+def dispatch_method(request):
+    method = request.args.get("method")
+    return getattr(obj, method)()  # DISP001
+
+def set_user_attr(request):
+    setattr(obj, request.args.get("attr"), value)  # DISP001
+
+def dispatch_dynamic(request):
+    return getattr(obj, "del_" + request.args.get("suffix"))()  # DISP001
+
+def dispatch_fstring(request):
+    return getattr(obj, f"run_{request.args.get('suffix')}")()  # DISP001
+
+def get_attribute_dynamic(request):
+    name = request.args.get("name")
+    return obj.__getattribute__(name)  # DISP001
+
+def fetch_attr(request):
+    getter = operator.attrgetter(request.args.get("attr"))  # DISP001
+    return getter(obj)
