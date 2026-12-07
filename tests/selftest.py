@@ -367,7 +367,7 @@ EXPECTED = {
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005", "HDR002"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
-                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001"},
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "SEC007"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
@@ -397,7 +397,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-07 against current main (364 of 377 supported pairs).
+# 2026-12-07 against current main (365 of 378 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -481,7 +481,7 @@ PINNED_MATRIX = {
     ("SEC005", "py"), ("SEC005", "rb"), ("SEC005", "rs"),
     ("SEC006", "cs"), ("SEC006", "go"), ("SEC006", "js"), ("SEC006", "php"),
     ("SEC006", "py"), ("SEC006", "rb"), ("SEC006", "rs"),
-    ("SEC007", "js"), ("SEC007", "py"),
+    ("SEC007", "js"), ("SEC007", "py"), ("SEC007", "rb"),
     ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
     ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSH001", "py"),
     ("SSRF001", "go"), ("SSRF001", "js"), ("SSRF001", "php"), ("SSRF001", "py"),
@@ -6662,7 +6662,8 @@ class TestFixtures(unittest.TestCase):
         fires — the variable, taint and literal shapes — while the
         same credential in an Authorization header, a non-sensitive
         query parameter or a POST body stays silent. The message
-        names the query parameter found."""
+        names the query parameter found. Ruby sinks (fixes #719):
+        Net::HTTP.get, URI.open, HTTParty, RestClient and Faraday."""
         sys.path.insert(0, ROOT)
         import loophalt
         cases = {
@@ -6685,6 +6686,16 @@ class TestFixtures(unittest.TestCase):
                     "fetch(\"https://api.example.com/data?password=hunter2\");\n",
                     {("SEC007", 3, "medium"), ("SEC007", 5, "medium"),
                      ("SEC007", 6, "medium"), ("SEC007", 7, "medium")}),
+            ".rb": ("key = params[:key]\n"
+                    "Net::HTTP.get(URI(\"https://api.example.com/x?api_key=#{key}\"))\n"
+                    "url = \"https://api.example.com/x?token=\" + token\n"
+                    "HTTParty.get(url)\n"
+                    "RestClient.get(\"https://api.example.com/x?password=hunter2\")\n"
+                    "Faraday.get(\"https://api.example.com/x?secret=\" + secret)\n"
+                    "URI.open(\"https://api.example.com/x?api_key=abc123\")\n",
+                    {("SEC007", 2, "medium"), ("SEC007", 4, "medium"),
+                     ("SEC007", 5, "medium"), ("SEC007", 6, "medium"),
+                     ("SEC007", 7, "medium")}),
         }
         for suffix, (src, expected) in cases.items():
             with tempfile.NamedTemporaryFile(
@@ -6726,6 +6737,10 @@ class TestFixtures(unittest.TestCase):
                     "fetch(\"https://api.example.com/data\", { headers: authHeaders });\n"
                     "fetch(\"https://api.example.com/data?page=2\");\n"
                     "fetch(\"https://api.example.com/data\", { method: \"POST\", body: JSON.stringify({ password: pw }) });\n"),
+            ".rb": ("Net::HTTP.get(URI(\"https://api.example.com/x?page=2\"))\n"
+                    "HTTParty.get(\"https://api.example.com/x\", headers: { \"Authorization\" => \"Bearer abc123\" }, timeout: 10)\n"
+                    "RestClient.get(\"https://api.example.com/x\")\n"
+                    "Faraday.get(\"https://api.example.com/x?format=json\")\n"),
         }
         for suffix, src in clean.items():
             with tempfile.NamedTemporaryFile(
@@ -10767,12 +10782,14 @@ class TestCache(unittest.TestCase):
         when TIMEOUT001 was ported to Rust (issue #692), and to 50 when
         BIND001 was ported to C# (issue #695), and to 51 when
         CRY007 was ported to Rust (issue #699), and to 52 when
-        LOG001 was ported to C# (issue #590); the version-3
+        LOG001 was ported to C# (issue #590), and to 53 when
+        SEC007 was ported to Ruby (issue #719); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 52,
-                         "CACHE_VERSION must be 52 after the LOG001 C# port "
+        self.assertEqual(loophalt.CACHE_VERSION, 53,
+                         "CACHE_VERSION must be 53 after the SEC007 Ruby port "
+                         "(issue #719) landed on top of the LOG001 C# port "
                          "(issue #590) landed on top of the CRY007 Rust "
                          "port (issue #699) landed on top of the BIND001 C# "
                          "port (issue #695) landed on top of the TIMEOUT001 Rust "
