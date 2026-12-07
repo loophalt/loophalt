@@ -6,6 +6,24 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **SEC007 ported to Go (fixes #717)** — a credential in a URL query
+  string now fires SEC007 (medium, CWE-598) in Go files:
+  `http.Get` / `http.Post` / `http.PostForm` / `http.Head`,
+  `http.NewRequest(method, url, ...)` and
+  `http.NewRequestWithContext(ctx, method, url, ...)` (URL argument
+  second / third), plus `client.Get` / `client.Post` / `client.Do`
+  on an http.Client (gated on the `net/http` import, like SSRF001).
+  A URL built in a variable (`url := "...?api_key=" + key;
+  http.Get(url)`), a `req.URL.RawQuery = "api_key=" + key`
+  assignment picked up at `client.Do(req)`, and the existing
+  sensitive-parameter set all fire; `client.Do(req)` does not
+  duplicate the finding already reported at the `NewRequest` line
+  that built the request. An Authorization header, a non-sensitive
+  query parameter, a credential in a POST body and a sink named
+  only in a comment stay silent. Go fixtures extended and covered
+  by selftest; `scan --rules` lists SEC007 with `py,js,go`;
+  `CACHE_VERSION` 53.
+
 - **BIND001 ported to C# (fixes #695)** — Kestrel / socket binds to all interfaces now fire BIND001 (medium, CWE-200): `UseUrls("http://0.0.0.0:5000")` and `Urls.Add("http://0.0.0.0:5000")` (including the `http://*:5000` wildcard), `ConfigureKestrel(o => o.ListenAnyIP(5000))` / `Listen(IPAddress.Any, ...)`, and `new TcpListener(IPAddress.Any, port)` / `new IPEndPoint(IPAddress.Any, port)`. `127.0.0.1`, `IPAddress.Loopback` and `ListenLocalhost` stay silent. C# fixtures extended and covered by selftest; `scan --rules` lists BIND001 with `js,py,go,php,rb,rs,cs`; `CACHE_VERSION` 50.
 
 - **CRY007 ported to Rust (fixes #699)** — `bcrypt::hash(pw, <n>)` and `bcrypt::hash_with_result(pw, <n>)` with a numeric cost below 10 now fire CRY007 (high at cost <= 4, medium at 5-9, CWE-916), matching the existing C#/Go branches. `bcrypt::hash(pw, 12)`, `bcrypt::DEFAULT_COST`, a variable cost and the boundary cost of 10 stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists CRY007 with `js,py,cs,php,go,rs`; `CACHE_VERSION` 51.

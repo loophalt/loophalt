@@ -165,7 +165,10 @@ VERSION = "1.4.0"
 # bcrypt::hash() calls with a low cost are now reported.
 # v52: LOG001 now checks C# files (issue #590), so ILogger / Serilog
 # calls writing a password/token/secret to the log are now reported.
-CACHE_VERSION = 52
+# v53: SEC007 now checks Go files (issue #717), so credentials in the
+# query string of http.Get / http.NewRequest / client calls are now
+# reported and caches need rescanning.
+CACHE_VERSION = 53
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -14127,23 +14130,36 @@ def rule_SEC006(ctx):
 # (CWE-598). The name set is _LOG_SENSITIVE plus the SEC001 key/token
 # variants, anchored to a `?`/`&` and a `=` so `?page=` / `?q=` stay
 # silent.
-_SEC007_PARAM = re.compile(  # loophalt: skip=SEC005
-    r"(?i)[?&](password|passwd|pwd|token|secret|api[_-]?key|apikey|"
+_SEC007_PARAM_NAMES = (
+    r"(password|passwd|pwd|token|secret|api[_-]?key|apikey|"
     r"api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?key|"
-    r"client[_-]?secret|authorization|credential|private[_-]?key)=")
+    r"client[_-]?secret|authorization|credential|private[_-]?key)")
+_SEC007_PARAM = re.compile(  # loophalt: skip=SEC005
+    r"(?i)[?&]" + _SEC007_PARAM_NAMES + "=")
+# A bare query string assigned to req.URL.RawQuery (Go, issue #717)
+# carries no leading `?`, so the first parameter is anchored to the
+# start of the string / a quote instead.
+_SEC007_PARAM_BARE = re.compile(  # loophalt: skip=SEC005
+    r"(?i)(?:^|[?&\"'])" + _SEC007_PARAM_NAMES + "=")
 
-# Outbound HTTP client calls (the SSRF001 sink shapes, py + js only
-# for the first version — go/php/cs/rb/rs are follow-ups, issue #571).
-# The legacy `request(` shape is left out: its SSRF001 pattern only
-# matches when the URL literal starts with http, which the param
-# check below does not need.
+# Outbound HTTP client calls (the SSRF001 sink shapes; py + js from
+# issue #571, go from issue #717 — php/cs/rb/rs are follow-ups).
+# Each sink carries the index of its URL argument: Go's
+# http.NewRequest(method, url, body) and
+# http.NewRequestWithContext(ctx, method, url, body) put the URL
+# second / third, everything else first. The legacy `request(`
+# shape is left out: its SSRF001 pattern only matches when the URL
+# literal starts with http, which the param check below does not need.
 _SEC007_SINKS = {
-    "py": [r"requests\.(get|post|put|delete|request)\s*\(",
-           r"httpx\.(get|post|put|delete|request|stream)\s*\(",
-           r"urllib\.request\.urlopen\s*\("],
-    "js": [r"(?<![\w.])fetch\s*\(",
-           r"axios\.(get|post|request)\s*\(",
-           r"(?<![\w.])https?\.(get|request)\s*\("],
+    "py": [(r"requests\.(get|post|put|delete|request)\s*\(", 0),
+           (r"httpx\.(get|post|put|delete|request|stream)\s*\(", 0),
+           (r"urllib\.request\.urlopen\s*\(", 0)],
+    "js": [(r"(?<![\w.])fetch\s*\(", 0),
+           (r"axios\.(get|post|request)\s*\(", 0),
+           (r"(?<![\w.])https?\.(get|request)\s*\(", 0)],
+    "go": [(r"http\.(Get|Post|PostForm|Head)\s*\(", 0),
+           (r"http\.NewRequest\s*\(", 1),
+           (r"http\.NewRequestWithContext\s*\(", 2)],
 }
 
 
@@ -14171,7 +14187,10 @@ def _sec007_url_expr(lines, sink_lineno, sink_prefix, url_arg):
     var = m.group(0)
     assign = re.compile(
         r"(?:^|[;{])\s*(?:const\s+|let\s+|var\s+)?"
-        + re.escape(var) + r"\s*\+?=(?!=)\s*(.+)$")
+        + re.escape(var)
+        # Go multi-value assignment (``req, err := http.NewRequest``)
+        # and the ``:=`` declare-and-assign form (issue #717).
+        + r"(?:\s*,\s*[A-Za-z_]\w*)*\s*(?::=|\+?=)(?!=)\s*(.+)$")
     candidates = [sink_prefix]
     candidates.extend(reversed(lines[max(0, sink_lineno - 51):
                                      sink_lineno - 1]))
@@ -14183,12 +14202,24 @@ def _sec007_url_expr(lines, sink_lineno, sink_prefix, url_arg):
 
 
 def rule_SEC007(ctx):
-    """Credential sent in a URL query string (fixes #571)."""
+    """Credential sent in a URL query string (fixes #571, #717)."""
     if ctx.lang not in _SEC007_SINKS:
         return []
+    pats = list(_SEC007_SINKS[ctx.lang])
+    if ctx.lang == "go" and any('"net/http"' in l for l in ctx.lines):
+        # http.Client method sinks, gated on the net/http import like
+        # SSRF001 so a generic client.Get elsewhere is not matched.
+        # \b so selector receivers (s.client.Get) match too; the
+        # package-level http.Get is already a sink above and the loop
+        # reports one finding per line.
+        pats.append((r"\b(client|http)\.(Get|Post|Do)\s*\(", 0))
     out = []
-    for i, line in enumerate(ctx.lines, 1):
-        for pat in _SEC007_SINKS[ctx.lang]:
+    for i, raw_line in enumerate(ctx.lines, 1):
+        # A Go sink named only in a comment must stay silent; the
+        # stripper is string-aware, so https:// in a URL survives.
+        line = _code_line(raw_line, ctx.lang) if ctx.lang == "go" \
+            else raw_line
+        for pat, url_index in pats:
             m = re.search(pat, line)
             if not m:
                 continue
@@ -14197,13 +14228,33 @@ def rule_SEC007(ctx):
             if args is None:
                 continue
             parts = _split_top_level_args(args)
-            if not parts:
+            if len(parts) <= url_index:
                 continue
             url_expr = _sec007_url_expr(
-                ctx.lines, i, line[:m.start()], parts[0])
-            if url_expr is None:
-                continue
-            pm = _SEC007_PARAM.search(url_expr)
+                ctx.lines, i, line[:m.start()], parts[url_index])
+            pm = _SEC007_PARAM.search(url_expr) if url_expr else None
+            if fname.endswith(".Do"):
+                # client.Do(req): the credential is in the request
+                # the variable was built from. When that construction
+                # is a NewRequest call it was already flagged on its
+                # own line, so do not report the same credential
+                # twice; a RawQuery assigned after construction is
+                # only visible here, so check it before giving up.
+                if pm and url_expr and "NewRequest" in url_expr:
+                    continue
+                if not pm:
+                    var = parts[url_index].strip()
+                    if re.fullmatch(r"[A-Za-z_]\w*", var):
+                        raw = re.compile(
+                            r"\b" + re.escape(var)
+                            + r"\.URL\.RawQuery\s*\+?=\s*(.+)$")
+                        for prev in reversed(
+                                ctx.lines[max(0, i - 51):i - 1]):
+                            rm = raw.search(prev)
+                            if rm:
+                                pm = _SEC007_PARAM_BARE.search(
+                                    rm.group(1))
+                                break
             if not pm:
                 continue
             taint_var, taint_src = ctx.flow(args, i)
@@ -15542,7 +15593,7 @@ RULES = [
     ("DISP001", ("rb", "php"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
-    ("SEC007", ("py", "js"), rule_SEC007),
+    ("SEC007", ("py", "js", "go"), rule_SEC007),
     ("PERM001", ("js", "py", "go", "php", "rb", "rs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb"), rule_SSH001),

@@ -382,3 +382,14 @@ func safeDerived(w http.ResponseWriter, r *http.Request) {
 	p := sanitize(q)
 	os.ReadFile(p) // clean: sanitize() may validate
 }
+
+// --- Issue #717: SEC007 safe counterparts (must stay silent) ---
+func sec007GoSafe(key string) {
+	req, _ := http.NewRequest("GET", "https://api.example.com/data", nil)
+	req.Header.Set("Authorization", "Bearer "+key) // SEC007-safe: credential in header, not URL
+	client := &http.Client{Timeout: 10 * time.Second}
+	client.Do(req)
+	http.Get("https://api.example.com/data?page=2") // SEC007-safe: non-sensitive query param
+	body := strings.NewReader("password=" + key)
+	http.Post("https://api.example.com/login", "application/x-www-form-urlencoded", body) // SEC007-safe: credential in POST body
+}

@@ -345,7 +345,7 @@ EXPECTED = {
                    "SSRF001", "PATH001", "PATH002",
                    "CRY001", "CRY002", "SEC003", "SEC004", "REDIR001", "EVAL001", "JWT001",
                    "DBG001", "PPROF001", "REDOS002", "CSRF001", "CRY006", "DOS001", "TMO001",
-                   "ZIP001", "NOSQL001", "CLEAR001", "EXC001", "CRY007"},
+                   "ZIP001", "NOSQL001", "CLEAR001", "EXC001", "CRY007", "SEC007"},
     "go_bare_listen.go": {"HDR001", "SEC002", "TMO001"},
     "php_vuln.php": {"CRY007", "SEC006", "SEC001", "SEC002", "SEC005", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003", "EVAL009",
                      "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",
@@ -397,7 +397,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-07 against current main (364 of 377 supported pairs).
+# 2026-12-07 against current main (365 of 378 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -481,7 +481,7 @@ PINNED_MATRIX = {
     ("SEC005", "py"), ("SEC005", "rb"), ("SEC005", "rs"),
     ("SEC006", "cs"), ("SEC006", "go"), ("SEC006", "js"), ("SEC006", "php"),
     ("SEC006", "py"), ("SEC006", "rb"), ("SEC006", "rs"),
-    ("SEC007", "js"), ("SEC007", "py"),
+    ("SEC007", "go"), ("SEC007", "js"), ("SEC007", "py"),
     ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
     ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSH001", "py"),
     ("SSRF001", "go"), ("SSRF001", "js"), ("SSRF001", "php"), ("SSRF001", "py"),
@@ -6685,6 +6685,30 @@ class TestFixtures(unittest.TestCase):
                     "fetch(\"https://api.example.com/data?password=hunter2\");\n",
                     {("SEC007", 3, "medium"), ("SEC007", 5, "medium"),
                      ("SEC007", 6, "medium"), ("SEC007", 7, "medium")}),
+            # Go port (issue #717): variable URL, concat, NewRequest
+            # (URL second), NewRequestWithContext (URL third) and an
+            # http.Client sink fire; client.Do(req) must not
+            # duplicate the NewRequest finding, while a RawQuery
+            # assigned after construction fires at the Do line.
+            ".go": ("package main\n"                                   # 1
+                    "import (\"context\"; \"net/http\")\n"              # 2
+                    "func f(key string, ctx context.Context) {\n"       # 3
+                    "url := \"https://api.example.com/data?api_key=\" + key\n"  # 4
+                    "http.Get(url)\n"                                  # 5
+                    "http.Get(\"https://api.example.com/x?api_key=\" + key)\n"  # 6
+                    "req, _ := http.NewRequest(\"GET\", \"https://api.example.com/x?secret=\" + key, nil)\n"  # 7
+                    "client := &http.Client{}\n"                       # 8
+                    "client.Do(req)\n"                                 # 9 no duplicate
+                    "req2, _ := http.NewRequestWithContext(ctx, \"GET\", \"https://api.example.com/x?password=\" + key, nil)\n"  # 10
+                    "_ = req2\n"                                       # 11
+                    "client.Get(\"https://api.example.com/x?token=\" + key)\n"  # 12
+                    "req3, _ := http.NewRequest(\"GET\", \"https://api.example.com/data\", nil)\n"  # 13
+                    "req3.URL.RawQuery = \"api_key=\" + key\n"          # 14
+                    "client.Do(req3)\n"                                # 15
+                    "}\n",
+                    {("SEC007", 5, "medium"), ("SEC007", 6, "medium"),
+                     ("SEC007", 7, "medium"), ("SEC007", 10, "medium"),
+                     ("SEC007", 12, "medium"), ("SEC007", 15, "medium")}),
         }
         for suffix, (src, expected) in cases.items():
             with tempfile.NamedTemporaryFile(
@@ -6726,6 +6750,17 @@ class TestFixtures(unittest.TestCase):
                     "fetch(\"https://api.example.com/data\", { headers: authHeaders });\n"
                     "fetch(\"https://api.example.com/data?page=2\");\n"
                     "fetch(\"https://api.example.com/data\", { method: \"POST\", body: JSON.stringify({ password: pw }) });\n"),
+            ".go": ("package main\n"
+                    "import (\"net/http\"; \"strings\")\n"
+                    "func f(key string) {\n"
+                    "req, _ := http.NewRequest(\"GET\", \"https://api.example.com/data\", nil)\n"
+                    "req.Header.Set(\"Authorization\", \"Bearer \" + key)\n"
+                    "client := &http.Client{}\n"
+                    "client.Do(req)\n"
+                    "http.Get(\"https://api.example.com/data?page=2\")\n"
+                    "http.Post(\"https://api.example.com/login\", \"application/x-www-form-urlencoded\", strings.NewReader(\"password=\" + key))\n"
+                    "// http.Get(\"https://api.example.com/data?api_key=\" + key)\n"
+                    "}\n"),
         }
         for suffix, src in clean.items():
             with tempfile.NamedTemporaryFile(
@@ -10767,12 +10802,14 @@ class TestCache(unittest.TestCase):
         when TIMEOUT001 was ported to Rust (issue #692), and to 50 when
         BIND001 was ported to C# (issue #695), and to 51 when
         CRY007 was ported to Rust (issue #699), and to 52 when
-        LOG001 was ported to C# (issue #590); the version-3
+        LOG001 was ported to C# (issue #590), and to 53 when SEC007
+        was ported to Go (issue #717); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 52,
-                         "CACHE_VERSION must be 52 after the LOG001 C# port "
+        self.assertEqual(loophalt.CACHE_VERSION, 53,
+                         "CACHE_VERSION must be 53 after the SEC007 Go port "
+                         "(issue #717) landed on top of the LOG001 C# port "
                          "(issue #590) landed on top of the CRY007 Rust "
                          "port (issue #699) landed on top of the BIND001 C# "
                          "port (issue #695) landed on top of the TIMEOUT001 Rust "
