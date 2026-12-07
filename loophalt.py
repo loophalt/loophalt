@@ -165,7 +165,7 @@ VERSION = "1.4.0"
 # bcrypt::hash() calls with a low cost are now reported.
 # v52: LOG001 now checks C# files (issue #590), so ILogger / Serilog
 # calls writing a password/token/secret to the log are now reported.
-CACHE_VERSION = 52
+CACHE_VERSION = 53
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -13401,7 +13401,7 @@ def rule_CRLF002(ctx):
 
 _CMP_SAFE = re.compile(
     r"(?i)(compare_digest|timingSafeEqual|hash_equals|"
-    r"ConstantTimeCompare|secure_compare)")
+    r"ConstantTimeCompare|secure_compare|ct_eq|ConstantTimeEq)")
 _CMP_NAME = re.compile(
     r"(?i)(token|secret|password|passwd|api[_-]?key|apikey|signature|"
     r"hmac|digest|otp)")
@@ -13457,7 +13457,8 @@ def rule_CMP001(ctx):
             "also invites type-juggling bypasses ('0e123' == '0').",
             "Compare in constant time: hmac.compare_digest (Python), "
             "crypto.timingSafeEqual (JS), hash_equals (PHP), "
-            "subtle.ConstantTimeCompare (Go)."))
+            "subtle.ConstantTimeCompare (Go), "
+            "subtle::ConstantTimeEq / ct_eq (Rust)."))
     return out
 
 
@@ -15530,7 +15531,7 @@ RULES = [
     ("CORS002", ("js", "py", "go", "php", "rb"), rule_CORS002),
     ("CRLF001", ("js", "py", "php", "rb"), rule_CRLF001),
     ("CRLF002", ("php",), rule_CRLF002),
-    ("CMP001", ("js", "py", "go", "php"), rule_CMP001),
+    ("CMP001", ("js", "py", "go", "php", "rs"), rule_CMP001),
     ("REDIR002", ("js",), rule_REDIR002),
     ("XXE002", ("js",), rule_XXE002),
     ("XSS005", ("js", "go"), rule_XSS005),

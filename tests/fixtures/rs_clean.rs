@@ -118,3 +118,12 @@ fn hash_password_safe(password: &str) -> String {
 fn hash_password_default_cost(password: &str) -> String {
     bcrypt::hash(password, bcrypt::DEFAULT_COST).unwrap() // CRY007-safe: library default
 }
+
+// CMP001 clean (issue #694): constant-time compare and literal checks stay silent.
+fn check_token_ct(provided_token: &str, stored_token: &str) -> bool {
+    provided_token.as_bytes().ct_eq(stored_token.as_bytes()).into()
+}
+
+fn token_is_empty(api_key: &str) -> bool {
+    api_key == ""
+}

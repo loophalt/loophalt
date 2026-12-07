@@ -374,7 +374,7 @@ EXPECTED = {
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "CRY001", "CRY002", "CRY006",
-                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007"},
+                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CMP001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -397,7 +397,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-07 against current main (364 of 377 supported pairs).
+# 2026-12-07 against current main (365 of 378 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -424,7 +424,7 @@ PINNED_MATRIX = {
     ("CLEAR001", "py"), ("CLEAR001", "rb"), ("CMD001", "js"), ("CMD002", "py"),
     ("CMD003", "go"), ("CMD004", "php"), ("CMD005", "rb"), ("CMD006", "cs"),
     ("CMD007", "rs"), ("CMD008", "rb"), ("CMP001", "go"), ("CMP001", "js"), ("CMP001", "php"),
-    ("CMP001", "py"), ("COOKIE001", "js"), ("COOKIE001", "php"), ("COOKIE001", "py"), ("COOKIE001", "rs"),
+    ("CMP001", "py"), ("CMP001", "rs"), ("COOKIE001", "js"), ("COOKIE001", "php"), ("COOKIE001", "py"), ("COOKIE001", "rs"),
     ("CORS001", "go"), ("CORS001", "js"), ("CORS001", "php"), ("CORS001", "py"),
     ("CORS001", "rs"),
     ("CORS002", "go"), ("CORS002", "js"), ("CORS002", "php"), ("CORS002", "py"),
@@ -911,6 +911,44 @@ class TestFixtures(unittest.TestCase):
                         f"TIMEOUT001 missing from fixture lines {sorted(expected_lines - hits)}")
         self.assertEqual({f["severity"] for f in findings
                           if f["rule_id"] == "TIMEOUT001"}, {"medium"})
+
+    def test_cmp001_rs(self):
+        """CMP001 (issue #694): Rust secret comparisons with == fire —
+        a bare comparison, a method-call operand and a secret on either
+        side — while a ct_eq constant-time compare, a literal comparison
+        and a non-secret comparison stay silent. Fixture lines marked
+        CMP001 must fire on their own line."""
+        code = (
+            "fn check(provided_token: &str, stored_token: &str, api_key: &str, user: &str) -> bool {\n"  # 1
+            "    if provided_token == stored_token { return true; }\n"  # 2 CMP001
+            "    if api_key.as_bytes() == stored_token.as_bytes() { return true; }\n"  # 3 CMP001
+            "    if user == provided_token { return true; }\n"  # 4 CMP001 (secret on right)
+            "    if api_key == \"\" { return false; }\n"  # 5 silent (literal)
+            "    if user == \"admin\" { return false; }\n"  # 6 silent (literal + non-secret)
+            "    if provided_token.as_bytes().ct_eq(stored_token.as_bytes()).into() { return true; }\n"  # 7 silent (ct_eq)
+            "    false\n"  # 8
+            "}\n"  # 9
+        )
+        findings = self._scan_source(code, ".rs")
+        cmp_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "CMP001"}
+        self.assertEqual(cmp_lines, {2, 3, 4},
+                         "only secret == comparisons fire")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "CMP001"}, {"medium"})
+        self.assertEqual({f["line"] for f in findings}, cmp_lines,
+                         "the snippet must produce no other findings")
+        # Fixture lines marked CMP001 must fire on their own line.
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        hits = {f["line"] for f in findings if f["rule_id"] == "CMP001"}
+        with open(os.path.join(FIX, "rs_vuln.rs"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if line.rstrip().endswith("// CMP001")
+        }
+        self.assertTrue(expected_lines.issubset(hits),
+                        f"CMP001 missing from fixture lines {sorted(expected_lines - hits)}")
 
     def test_ruby_path001(self):
         """PATH001 (issue #206): Ruby file sinks fire on a tainted path
@@ -10767,12 +10805,14 @@ class TestCache(unittest.TestCase):
         when TIMEOUT001 was ported to Rust (issue #692), and to 50 when
         BIND001 was ported to C# (issue #695), and to 51 when
         CRY007 was ported to Rust (issue #699), and to 52 when
-        LOG001 was ported to C# (issue #590); the version-3
+        LOG001 was ported to C# (issue #590), and to 53 when
+        CMP001 was ported to Rust (issue #694); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 52,
-                         "CACHE_VERSION must be 52 after the LOG001 C# port "
+        self.assertEqual(loophalt.CACHE_VERSION, 53,
+                         "CACHE_VERSION must be 53 after the CMP001 Rust port "
+                         "(issue #694) landed on top of the LOG001 C# port "
                          "(issue #590) landed on top of the CRY007 Rust "
                          "port (issue #699) landed on top of the BIND001 C# "
                          "port (issue #695) landed on top of the TIMEOUT001 Rust "
