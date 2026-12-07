@@ -163,7 +163,10 @@ VERSION = "1.4.0"
 # Kestrel / TcpListener binds to 0.0.0.0 are now reported.
 # v51: CRY007 now checks Rust files (issue #699), so previously silent
 # bcrypt::hash() calls with a low cost are now reported.
-CACHE_VERSION = 51
+# v52: DISP001 now checks Python files (issue #359), so previously
+# silent getattr / setattr calls with a user-controlled attribute
+# name are now reported and caches need rescanning.
+CACHE_VERSION = 52
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -7168,7 +7171,44 @@ def rule_DISP001(ctx):
     public_send / __send__ with a tainted method name, and
     String#constantize on a tainted class name. PHP: call_user_func /
     call_user_func_array with a tainted callable, variable method calls
-    ($obj->$method()), and variable variables ($$var / ${$var})."""
+    ($obj->$method()), and variable variables ($$var / ${$var}).
+    Python (issue #359): getattr / setattr with a user-controlled
+    attribute name, obj.__getattribute__(name) and
+    operator.attrgetter(name)."""
+    if ctx.lang == "py":
+        out = []
+        # The attribute name is the SECOND argument of getattr /
+        # setattr and the FIRST of __getattribute__ / attrgetter. A
+        # literal name stays silent, as do calls named only in a
+        # comment or a string (handled by _py_call_args_guarded).
+        for i, line in enumerate(ctx.lines, 1):
+            for callee, args in _py_call_args_guarded(
+                    ctx, i,
+                    r"(?:(?<![\w.])(?:getattr|setattr)\b"
+                    r"|\.__getattribute__\b|\battrgetter\b)"):
+                name = callee.rstrip("(").strip().lstrip(".")
+                parts = _split_top_level_args(args)
+                idx = 1 if name in ("getattr", "setattr") else 0
+                if len(parts) <= idx:
+                    continue
+                name_arg = parts[idx].strip()
+                if not name_arg or is_single_string_literal(name_arg):
+                    continue
+                taint_var, taint_src = ctx.flow(name_arg, i)
+                if taint_var is None and taint_src is None:
+                    continue
+                out.append(ctx.hit(
+                    "DISP001", "high",
+                    f"{name}() with user-controlled attribute name", i,
+                    f"{name}() turns a string into an attribute "
+                    "lookup, so a user-controlled attribute name hands "
+                    "the attacker every attribute on the object — "
+                    "including private and dunder ones.",
+                    "Only dispatch attribute names from an allowlist, "
+                    "or map the input to a fixed set of attributes.",
+                    taint=_taint_note(taint_var, taint_src,
+                                     f"{name}()")))
+        return out
     if ctx.lang == "php":
         out = []
         for i, line in enumerate(ctx.lines, 1):
@@ -15531,7 +15571,7 @@ RULES = [
     ("DESER003", ("rb",), rule_DESER003),
     ("DESER004", ("cs",), rule_DESER004),
     ("MASS001", ("rb", "py"), rule_MASS001),
-    ("DISP001", ("rb", "php"), rule_DISP001),
+    ("DISP001", ("rb", "php", "py"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
     ("SEC007", ("py", "js"), rule_SEC007),
@@ -16026,6 +16066,7 @@ CATALOGUE_TEXT = {
     "CMD006": {"title": "Shell invocation via a C# process API"},
     "CRY007": {"title": "Weak bcrypt/argon2 cost factor"},
     "SEC007": {"title": "Credential in URL query string"},
+    "DISP001": {"title": "Dynamic dispatch on user-controlled input"},
     "EVAL001": {
         "title": "eval()/exec() with dynamic input",
         "why": "Evaluating attacker-controlled strings runs them as code in "
