@@ -301,3 +301,9 @@ class Admin::UsersController < ApplicationController
     render json: @users
   end
 end
+
+# --- Issue #721: File.open, URI.open, and plain filenames stay silent (CMD008-safe) ---
+File.open("|not_a_shell_pipe", "r")
+URI.open("|not_a_shell_pipe")
+open("reports/summary.txt", "r")
+Kernel.open("reports/summary.txt", "r")

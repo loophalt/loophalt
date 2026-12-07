@@ -15,6 +15,7 @@ import tempfile
 import time
 import unittest
 from unittest import mock
+from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -168,6 +169,8 @@ def validate_sarif(sarif, testcase):
     zero-dependency rule. Raises AssertionError on the first defect.
     Returns the set of rule IDs that produced a result.
     """
+    sys.path.insert(0, ROOT)
+    import loophalt  # for snippet_of (snippet truncation, issue #50)
     # the document round-trips through JSON and carries $schema/version
     testcase.assertEqual(json.loads(json.dumps(sarif)), sarif,
                          "SARIF document does not round-trip through JSON")
@@ -196,7 +199,8 @@ def validate_sarif(sarif, testcase):
     rule_by_id = {r["id"]: r for r in rules}
     results = run.get("results")
     testcase.assertIsInstance(results, list, "SARIF results is not a list")
-    testcase.assertTrue(results, "SARIF scan produced no results")
+    # a clean scan legitimately produces zero results — the rules array
+    # above is the metadata that must still be present (issue #50).
     fired = {r["ruleId"] for r in results}
     testcase.assertTrue(
         fired <= set(rule_ids),
@@ -237,14 +241,21 @@ def validate_sarif(sarif, testcase):
             phys = loc["physicalLocation"]
             uri = phys["artifactLocation"]["uri"]
             testcase.assertTrue(uri, "SARIF location has an empty uri")
+            testcase.assertNotIn(
+                " ", uri, "SARIF location uri contains a literal space")
             if uri not in file_lines:
-                with open(uri, encoding="utf-8", errors="replace") as fh:
+                # URIs are percent-encoded (write_sarif), so unquote
+                # before opening the file they name.
+                with open(unquote(uri), encoding="utf-8",
+                          errors="replace") as fh:
                     file_lines[uri] = fh.read().splitlines()
             lines = file_lines[uri]
             region = phys["region"]
             start_line = region.get("startLine")
-            testcase.assertIsInstance(start_line, int,
-                                      f"{uri}: startLine is not an integer")
+            # type() is int, not isinstance: bool is an int subclass,
+            # so True would otherwise pass as line 1.
+            testcase.assertIs(type(start_line), int,
+                              f"{uri}: startLine is not an integer")
             testcase.assertGreaterEqual(start_line, 1,
                                         f"{uri}: startLine {start_line} < 1")
             testcase.assertLessEqual(
@@ -253,8 +264,8 @@ def validate_sarif(sarif, testcase):
                 f"({len(lines)} lines)")
             if "startColumn" in region:
                 column = region["startColumn"]
-                testcase.assertIsInstance(column, int,
-                                          f"{uri}: startColumn is not an integer")
+                testcase.assertIs(type(column), int,
+                                  f"{uri}: startColumn is not an integer")
                 testcase.assertGreaterEqual(column, 1,
                                             f"{uri}: startColumn {column} < 1")
                 testcase.assertLessEqual(
@@ -262,16 +273,41 @@ def validate_sarif(sarif, testcase):
                     f"{uri}:{start_line}: startColumn {column} is past "
                     f"end of line")
             if "endLine" in region:
-                testcase.assertGreaterEqual(region["endLine"], start_line,
+                end_line = region["endLine"]
+                testcase.assertIs(type(end_line), int,
+                                  f"{uri}: endLine is not an integer")
+                testcase.assertGreaterEqual(end_line, start_line,
                                             f"{uri}: endLine < startLine")
-                testcase.assertLessEqual(region["endLine"], len(lines),
+                testcase.assertLessEqual(end_line, len(lines),
                                          f"{uri}: endLine is past end of file")
+            else:
+                end_line = start_line
+            if "endColumn" in region:
+                end_column = region["endColumn"]
+                testcase.assertIs(type(end_column), int,
+                                  f"{uri}: endColumn is not an integer")
+                testcase.assertGreaterEqual(end_column, 1,
+                                            f"{uri}: endColumn "
+                                            f"{end_column} < 1")
+                testcase.assertLessEqual(
+                    end_column, len(lines[end_line - 1]) + 1,
+                    f"{uri}:{end_line}: endColumn {end_column} is past "
+                    f"end of line")
+                if end_line == start_line and "startColumn" in region:
+                    testcase.assertGreaterEqual(
+                        end_column, column,
+                        f"{uri}:{start_line}: endColumn {end_column} is "
+                        f"before startColumn {column}")
             snippet = region.get("snippet", {}).get("text")
             if snippet is not None:
                 testcase.assertTrue(snippet.strip(),
                                     f"{uri}:{start_line}: empty snippet")
+                # snippets are truncated at 100 chars by snippet_of,
+                # so compare against the truncated form, not the raw
+                # source line.
                 testcase.assertEqual(
-                    snippet.strip(), lines[start_line - 1].strip(),
+                    snippet.strip(),
+                    loophalt.snippet_of(lines, start_line).strip(),
                     f"{uri}:{start_line}: snippet does not match the "
                     f"source line")
     return fired
@@ -280,7 +316,7 @@ def validate_sarif(sarif, testcase):
 # rule -> fixtures that must trigger it (subset assertion: each listed rule
 # must appear at least once in the fixture's findings)
 EXPECTED = {
-    "js_vuln.js": {"SEC006", "EXC001", "SEC001", "SEC002", "SQLI001", "AUTH001", "XSS001", "XSS002", "XSS003", "CRY004",
+    "js_vuln.js": {"SEC006", "EXC001", "SEC001", "SEC002", "SEC005", "SQLI001", "AUTH001", "XSS001", "XSS002", "XSS003", "CRY004",
                    "CMD001", "EVAL001", "EVAL002", "JWT001", "CORS001", "TLS001",
                    "ERR001", "RAND001", "SSRF001",
                    "PROTO001", "NOSQL001", "REDIR001", "JWT002", "UPL001",
@@ -291,11 +327,11 @@ EXPECTED = {
     "ts_vuln.ts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.mts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.cts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
-    "py_vuln.py": {"SEC006", "SEC001", "SEC002", "SQLI002", "CMD002", "SSRF001", "TLS001",
+    "py_vuln.py": {"SEC006", "SEC001", "SEC002", "SQLI002", "CMD002", "SSRF001", "TLS001", "TIMEOUT001",
                    "PATH001", "EVAL001", "EVAL006", "RAND002", "CRY001", "CRY002",
                    "AUTH001", "DBG001", "ERR001",
                    "DESER001", "NOSQL001", "XXE001", "REDIR001", "ZIP001",
-                   "CSRF001", "UPL001", "REDOS001", "REDOS002", "JWT002", "TLS002",
+                   "CSRF001", "UPL001", "REDOS001", "REDOS002", "JWT001", "JWT002", "TLS002",
                    "CRY005", "LOG001", "LOG002", "LDAP001", "HDR001", "XSS006",
                    "CRY003", "CRY004", "XPATH001", "CRY006", "EXTRACT001", "SSH001", "ASSERT001",
                    "CLEAR001", "CRY007", "SEC007", "EXC001", "MASS001"},
@@ -303,7 +339,7 @@ EXPECTED = {
     "mktemp_vuln.py": {"PATH003"},
     "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", },
     "k8s_vuln.yaml": {"KUB001", "KUB002", "KUB003", "KUB004", "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", },
-    "go_vuln.go": {"SEC006", "SEC001", "SEC002", "SQLI003", "CMD003", "CRY003", "CRY004", "RAND003",
+    "go_vuln.go": {"SEC006", "SEC001", "SEC002", "SEC005", "SQLI003", "CMD003", "CRY003", "CRY004", "RAND003",
                    "TLS004", "TLS002", "REDOS001", "LOG001", "LOG002", "XSS005", "AUTH001",
                    "HDR001", "UPL001", "CRY005", "ERR001", "CORS001", "JWT002",
                    "SSRF001", "PATH001", "PATH002",
@@ -311,7 +347,7 @@ EXPECTED = {
                    "DBG001", "PPROF001", "REDOS002", "CSRF001", "CRY006", "DOS001", "TMO001",
                    "ZIP001", "NOSQL001", "CLEAR001", "EXC001", "CRY007"},
     "go_bare_listen.go": {"HDR001", "SEC002", "TMO001"},
-    "php_vuln.php": {"CRY007", "SEC006", "SEC001", "SEC002", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003", "EVAL009",
+    "php_vuln.php": {"CRY007", "SEC006", "SEC001", "SEC002", "SEC005", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003", "EVAL009",
                      "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",
                      "DESER001", "XXE001", "REDIR001", "ZIP001", "UPL001",
                      "REDOS001", "REDOS002", "TLS002", "CRY005", "LOG001", "LOG002", "LDAP001",
@@ -320,24 +356,25 @@ EXPECTED = {
                      "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001"},
     "mail_php.php": {"CRLF002"},
     "mixed_vuln.py": {"SEC003", "SEC004", "SEC005", "PATH002", "CORS001",
-                      "DBG001"},
+                      "DBG001", "HDR002"},
     "v2_vuln.js": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
-                   "CMP001", "REDIR002", "XXE002", "XSS005", "DESER002"},
+                   "CMP001", "REDIR002", "XXE002", "XSS005", "DESER002",
+                   "HDR002", "CSRF001"},
     "v2_vuln.py": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
                    "CMP001", "DESER002"},
     "v2_vuln.php": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
                     "CMP001", "RAND004", "HDR001"},
-    "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
+    "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005", "HDR002"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
                      "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
-    "cs_vuln.cs": {"CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005",
+    "cs_vuln.cs": {"CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "CRY001", "CRY002", "CRY006",
-                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001"},
+                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -360,7 +397,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-06 against current main (344 of 357 supported pairs).
+# 2026-12-07 against current main (364 of 377 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -383,10 +420,10 @@ PINNED_MATRIX = {
     ("SEC005", "tf"), ("SEC005", "yaml"), ("SEC005", "docker"), ("SEC006", "tf"),
     ("SEC006", "yaml"), ("SEC006", "docker"),
     ("ASSERT001", "php"), ("ASSERT001", "py"), ("AUTH001", "cs"), ("AUTH001", "go"), ("AUTH001", "js"), ("AUTH001", "php"), ("AUTH001", "py"), ("AUTH001", "rb"),
-    ("BIND001", "rb"), ("BIND001", "rs"), ("CLEAR001", "go"), ("CLEAR001", "js"), ("CLEAR001", "php"),
+    ("BIND001", "cs"), ("BIND001", "rb"), ("BIND001", "rs"), ("CLEAR001", "go"), ("CLEAR001", "js"), ("CLEAR001", "php"),
     ("CLEAR001", "py"), ("CLEAR001", "rb"), ("CMD001", "js"), ("CMD002", "py"),
     ("CMD003", "go"), ("CMD004", "php"), ("CMD005", "rb"), ("CMD006", "cs"),
-    ("CMD007", "rs"), ("CMP001", "go"), ("CMP001", "js"), ("CMP001", "php"),
+    ("CMD007", "rs"), ("CMD008", "rb"), ("CMP001", "go"), ("CMP001", "js"), ("CMP001", "php"),
     ("CMP001", "py"), ("COOKIE001", "js"), ("COOKIE001", "php"), ("COOKIE001", "py"), ("COOKIE001", "rs"),
     ("CORS001", "go"), ("CORS001", "js"), ("CORS001", "php"), ("CORS001", "py"),
     ("CORS001", "rs"),
@@ -404,7 +441,7 @@ PINNED_MATRIX = {
     ("CRY005", "js"), ("CRY005", "php"), ("CRY005", "py"), ("CRY006", "cs"),
     ("CRY006", "go"), ("CRY006", "js"), ("CRY006", "php"), ("CRY006", "py"),
     ("CRY006", "rb"), ("CRY006", "rs"), ("CRY007", "cs"), ("CRY007", "go"), ("CRY007", "js"),
-    ("CRY007", "php"), ("CRY007", "py"), ("CSRF001", "go"), ("CSRF001", "js"),
+    ("CRY007", "php"), ("CRY007", "py"), ("CRY007", "rs"), ("CSRF001", "go"), ("CSRF001", "js"),
     ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),
     ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
@@ -415,13 +452,14 @@ PINNED_MATRIX = {
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
     ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
-    ("HDR001", "cs"), ("HDR001", "rs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
+    ("HDR001", "cs"), ("HDR001", "rs"),
+    ("HDR002", "go"), ("HDR002", "js"), ("HDR002", "py"), ("JWT001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
      ("JWT001", "rs"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
     ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
     ("LDAP001", "rb"), ("LDAP001", "cs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
-    ("LOG001", "py"), ("LOG001", "rb"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
+    ("LOG001", "py"), ("LOG001", "rb"), ("LOG001", "cs"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
     ("LOG002", "py"), ("LOG002", "rb"), ("LS001", "js"), ("MASS001", "py"), ("MASS001", "rb"), ("MSG001", "js"),
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
     ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
@@ -447,9 +485,9 @@ PINNED_MATRIX = {
     ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
     ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSH001", "py"),
     ("SSRF001", "go"), ("SSRF001", "js"), ("SSRF001", "php"), ("SSRF001", "py"),
-    ("SSRF001", "rb"), ("SSTI001", "go"), ("SSTI001", "js"), ("SSTI001", "php"),
+    ("SSRF001", "rb"), ("SSRF001", "cs"), ("SSRF001", "rs"), ("SSTI001", "go"), ("SSTI001", "js"), ("SSTI001", "php"),
     ("SSTI001", "py"), ("SSTI001", "rb"), ("TF001", "tf"), ("TF002", "tf"), ("TF003", "tf"), ("TF004", "tf"),
-    ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"),
+    ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TIMEOUT001", "rs"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"),
     ("TLS001", "rb"), ("TLS001", "rs"), ("TLS002", "go"), ("TLS002", "js"),
     ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS003", "js"),
     ("TLS003", "php"), ("TLS003", "py"), ("TLS003", "rb"), ("TLS004", "go"),
@@ -463,6 +501,11 @@ PINNED_MATRIX = {
     ("JWT002", "rs"),
     ("PATH002", "cs"),
     ("REDIR001", "cs"),
+    ("NOSQL001", "rs"),
+    ("JWT002", "cs"),
+    ("TIMEOUT001", "cs"),
+    ("XPATH001", "cs"),
+    ("XXE001", "cs"),
 }
 
 EXEMPT_MATRIX = {
@@ -801,6 +844,68 @@ class TestFixtures(unittest.TestCase):
         expected_lines = {
             i for i, line in enumerate(lines, 1)
             if "# TIMEOUT001" in line
+        }
+        self.assertTrue(expected_lines.issubset(hits),
+                        f"TIMEOUT001 missing from fixture lines {sorted(expected_lines - hits)}")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "TIMEOUT001"}, {"medium"})
+
+    def test_timeout001_rust_reqwest(self):
+        """TIMEOUT001 (issue #692): Rust reqwest calls without timeout
+        fire for every sink shape — a Client::new() variable, a
+        reqwest::get free function, an inline Client::new() chain, a
+        builder with no .timeout(...), and a rustfmt-style multi-line
+        chain — while a builder with .timeout(...), a client built
+        from it, a per-request .timeout(...) (single- and multi-line),
+        a commented-out call and a call named inside a string stay
+        silent. The url here is a fixed literal, so SSRF001 stays
+        silent on every line too."""
+        code = (
+            "use std::time::Duration;\n"                                  # 1
+            "let url = \"https://example.com/\";\n"                       # 2
+            "let client = reqwest::Client::new();\n"                      # 3
+            "let _r1 = client.get(&url).send().await.unwrap();\n"        # 4 TIMEOUT001
+            "let _r2 = reqwest::get(&url).await.unwrap();\n"             # 5 TIMEOUT001
+            "let _r3 = reqwest::Client::new().post(&url).send().await.unwrap();\n"  # 6 TIMEOUT001
+            "let _b = reqwest::Client::builder().build().unwrap();\n"    # 7 TIMEOUT001 (builder)
+            "let _timed = reqwest::Client::builder()\n"                  # 8 silent
+            "    .timeout(Duration::from_secs(10))\n"                    # 9
+            "    .build()\n"                                             # 10
+            "    .unwrap();\n"                                           # 11
+            "let _r4 = _timed.get(&url).send().await.unwrap();\n"        # 12 silent (timed client)
+            "let _r5 = client.get(&url).timeout(Duration::from_secs(5)).send().await.unwrap();\n"  # 13 silent (per-request)
+            "let _r6 = client\n"                                         # 14 TIMEOUT001 (multiline chain)
+            "    .post(&url)\n"                                          # 15
+            "    .send()\n"                                              # 16
+            "    .await\n"                                               # 17
+            "    .unwrap();\n"                                           # 18
+            "let _r7 = client.get(&url)\n"                               # 19 silent (multiline + timeout)
+            "    .timeout(Duration::from_secs(5))\n"                     # 20
+            "    .send()\n"                                              # 21
+            "    .await\n"                                               # 22
+            "    .unwrap();\n"                                           # 23
+            "// let _c = reqwest::get(&url);\n"                          # 24 silent (comment)
+            "let _s = \"reqwest::get(&url)\";\n"                          # 25 silent (string)
+            "let _r8 = reqwest::post(&url).await.unwrap();\n"            # 26 TIMEOUT001
+        )
+        findings = self._scan_source(code, ".rs")
+        by_rule = {}
+        for f in findings:
+            by_rule.setdefault(f["rule_id"], []).append(f["line"])
+        self.assertEqual(sorted(by_rule.get("TIMEOUT001", [])),
+                         [4, 5, 6, 7, 15, 26])
+        flagged = {line for lines in by_rule.values() for line in lines}
+        self.assertFalse(flagged & {8, 9, 10, 11, 12, 13, 19, 20, 21,
+                                    22, 23, 24, 25},
+                         f"clean lines flagged: {by_rule}")
+        # Fixture lines marked TIMEOUT001 must fire on their own line.
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        hits = {f["line"] for f in findings if f["rule_id"] == "TIMEOUT001"}
+        with open(os.path.join(FIX, "rs_vuln.rs"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if line.rstrip().endswith("// TIMEOUT001")
         }
         self.assertTrue(expected_lines.issubset(hits),
                         f"TIMEOUT001 missing from fixture lines {sorted(expected_lines - hits)}")
@@ -1258,8 +1363,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 119, "SARIF should list all 119 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 119,
+        self.assertEqual(len(rules), 121, "SARIF should list all 121 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 121,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -1496,18 +1601,73 @@ class TestFixtures(unittest.TestCase):
             copy.deepcopy(doc["runs"][0]["tool"]["driver"]["rules"][0]))
         bad_docs.append(("duplicate rule id in driver rules", doc))
 
+        # Sourcery follow-up to PRs #65/#67: bool is an int subclass,
+        # so True/1.5 coordinates must be rejected by a strict type
+        # check, and endColumn must be bounded like startColumn.
+        doc = copy.deepcopy(sarif)
+        doc["runs"][0]["results"][0]["locations"][0][
+            "physicalLocation"]["region"]["startLine"] = True
+        bad_docs.append(("startLine is a bool", doc))
+
+        doc = copy.deepcopy(sarif)
+        doc["runs"][0]["results"][0]["locations"][0][
+            "physicalLocation"]["region"]["startColumn"] = 1.5
+        bad_docs.append(("startColumn is a float", doc))
+
+        doc = copy.deepcopy(sarif)
+        doc["runs"][0]["results"][0]["locations"][0][
+            "physicalLocation"]["region"]["endLine"] = True
+        bad_docs.append(("endLine is a bool", doc))
+
+        doc = copy.deepcopy(sarif)
+        doc["runs"][0]["results"][0]["locations"][0][
+            "physicalLocation"]["region"]["endColumn"] = True
+        bad_docs.append(("endColumn is a bool", doc))
+
+        doc = copy.deepcopy(sarif)
+        region = doc["runs"][0]["results"][0]["locations"][0][
+            "physicalLocation"]["region"]
+        region["startColumn"] = 5
+        region["endLine"] = region["startLine"]
+        region["endColumn"] = 2
+        bad_docs.append(("endColumn before startColumn", doc))
+
+        doc = copy.deepcopy(sarif)
+        region = doc["runs"][0]["results"][0]["locations"][0][
+            "physicalLocation"]["region"]
+        region["endLine"] = region["startLine"]
+        region["endColumn"] = 99999
+        bad_docs.append(("endColumn past end of line", doc))
+
         for label, doc in bad_docs:
             with self.subTest(case=label):
                 with self.assertRaises(AssertionError):
                     validate_sarif(doc, self)
 
+        # a well-formed region carrying all four coordinates validates
+        doc = copy.deepcopy(sarif)
+        region = doc["runs"][0]["results"][0]["locations"][0][
+            "physicalLocation"]["region"]
+        uri = doc["runs"][0]["results"][0]["locations"][0][
+            "physicalLocation"]["artifactLocation"]["uri"]
+        with open(uri, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+        start_line = region["startLine"]
+        region["startColumn"] = 1
+        region["endLine"] = start_line
+        region["endColumn"] = len(lines[start_line - 1]) + 1
+        validate_sarif(doc, self)
+
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 119 rules with full        descriptions and help links (issue #7)."""
+        """A clean scan (0 results) still lists all 120 rules with full        descriptions and help links (issue #7), and the empty document
+        validates — zero results is a valid SARIF document, not a
+        defect (Sourcery follow-up to PRs #65/#67)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
         self.assertEqual(code, 0)
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
-        self.assertEqual(len(rules), 119)
+        validate_sarif(sarif, self)
+        self.assertEqual(len(rules), 121)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -1515,6 +1675,49 @@ class TestFixtures(unittest.TestCase):
                 "https://github.com/loophalt/loophalt#rule-")
             for r in rules),
             "0-finding SARIF must still carry full rule metadata")
+
+    def test_sarif_uri_percent_encodes_spaces(self):
+        """Sourcery follow-up to PRs #65/#67: a finding in a path with
+        spaces gets a percent-encoded SARIF uri (%20, no literal
+        space), and the validator still opens the file it names."""
+        with tempfile.TemporaryDirectory() as d:
+            spaced = os.path.join(d, "dir with spaces")
+            os.mkdir(spaced)
+            with open(os.path.join(spaced, "app.py"), "w") as fh:
+                fh.write('API_KEY = "abcdefghijklm"\n')
+            code, sarif = scan_sarif(spaced)
+            self.assertEqual(code, 1)
+            uris = [loc["physicalLocation"]["artifactLocation"]["uri"]
+                    for r in sarif["runs"][0]["results"]
+                    for loc in r["locations"]]
+            self.assertTrue(uris, "SARIF has no result locations")
+            for uri in uris:
+                self.assertIn("%20", uri,
+                              f"uri is not percent-encoded: {uri}")
+                self.assertNotIn(" ", uri,
+                                 f"uri has a literal space: {uri}")
+            validate_sarif(sarif, self)
+
+    def test_sarif_validates_long_line_snippet(self):
+        """Sourcery follow-up to PRs #65/#67: a finding on a line over
+        100 chars still validates — the emitted snippet is truncated
+        by snippet_of, so the validator must compare against the
+        truncated form, not the raw source line."""
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "app.py"), "w") as fh:
+                # a realistic secret value, padded with a comment so
+                # the finding's line runs past 100 chars
+                fh.write('API_KEY = "xK7mN2pQ9rT4vW8yZ1aB3cD5eF6gH0j"'
+                         "  # padding to push this line well past one "
+                         "hundred characters in total length\n")
+            code, sarif = scan_sarif(os.path.join(d, "app.py"))
+            self.assertEqual(code, 1)
+            self.assertTrue(sarif["runs"][0]["results"])
+            snippet = sarif["runs"][0]["results"][0]["locations"][0][
+                "physicalLocation"]["region"]["snippet"]["text"]
+            self.assertTrue(snippet.endswith("..."),
+                            "long-line snippet was not truncated")
+            validate_sarif(sarif, self)
 
     def test_sarif_help_uris_match_readme(self):
         """Every SARIF helpUri fragment has a matching named anchor in
@@ -1871,7 +2074,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("119 rules total", proc.stdout)
+        self.assertIn("121 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2212,8 +2415,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 119,
-                         "--rules should list 119 rule IDs")
+        self.assertEqual(len(ids), 121,
+                         "--rules should list 121 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -2249,6 +2452,32 @@ class TestFixtures(unittest.TestCase):
         self.assertEqual(proc.returncode, 2)
         self.assertIn("unknown rule", proc.stderr)
         self.assertNotIn("Traceback", proc.stderr)
+
+    def test_rule_id_warnings_escape_control_characters(self):
+        """Sourcery follow-up to PRs #65/#67: a user-supplied rule id
+        containing ANSI escapes or newlines is printed escaped on
+        stderr — it must not inject terminal control sequences, in
+        --explain or in a config severity override."""
+        proc = subprocess.run(
+            [sys.executable, SCANNER, "scan", "--explain", "NOPE\x1b[2J999"],
+            capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("unknown rule", proc.stderr)
+        self.assertNotIn("\x1b[2J", proc.stderr,
+                         "--explain printed a raw ANSI escape")
+        self.assertIn(r"NOPE\x1b[2J999", proc.stderr,
+                      "--explain did not escape the rule id")
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "app.py"), "w") as fh:
+                fh.write('API_KEY = "abcdefghijklm"\n')
+            cfg = os.path.join(d, ".loophalt.json")
+            with open(cfg, "w") as fh:
+                json.dump({"severity": {"NOPE\n999": "medium"}}, fh)
+            proc, data = run_scan_full(os.path.join(d, "app.py"))
+            self.assertIsNotNone(data)
+            self.assertIn("unknown rule NOPE\\n999", proc.stderr,
+                          "severity warning did not escape the rule id")
+            self.assertNotIn("Traceback", proc.stderr)
 
     def test_explain_close_match_and_case(self):
         """Rule IDs match case-insensitively, and a near-miss suggests
@@ -2639,6 +2868,132 @@ class TestFixtures(unittest.TestCase):
                 # HttpServer::new from a crate other than actix-web.
                 "fn main() { let s = HttpServer::new(config); }\n"):
             self.assertEqual(hdr001(source), [], source)
+
+    def test_issue478_hdr002_weak_header_values(self):
+        """Issue #478: HDR002 — a security header that is set but
+        misconfigured fires (medium): an HSTS max-age below one year
+        (or missing entirely), a CSP containing 'unsafe-inline' /
+        'unsafe-eval', and an X-Frame-Options value other than DENY /
+        SAMEORIGIN. Strong values, a weak value named only in a
+        comment, a dynamic (variable) value, and a file that is not a
+        served app entrypoint stay silent. Same entrypoint gating as
+        HDR001 (js/py/go)."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def hdr002(source, suffix):
+            with tempfile.NamedTemporaryFile(
+                    suffix=suffix, mode="w", delete=False) as tmp:
+                tmp.write(source)
+                path = tmp.name
+            try:
+                return [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "HDR002"]
+            finally:
+                os.unlink(path)
+
+        # The issue's acceptance fixture: exactly two findings, one
+        # per weak header — and HDR001 stays silent, since headers
+        # are present.
+        weak_py = (
+            "from flask import Flask\n\n"
+            "app = Flask(__name__)\n\n\n"
+            "@app.after_request\n"
+            "def headers(resp):\n"
+            "    resp.headers[\"Content-Security-Policy\"] = "
+            "\"default-src 'self' 'unsafe-inline' 'unsafe-eval'\"\n"
+            "    resp.headers[\"Strict-Transport-Security\"] = "
+            "\"max-age=60\"\n"
+            "    return resp\n\n\n"
+            "if __name__ == \"__main__\":\n"
+            "    app.run()\n")
+        hits = hdr002(weak_py, ".py")
+        self.assertEqual(len(hits), 2,
+                         "the issue fixture must fire HDR002 twice")
+        self.assertEqual({h.line for h in hits}, {8, 9},
+                         "HDR002 must report on the weak-header lines")
+        self.assertTrue(all(h.severity == "medium" for h in hits))
+        # Strong values stay silent.
+        strong_py = (
+            "from flask import Flask\n\n"
+            "app = Flask(__name__)\n\n\n"
+            "@app.after_request\n"
+            "def headers(resp):\n"
+            "    resp.headers[\"Content-Security-Policy\"] = "
+            "\"default-src 'self'\"\n"
+            "    resp.headers[\"Strict-Transport-Security\"] = "
+            "\"max-age=31536000; includeSubDomains\"\n"
+            "    resp.headers[\"X-Frame-Options\"] = \"DENY\"\n"
+            "    return resp\n\n\n"
+            "if __name__ == \"__main__\":\n"
+            "    app.run()\n")
+        self.assertEqual(hdr002(strong_py, ".py"), [],
+                         "strong header values must stay silent")
+        # X-Frame-Options: ALLOWALL fires; a missing max-age fires;
+        # a commented-out weak value and a variable value stay silent.
+        self.assertEqual(len(hdr002(
+            "from flask import Flask\n\n"
+            "app = Flask(__name__)\n\n\n"
+            "@app.after_request\n"
+            "def headers(resp):\n"
+            "    resp.headers[\"X-Frame-Options\"] = \"ALLOWALL\"\n"
+            "    resp.headers[\"Strict-Transport-Security\"] = "
+            "\"includeSubDomains\"\n"
+            "    return resp\n\n\n"
+            "if __name__ == \"__main__\":\n"
+            "    app.run()\n", ".py")), 2,
+            "ALLOWALL and a missing max-age must each fire HDR002")
+        self.assertEqual(hdr002(
+            "from flask import Flask\n\n"
+            "app = Flask(__name__)\n\n\n"
+            "@app.after_request\n"
+            "def headers(resp):\n"
+            "    # resp.headers[\"Content-Security-Policy\"] = "
+            "\"default-src 'self' 'unsafe-inline'\"\n"
+            "    resp.headers[\"Strict-Transport-Security\"] = hsts\n"
+            "    return resp\n\n\n"
+            "if __name__ == \"__main__\":\n"
+            "    app.run()\n", ".py"), [],
+            "a commented-out weak value and a variable value must "
+            "stay silent")
+        # Not a served app entrypoint: no app.run() stays silent.
+        self.assertEqual(hdr002(
+            "from flask import Flask\n\n"
+            "app = Flask(__name__)\n\n\n"
+            "@app.after_request\n"
+            "def headers(resp):\n"
+            "    resp.headers[\"Strict-Transport-Security\"] = "
+            "\"max-age=60\"\n"
+            "    return resp\n", ".py"), [],
+            "a Flask file that never runs must stay silent")
+        # JavaScript (Express + listen) and Go (handler registration)
+        # fire the same three checks.
+        self.assertEqual(len(hdr002(
+            "const express = require('express');\n"
+            "const app = express();\n"
+            "app.use((req, res, next) => {\n"
+            "  res.setHeader('Strict-Transport-Security', 'max-age=60');\n"
+            "  res.setHeader('Content-Security-Policy', "
+            "\"default-src 'self' 'unsafe-eval'\");\n"
+            "  res.setHeader('X-Frame-Options', 'SAMEORIGIN');\n"
+            "  next();\n"
+            "});\n"
+            "app.listen(3000);\n", ".js")), 2,
+            "Express app must fire HDR002 for HSTS and CSP, "
+            "not for SAMEORIGIN")
+        self.assertEqual(len(hdr002(
+            "package main\n\n"
+            "import \"net/http\"\n\n"
+            "func secureHeaders(w http.ResponseWriter, r *http.Request) {\n"
+            "\tw.Header().Set(\"Strict-Transport-Security\", "
+            "\"max-age=31536000; includeSubDomains\")\n"
+            "\tw.Header().Set(\"X-Frame-Options\", \"ALLOWALL\")\n"
+            "}\n\n"
+            "func main() {\n"
+            "\thttp.HandleFunc(\"/\", secureHeaders)\n"
+            "}\n", ".go")), 1,
+            "Go app must fire HDR002 for ALLOWALL, not for a "
+            "one-year max-age")
 
     def test_issue368_dos001_unbounded_body_read(self):
         """Issue #368: DOS001 — io.ReadAll / ioutil.ReadAll on a
@@ -4811,6 +5166,104 @@ class TestFixtures(unittest.TestCase):
         self.assertEqual(string_only, [],
                          "string-only JWT calls must stay silent")
 
+    def test_issue470_jwt001_cs(self):
+        """Issue #470: JWT001 ported to C# — new JwtSecurityToken and
+        JwtSecurityTokenHandler.ReadJwtToken / ReadToken parse without
+        verification and must flag, as must a TokenValidationParameters
+        with ValidateIssuerSigningKey = false, while a real
+        ValidateToken() call with verification enabled stays silent,
+        as do comment-only and string-only mentions."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def jwt_findings(src):
+            with tempfile.NamedTemporaryFile(
+                    suffix=".cs", mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                return [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "JWT001"]
+            finally:
+                os.unlink(path)
+
+        header = ("using System.IdentityModel.Tokens.Jwt;\n"
+                  "using Microsoft.IdentityModel.Tokens;\n"
+                  "\n"
+                  "public class Auth\n"
+                  "{\n"
+                  "    public void Run(string token)\n"
+                  "    {\n")
+
+        parse_only = jwt_findings(
+            header +
+            "        var jwt = new JwtSecurityToken(token);\n"
+            "        var userId = jwt.Subject;\n"
+            "    }\n"
+            "}\n")
+        self.assertEqual(len(parse_only), 1,
+                         "new JwtSecurityToken must fire exactly once")
+        self.assertEqual(parse_only[0].line, 8)
+        self.assertEqual(parse_only[0].severity, "high",
+                         "JWT001 must be high")
+
+        read_token = jwt_findings(
+            header +
+            "        var handler = new JwtSecurityTokenHandler();\n"
+            "        var parsed = handler.ReadJwtToken(token);\n"
+            "        var parsed2 = handler.ReadToken(token);\n"
+            "    }\n"
+            "}\n")
+        self.assertEqual(len(read_token), 2,
+                         "ReadJwtToken / ReadToken must fire once each")
+        self.assertEqual([f.line for f in read_token], [9, 10])
+
+        no_verify = jwt_findings(
+            header +
+            "        var weak = new TokenValidationParameters\n"
+            "        {\n"
+            "            ValidateIssuerSigningKey = false\n"
+            "        };\n"
+            "    }\n"
+            "}\n")
+        self.assertEqual(len(no_verify), 1,
+                         "ValidateIssuerSigningKey = false must fire once")
+        self.assertEqual(no_verify[0].line, 10)
+
+        verified = jwt_findings(
+            header +
+            "        var parameters = new TokenValidationParameters\n"
+            "        {\n"
+            "            ValidateIssuerSigningKey = true,\n"
+            "            IssuerSigningKey = new SymmetricSecurityKey(key),\n"
+            "        };\n"
+            "        var principal = new JwtSecurityTokenHandler()"
+            ".ValidateToken(token, parameters, out var validated);\n"
+            "    }\n"
+            "}\n")
+        self.assertEqual(verified, [],
+                         "ValidateToken with verification enabled must "
+                         "stay silent")
+
+        comment_only = jwt_findings(
+            header +
+            "        // var jwt = new JwtSecurityToken(token);\n"
+            "        // handler.ReadJwtToken(token) is dangerous\n"
+            "        var ok = token.Length;\n"
+            "    }\n"
+            "}\n")
+        self.assertEqual(comment_only, [],
+                         "comment-only JWT calls must stay silent")
+
+        string_only = jwt_findings(
+            header +
+            "        var s = \"new JwtSecurityToken(token)\";\n"
+            "        var t = \"handler.ReadJwtToken(token)\";\n"
+            "    }\n"
+            "}\n")
+        self.assertEqual(string_only, [],
+                         "string-only JWT calls must stay silent")
+
     def test_issue93_go_server_timeouts(self):
         """Issue #93: TMO001 pins the three server shapes — bare
         ListenAndServe flags, a Server struct with ReadHeaderTimeout
@@ -6120,6 +6573,13 @@ class TestFixtures(unittest.TestCase):
                     "    _, _ = bcrypt.GenerateFromPassword(pw, 7)\n"
                     "}\n",
                     {("CRY007", 4, "high"), ("CRY007", 5, "medium")}),
+            ".rs": ("fn f(pw: &str) {\n"
+                    "    let _a = bcrypt::hash(pw, 4).unwrap();\n"
+                    "    let _b = bcrypt::hash(pw, 8).unwrap();\n"
+                    "    let _c = bcrypt::hash_with_result(pw, 4).unwrap();\n"
+                    "}\n",
+                    {("CRY007", 2, "high"), ("CRY007", 3, "medium"),
+                     ("CRY007", 4, "high")}),
         }
         for suffix, (src, expected) in cases.items():
             with tempfile.NamedTemporaryFile(
@@ -6176,6 +6636,12 @@ class TestFixtures(unittest.TestCase):
                     "    _, _ = bcrypt.GenerateFromPassword(pw, 12)\n"
                     "    _, _ = bcrypt.GenerateFromPassword(pw, bcrypt.DefaultCost)\n"
                     "    _, _ = bcrypt.GenerateFromPassword(pw, cost)\n"
+                    "}\n"),
+            ".rs": ("fn f(pw: &str, cost: u32) {\n"
+                    "    let _a = bcrypt::hash(pw, 12).unwrap();\n"
+                    "    let _b = bcrypt::hash(pw, bcrypt::DEFAULT_COST).unwrap();\n"
+                    "    let _c = bcrypt::hash(pw, cost).unwrap();\n"
+                    "    let _d = bcrypt::hash(pw, 10).unwrap();\n"
                     "}\n"),
         }
         for suffix, src in clean.items():
@@ -7635,6 +8101,44 @@ class TestFixtures(unittest.TestCase):
                         f"loophalt: warning: config {cfg}: ignoring "
                         f"unknown rule {rid} in disable" for rid in warnings])
 
+    def test_config_non_string_entries_warn_and_skip(self):
+        """Sourcery follow-up to PRs #65/#67: non-string entries in a
+        config's exclude/disable lists warn and are skipped — they
+        must not be str()-converted into a live exclude/disable, so a
+        directory literally named "123" stays scanned under
+        "exclude": [123]."""
+        with tempfile.TemporaryDirectory() as d:
+            os.mkdir(os.path.join(d, "123"))
+            with open(os.path.join(d, "123", "app.py"), "w") as fh:
+                fh.write('API_KEY = "abcdefghijklm"\n'
+                         "app.run(debug=True)\n")
+            with open(os.path.join(d, "skipme.py"), "w") as fh:
+                fh.write('API_KEY = "abcdefghijklm"\n')
+            with open(os.path.join(d, "app.py"), "w") as fh:
+                fh.write('API_KEY = "abcdefghijklm"\n'
+                         "app.run(debug=True)\n")
+            with open(os.path.join(d, ".loophalt.json"), "w") as fh:
+                json.dump({"exclude": [123, "skipme.py"],
+                           "disable": [456, "SEC001"]}, fh)
+            proc, data = run_scan_full(d)
+            self.assertIsNotNone(data)
+            paths = {f["path"] for f in data["findings"]}
+            self.assertTrue(
+                any(p.endswith(os.path.join("123", "app.py"))
+                    for p in paths),
+                "non-string exclude 123 must not exclude the 123/ "
+                "directory")
+            self.assertFalse(
+                any("skipme.py" in p for p in paths),
+                "string exclude skipme.py must still apply")
+            self.assertNotIn("SEC001", rule_ids(data["findings"]),
+                             "string disable SEC001 must still apply")
+            self.assertIn("DBG001", rule_ids(data["findings"]),
+                          "other findings must survive the config")
+            self.assertIn("non-string entry 123 in exclude", proc.stderr)
+            self.assertIn("non-string entry 456 in disable", proc.stderr)
+            self.assertNotIn("Traceback", proc.stderr)
+
     def test_config_warns_on_unknown_top_level_keys(self):
         """Issue #492: a typo'd top-level key in .loophalt.json warns on
         stderr instead of being dropped silently; known keys stay quiet."""
@@ -8454,6 +8958,40 @@ class TestFixtures(unittest.TestCase):
                 finally:
                     os.unlink(base)
 
+        # Sourcery follow-up to PRs #65/#67: malformed baseline shapes
+        # (a top-level array, a non-list "entries", a non-object entry)
+        # must exit 2 with a clear message, not a traceback.
+        malformed_shape_cases = [
+            ("top-level JSON array", '["SEC001"]'),
+            ("entries as a string",
+             json.dumps({"tool": "loophalt", "version": "1.2.0",
+                         "format": 2, "entries": "x"})),
+            ("entries holding a number",
+             json.dumps({"tool": "loophalt", "version": "1.2.0",
+                         "format": 2, "entries": [123]})),
+        ]
+        for label, content in malformed_shape_cases:
+            with self.subTest(case=label):
+                with tempfile.NamedTemporaryFile(
+                        suffix=".json", delete=False, mode="w") as tmp:
+                    tmp.write(content)
+                    base = tmp.name
+                try:
+                    proc = subprocess.run(
+                        [sys.executable, SCANNER, "scan", target,
+                         "--baseline", base, "--no-color"],
+                        capture_output=True, text=True, cwd=ROOT)
+                    self.assertEqual(proc.returncode, 2,
+                                     f"{label}: bad baseline did not "
+                                     f"exit 2")
+                    self.assertIn("cannot read baseline", proc.stderr,
+                                  f"{label}: no clear baseline error")
+                    self.assertNotIn("Traceback", proc.stderr,
+                                     f"{label}: bad baseline crashed "
+                                     f"with a traceback")
+                finally:
+                    os.unlink(base)
+
         with tempfile.NamedTemporaryFile(suffix=".json",
                                          delete=False) as tmp:
             base = tmp.name
@@ -9169,6 +9707,51 @@ class TestNosqlCs(unittest.TestCase):
             "var repo = new Repo();\n"
             "var found = repo.Find(id);\n")
         self.assertNotIn("NOSQL001", got)
+
+
+class TestLog001Cs(unittest.TestCase):
+    """LOG001 on C# (issue #590): ILogger / Serilog calls writing a
+    password/token/secret to the log."""
+
+    def _log_findings(self, source):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "app.cs")
+            with open(path, "w") as fh:
+                fh.write(source)
+            _, findings = scan(path)
+        return [f for f in findings if f["rule_id"] == "LOG001"]
+
+    def test_ilogger_password_flagged_medium(self):
+        got = self._log_findings(
+            '_logger.LogInformation('
+            '"User login with password {Password}", password);\n')
+        self.assertEqual([f["severity"] for f in got], ["medium"],
+                         f"expected one medium LOG001 (got {got})")
+
+    def test_serilog_token_flagged(self):
+        got = self._log_findings(
+            'Log.Warning("Auth token {Token} rejected", token);\n')
+        self.assertEqual(len(got), 1,
+                         f"expected one LOG001 (got {got})")
+
+    def test_interpolated_secret_flagged(self):
+        got = self._log_findings(
+            '_logger.LogError($"login failed for {password}");\n')
+        self.assertEqual(len(got), 1,
+                         f"expected one LOG001 (got {got})")
+
+    def test_non_sensitive_value_not_flagged(self):
+        got = self._log_findings(
+            '_logger.LogInformation('
+            '"User {User} logged in", username);\n')
+        self.assertEqual(got, [])
+
+    def test_sensitive_word_in_message_only_not_flagged(self):
+        # The word "password" in the message template alone, with no
+        # sensitive value logged, is not a leak.
+        got = self._log_findings(
+            '_logger.LogInformation("Password reset requested");\n')
+        self.assertEqual(got, [])
 
 
 class TestXpath001(unittest.TestCase):
@@ -10178,15 +10761,28 @@ class TestCache(unittest.TestCase):
         when DBG001 was ported to Ruby (issue #295), and to 44 when
         AUTH001 was ported to Ruby (issue #355), and to 45 when
         LOG002 was added for log injection (issue #572), and to 46 when
+        HDR002 was added for weak security-header values (issue #478), and to
+        47 when JWT001 was ported to C# (issue #470), and to 48
+        when SSRF001 was ported to C# and Rust (issue #476), and to 49
+        when TIMEOUT001 was ported to Rust (issue #692), and to 50 when
+        BIND001 was ported to C# (issue #695), and to 51 when
+        CRY007 was ported to Rust (issue #699), and to 52 when
+        LOG001 was ported to C# (issue #590), and to 53 when
         multi-line sink calls stopped being missed (issue #574); the
         version-3 rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 46,
-                         "CACHE_VERSION must be 46 after multi-line sink "
+        self.assertEqual(loophalt.CACHE_VERSION, 53,
+                         "CACHE_VERSION must be 53 after multi-line sink "
                          "calls stopped being missed (issue #574) landed "
-                         "on top of LOG002 (issue #572) landed on top of "
-                         "the AUTH001 Ruby "
+                         "on top of the LOG001 C# port "
+                         "(issue #590) landed on top of the CRY007 Rust "
+                         "port (issue #699) landed on top of the BIND001 C# "
+                         "port (issue #695) landed on top of the TIMEOUT001 Rust "
+                         "port (issue #692) landed on top of the SSRF001 C# and "
+                         "Rust port (issue #476) landed on top of the JWT001 C# port "
+                         "(issue #470) landed on top of HDR002 "
+                         "(issue #478) landed on top of LOG002 (issue #572) landed on top of the AUTH001 Ruby "
                          "port (issue #355) landed on top of the DBG001 Ruby "
                          "port (issue #295) landed on top of taint flowing "
                          "through derived expressions (issue #222) on top "
@@ -11644,6 +12240,55 @@ class TestSSRFHttpClients(unittest.TestCase):
         self.assertEqual(rb_lines, [5, 6, 7, 8, 9, 10, 11, 12],
                          f"Ruby SSRF sinks must fire on lines 5-12 only, "
                          f"got lines {rb_lines}")
+
+    def test_csharp_and_rust_http_clients_flagged_only_when_dynamic(self):
+        cs_sample = (
+            "using System.Net.Http;\n"
+            "\n"
+            "public class Fetch\n"
+            "{\n"
+            "    public async Task Get(HttpRequest Request)\n"
+            "    {\n"
+            "        var http = new HttpClient();\n"
+            "        var target = Request.Query[\"url\"];\n"
+            "        var resp = await http.GetAsync(target);\n"
+            "        var resp2 = await http.PostAsync(Request.Query[\"endpoint\"], null);\n"
+            "        var resp3 = await http.GetStringAsync(\"https://api.example.com/\" + target);\n"
+            "        var safe = await http.GetAsync(\"https://api.example.com/health\");\n"
+            "        var other = new OtherClient();\n"
+            "        var miss = await other.GetAsync(target);\n"
+            "        // var hidden = await http.GetAsync(target);\n"
+            "    }\n"
+            "}\n"
+        )
+        rs_sample = (
+            "use std::env;\n"
+            "\n"
+            "async fn fetch() {\n"
+            "    let target = std::env::args().nth(1).unwrap();\n"
+            "    let body = reqwest::get(&target).await.unwrap();\n"
+            "    let direct = reqwest::post(&std::env::args().nth(2).unwrap()).await.unwrap();\n"
+            "    let http = reqwest::Client::new();\n"
+            "    let resp = http.get(&target).send().await.unwrap();\n"
+            "    let chained = reqwest::Client::new().get(&target).send().await.unwrap();\n"
+            "    let safe = reqwest::get(\"https://api.example.com/health\").await.unwrap();\n"
+            "    let other = OtherClient::new();\n"
+            "    let miss = other.get(&target).send().await.unwrap();\n"
+            "    // let hidden = reqwest::get(&target).await.unwrap();\n"
+            "}\n"
+        )
+        cs_lines = self._ssrf_lines(cs_sample, ".cs")
+        rs_lines = self._ssrf_lines(rs_sample, ".rs")
+        self.assertEqual(cs_lines, [9, 10, 11],
+                         f"HttpClient GetAsync/PostAsync/GetStringAsync "
+                         f"with a tainted URL must fire on lines 9-11 only, "
+                         f"got lines {cs_lines}")
+        self.assertEqual(rs_lines, [5, 6, 8, 9],
+                         f"reqwest::get/post, a Client::new() variable and "
+                         f"a Client::new() chain with a tainted URL must "
+                         f"fire on lines 5, 6, 8 and 9 only, got lines "
+                         f"{rs_lines}")
+
 
 
 class TestRuleExceptionDiagnostics(unittest.TestCase):
@@ -13204,6 +13849,49 @@ class TestIssue580Bind001RubyHost(unittest.TestCase):
                 self.assertEqual(self._bind_lines(src), [])
 
 
+class TestIssue695Bind001CSharp(unittest.TestCase):
+    """BIND001 must catch C# Kestrel / TcpListener binds to 0.0.0.0
+    (or any interface) without false-positiving on loopback binds."""
+
+    def _bind_lines(self, code):
+        with tempfile.NamedTemporaryFile(suffix=".cs", mode="w",
+                                         delete=False) as tmp:
+            tmp.write(code)
+            path = tmp.name
+        try:
+            _code, findings = scan(path)
+        finally:
+            os.unlink(path)
+        return [f["line"] for f in findings if f["rule_id"] == "BIND001"]
+
+    def test_csharp_all_interfaces_positive_cases(self):
+        cases = [
+            'builder.WebHost.UseUrls("http://0.0.0.0:5000");\n',
+            'builder.WebHost.UseUrls("http://*:5000");\n',
+            'app.Urls.Add("http://0.0.0.0:5000");\n',
+            'builder.WebHost.ConfigureKestrel(o => o.ListenAnyIP(5000));\n',
+            'builder.WebHost.ConfigureKestrel(o => o.Listen(IPAddress.Any, 5000));\n',
+            'var listener = new TcpListener(IPAddress.Any, 8080);\n',
+            'var endpoint = new IPEndPoint(IPAddress.Any, 8080);\n',
+        ]
+        for src in cases:
+            with self.subTest(src=src.strip()):
+                self.assertEqual(self._bind_lines(src), [1])
+
+    def test_csharp_loopback_negative_cases(self):
+        cases = [
+            'builder.WebHost.UseUrls("http://127.0.0.1:5000");\n',
+            'app.Urls.Add("http://127.0.0.1:5000");\n',
+            'builder.WebHost.ConfigureKestrel(o => o.ListenLocalhost(5000));\n',
+            'builder.WebHost.ConfigureKestrel(o => o.Listen(IPAddress.Loopback, 5000));\n',
+            'var listener = new TcpListener(IPAddress.Loopback, 8080);\n',
+            'var endpoint = new IPEndPoint(IPAddress.Loopback, 8080);\n',
+        ]
+        for src in cases:
+            with self.subTest(src=src.strip()):
+                self.assertEqual(self._bind_lines(src), [])
+
+
 class TestUpl001Cs(unittest.TestCase):
     """Issue #594: UPL001 C# IFormFile / Request.Form.Files upload without validation."""
 
@@ -13754,6 +14442,312 @@ class TestIssue574MultilineSinkCalls(unittest.TestCase):
             '    "ls")\n',
             lambda m, ctx: m.rule_CMD002(ctx))
         self.assertEqual(hits, [])
+
+
+class TestNosqlRust(unittest.TestCase):
+    """Issue #596: NOSQL001 Rust mongodb driver queries."""
+
+    def _scan_rs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".rs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "NOSQL001"]
+        finally:
+            os.unlink(path)
+
+    def test_tainted_doc_filter_flags_high_with_taint(self):
+        src = (
+            "use mongodb::{bson::doc, Collection};\n"
+            "async fn q(col: &Collection<Document>) {\n"
+            "    let username = std::env::args().nth(1).unwrap();\n"
+            '    let filter = doc! { "user": username };\n'
+            "    let _cur = col.find(filter).await.unwrap();\n"
+            "}\n"
+        )
+        hits = self._scan_rs(src)
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].severity, "high")
+        self.assertTrue(hits[0].taint)
+
+    def test_static_filter_and_non_mongo_stay_silent(self):
+        clean = (
+            "use mongodb::{bson::doc, Collection};\n"
+            "async fn q(col: &Collection<Document>) {\n"
+            '    let filter = doc! { "role": "admin" };\n'
+            "    let _cur = col.find_one(filter).await.unwrap();\n"
+            "}\n"
+        )
+        self.assertEqual(self._scan_rs(clean), [])
+        non_mongo = (
+            "fn q(items: &MyMap) {\n"
+            "    let k = std::env::args().nth(1).unwrap();\n"
+            "    let _v = items.find(k);\n"
+            "}\n"
+        )
+        self.assertEqual(self._scan_rs(non_mongo), [])
+
+
+class TestIssue726Cmd002NumericCast(unittest.TestCase):
+    """int()/float() can only produce a number, so a command assembled
+    from them — and from variables holding them — cannot carry a shell
+    metacharacter. CMD002 used to flag those because the sink-side taint
+    check still saw the source mention (issue #726)."""
+
+    @staticmethod
+    def _scan_py(code):
+        with tempfile.NamedTemporaryFile(suffix=".py", mode="w",
+                                         delete=False) as tmp:
+            tmp.write(code)
+            path = tmp.name
+        try:
+            _code, findings = scan(path)
+        finally:
+            os.unlink(path)
+        return findings
+
+    def _cmd002(self, code):
+        return [f for f in self._scan_py(code) if f["rule_id"] == "CMD002"]
+
+    def test_issue_repros_stay_silent(self):
+        """The three repros from the issue: the inline cast, and the
+        assigned int/float reached through a variable."""
+        for body in (
+            'os.system("ls " + str(int(user)))',
+            "n = int(user)\nos.system(n)",
+            'n = float(user)\nos.system("sleep " + str(n))',
+        ):
+            code = "import os, sys\nuser = sys.argv[1]\n" + body + "\n"
+            self.assertEqual(self._cmd002(code), [],
+                             "numeric cast must stay silent:\n" + code)
+
+    def test_assigned_int_concatenated_stays_silent(self):
+        code = ("import os, sys\nuser = sys.argv[1]\n"
+                'n = int(user)\nos.system("ls " + n)\n')
+        self.assertEqual(self._cmd002(code), [])
+
+    def test_tainted_commands_still_fire(self):
+        """The controls from the issue: a raw source, a bare str()
+        wrapper, a variable that is not numeric-only, and a numeric
+        fragment concatenated to a tainted one."""
+        for body in (
+            'os.system("ls " + user)',
+            'os.system("ls " + str(user))',
+            "n = user\nos.system(n)",
+            'os.system("ls " + str(user) + str(int(pid)))',
+        ):
+            code = "import os, sys\nuser = sys.argv[1]\n" + body + "\n"
+            hits = self._cmd002(code)
+            self.assertEqual(len(hits), 1,
+                             "expected one CMD002 for:\n" + code)
+            self.assertEqual(hits[0]["severity"], "critical")
+
+
+class TestJwt002Cs(unittest.TestCase):
+    """Issue #472: JWT002 C# TokenValidationParameters with alg none / validation disabled."""
+
+    def _scan_cs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "JWT002"]
+        finally:
+            os.unlink(path)
+
+    def test_weak_validation_parameters_flag_high(self):
+        cases = [
+            "var tvp = new TokenValidationParameters { ValidateIssuerSigningKey = false };\n",
+            "var tvp = new TokenValidationParameters { ValidAlgorithms = new[] { SecurityAlgorithms.None } };\n",
+            "var tvp = new TokenValidationParameters { ValidAlgorithms = new[] { \"none\" } };\n",
+            "var tvp = new TokenValidationParameters { SignatureValidator = (tok, p) => new JwtSecurityToken(tok) };\n",
+            "var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(\"secret\"));\n",
+        ]
+        for src in cases:
+            hits = self._scan_cs(src)
+            self.assertEqual(len(hits), 1, f"expected 1 JWT002 for:\n{src}")
+            self.assertEqual(hits[0].severity, "high")
+
+    def test_strict_validation_and_comments_stay_silent(self):
+        clean = (
+            "// ValidateIssuerSigningKey = false;\n"
+            "var tvp = new TokenValidationParameters {\n"
+            "    ValidateIssuerSigningKey = true,\n"
+            "    IssuerSigningKey = strongKey,\n"
+            "    ValidAlgorithms = new[] { SecurityAlgorithms.HmacSha256 }\n"
+            "};\n"
+        )
+        self.assertEqual(self._scan_cs(clean), [])
+
+
+class TestTimeout001Cs(unittest.TestCase):
+    """Issue #593: TIMEOUT001 C# HttpClient created without Timeout."""
+
+    def _scan_cs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "TIMEOUT001"]
+        finally:
+            os.unlink(path)
+
+    def test_httpclient_without_timeout_flags_medium_once(self):
+        src = (
+            "var client = new HttpClient();\n"
+            "var body = await client.GetStringAsync(url);\n"
+            "var other = new HttpClient();\n"
+        )
+        hits = self._scan_cs(src)
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].severity, "medium")
+
+    def test_httpclient_with_timeout_stays_silent(self):
+        clean = (
+            "var client = new HttpClient();\n"
+            "client.Timeout = TimeSpan.FromSeconds(30);\n"
+            "var body = await client.GetStringAsync(url);\n"
+        )
+        self.assertEqual(self._scan_cs(clean), [])
+        init = (
+            "var client = new HttpClient() { Timeout = TimeSpan.FromSeconds(30) };\n"
+            "var body = await client.GetStringAsync(url);\n"
+        )
+        self.assertEqual(self._scan_cs(init), [])
+
+
+class TestXpath001Cs(unittest.TestCase):
+    """Issue #568: XPATH001 C# SelectSingleNode / XPathNavigator with user input."""
+
+    def _scan_cs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "XPATH001"]
+        finally:
+            os.unlink(path)
+
+    def test_dynamic_xpath_sinks_flag_high_with_taint(self):
+        cases = [
+            (
+                "var name = Request.Query[\"name\"];\n"
+                "var doc = new XmlDocument();\n"
+                "doc.Load(\"users.xml\");\n"
+                "var node = doc.SelectSingleNode(\"//user[name='\" + name + \"']\");\n"
+            ),
+            (
+                "var role = Request.Query[\"role\"];\n"
+                "var doc = new XmlDocument();\n"
+                "var nodes = doc.SelectNodes($\"//user[role='{role}']\");\n"
+            ),
+            (
+                "var q = Request.Query[\"q\"];\n"
+                "var doc = new XmlDocument();\n"
+                "XPathNavigator nav = doc.CreateNavigator();\n"
+                "var it = nav.Select($@\"//item[@k='{q}']\");\n"
+            ),
+            (
+                "var q = Request.Query[\"q\"];\n"
+                "var doc = new XmlDocument();\n"
+                "var nav = doc.CreateNavigator();\n"
+                "var res = nav.Evaluate(\"count(//item[@k='\" + q + \"'])\");\n"
+            ),
+        ]
+        for src in cases:
+            hits = self._scan_cs(src)
+            self.assertEqual(len(hits), 1, f"expected 1 XPATH001 for:\n{src}")
+            self.assertEqual(hits[0].severity, "high")
+            self.assertTrue(hits[0].taint)
+
+    def test_static_compiled_and_linq_stay_silent(self):
+        static = (
+            "var doc = new XmlDocument();\n"
+            "var node = doc.SelectSingleNode(\"//user[name='alice']\");\n"
+            "var verbatim = doc.SelectNodes(@\"//user[active='true']\");\n"
+        )
+        linq_and_compiled = (
+            "using System.Xml.XPath;\n"
+            "var doc = new XmlDocument();\n"
+            "var nav = doc.CreateNavigator();\n"
+            "var expr = nav.Compile(\"//user[name=$u]\");\n"
+            "var selected = users.Select(u => u.Name);\n"
+            "// doc.SelectSingleNode(\"//user[name='\" + name + \"']\");\n"
+        )
+        self.assertEqual(self._scan_cs(static), [])
+        self.assertEqual(self._scan_cs(linq_and_compiled), [])
+
+
+class TestXxe001Cs(unittest.TestCase):
+    """Issue #565: XXE001 C# XmlDocument / XmlReader without DTD hardening."""
+
+    def _scan_cs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "XXE001"]
+        finally:
+            os.unlink(path)
+
+    def test_unhardened_xml_document_and_dtd_parse_flag_high(self):
+        cases = [
+            (
+                "var doc = new XmlDocument();\n"
+                "doc.LoadXml(userXml);\n"
+            ),
+            (
+                "var doc = new XmlDocument();\n"
+                "doc.Load(xmlPath);\n"
+            ),
+            (
+                "var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Parse };\n"
+                "using var reader = XmlReader.Create(path, settings);\n"
+            ),
+            (
+                "var settings = new XmlReaderSettings();\n"
+                "settings.DtdProcessing = DtdProcessing.Parse;\n"
+                "using var reader = XmlReader.Create(path, settings);\n"
+            ),
+        ]
+        for src in cases:
+            hits = self._scan_cs(src)
+            self.assertEqual(len(hits), 1, f"expected 1 XXE001 for:\n{src}")
+            self.assertEqual(hits[0].severity, "high")
+
+    def test_hardened_and_static_xml_stay_silent(self):
+        clean = (
+            "var doc = new XmlDocument();\n"
+            "doc.XmlResolver = null;\n"
+            "doc.LoadXml(userXml);\n"
+            "var safe = new XmlDocument();\n"
+            "safe.LoadXml(\"<root/>\");\n"
+            "var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit };\n"
+            "using var reader = XmlReader.Create(path, settings);\n"
+            "using var defReader = XmlReader.Create(path);\n"
+            "// doc.LoadXml(userXml);\n"
+        )
+        self.assertEqual(self._scan_cs(clean), [])
 
 
 if __name__ == "__main__":

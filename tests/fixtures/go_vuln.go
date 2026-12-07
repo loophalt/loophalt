@@ -37,6 +37,7 @@ var db *sql.DB
 
 const apiKey = "sk-live-9f2k4m7q8w3e5r6t7y2u9i4o6p1" // SEC001
 const password = "s3cr3t-p@ssw0rd-2024" // SEC002
+const sessionToken = "xK9mQ2vZ8wLp4RtY7uI3oP6sA1dF5gH0jK9mN3bV6cX8z" // SEC005 (issue #729)
 
 func getUser(name string) {
 	q := fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", name) // SQLI003

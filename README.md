@@ -18,7 +18,7 @@ This project is tested with BrowserStack.
 **Loophalt** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
 crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#
-and Dockerfiles, plus Terraform and Kubernetes manifests**. 119 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
+and Dockerfiles, plus Terraform and Kubernetes manifests**. 121 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
 
@@ -415,7 +415,7 @@ Loophalt found 3 issue(s): 1 critical, 2 high, 0 medium
   (no shell). Never concatenate input into a command string.
 ```
 
-## Rules (119)
+## Rules (121)
 The catalogue is also available as JSON — the same fields
 `scan --explain` shows — so docs and tooling need not maintain the
 list by hand:
@@ -454,6 +454,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-cmd005"></a>CMD005 | critical | Ruby `system`/backticks/`exec`/`Open3` with interpolated or tainted command (critical) or dynamic command of unknown origin (high) |
 | <a name="rule-cmd006"></a>CMD006 | critical | C# `Process.Start` / `ProcessStartInfo` with user-controlled input, especially `cmd.exe /c` / `powershell` (critical for a shell, high for a tainted argument) |
 | <a name="rule-cmd007"></a>CMD007 | critical | Rust `Command::new("sh").arg("-c", …)` with tainted input (critical) / tainted program or argument (high) |
+| <a name="rule-cmd008"></a>CMD008 | critical | Ruby `open("\|…")` / `Kernel.open("\|…")` pipe command execution or dynamic `open()` with tainted input |
 | <a name="rule-path001"></a>PATH001 | high | File operation on user-influenced path (JS/TS, Python `open()` / Flask `send_file` / `send_from_directory`, Go, PHP, Ruby `File.read`/`File.open`/`IO.read`/`send_file`, Rust `fs::read`/`File::open`) |
 | <a name="rule-path002"></a>PATH002 | medium | `..` traversal combined with user input |
 | <a name="rule-path003"></a>PATH003 | high | Predictable temp file name via `tempfile.mktemp()` (Python) |
@@ -478,7 +479,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-ssrf001"></a>SSRF001 | high | HTTP request URL built from user input |
 | <a name="rule-auth001"></a>AUTH001 | medium | Sensitive route without visible auth — Express, Flask, Go (gin/chi/mux), Laravel `Route::` and Symfony `#[Route]`, Rails controllers (heuristic) |
 | <a name="rule-cors001"></a>CORS001 | medium | Wildcard CORS (`Access-Control-Allow-Origin: *`) |
-| <a name="rule-jwt001"></a>JWT001 | high | JWT decoded without verification (`jwt.decode`; Go `ParseUnverified` / nil key function; Rust `dangerous_insecure_decode` / `Validation::new(Algorithm::None)`) |
+| <a name="rule-jwt001"></a>JWT001 | high | JWT decoded without verification (`jwt.decode`; Go `ParseUnverified` / nil key function; Rust `dangerous_insecure_decode` / `Validation::new(Algorithm::None)`; C# `JwtSecurityToken` / `ReadJwtToken`) |
 | <a name="rule-tls001"></a>TLS001 | high | Disabled TLS verification (JS, Python, PHP, Ruby `verify_mode = OpenSSL::SSL::VERIFY_NONE`, Rust `danger_accept_invalid_certs(true)`) |
 | <a name="rule-dbg001"></a>DBG001 | medium | Debug mode enabled (`debug=True`, `DEBUG = True`, Go `net/http/pprof` / `expvar` debug endpoints, Rails `consider_all_requests_local = true`, Ruby `binding.pry` / `byebug` / `debugger`) |
 | <a name="rule-err001"></a>ERR001 | medium | Stack traces / exception details sent to client |
@@ -496,11 +497,12 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-jwt002"></a>JWT002 | high | JWT `none` algorithm / weak secret / verification disabled — Go: `WithValidMethods(["none"])`, `WithoutClaimsValidation()` |
 | <a name="rule-tls002"></a>TLS002 | medium | Weak/outdated TLS versions (SSLv3, TLS 1.0/1.1; Ruby `ssl_version = :TLSv1`) |
 | <a name="rule-cry005"></a>CRY005 | medium | ECB mode or zero/static IV |
-| <a name="rule-log001"></a>LOG001 | medium | Sensitive data (passwords/tokens) written to logs |
+| <a name="rule-log001"></a>LOG001 | medium | Sensitive data (passwords/tokens) written to logs — including C# `ILogger` / Serilog calls |
 | <a name="rule-log002"></a>LOG002 | medium | Log injection — user input concatenated or interpolated into a log message (CWE-117) |
 | <a name="rule-ldap001"></a>LDAP001 | high | LDAP injection via unescaped input (JS, Python, PHP, Ruby, C#) |
 | <a name="rule-xpath001"></a>XPATH001 | high | XPath injection — user input concatenated into an XPath expression (Python lxml, JS `document.evaluate`, PHP `DOMXPath::query`, Ruby Nokogiri `.xpath`/`.search`/`.at_xpath`/`.at`) |
 | <a name="rule-hdr001"></a>HDR001 | medium | Missing security headers (Express/Flask/Go net/http/PHP request handlers/ASP.NET Core minimal APIs/Rust axum and actix-web, app-level heuristic) |
+| <a name="rule-hdr002"></a>HDR002 | medium | Security header set with a weak value — HSTS max-age below one year or missing, CSP with 'unsafe-inline'/'unsafe-eval', X-Frame-Options other than DENY/SAMEORIGIN (Express/Flask/Go net/http, app-level heuristic) |
 | <a name="rule-ssti001"></a>SSTI001 | high | Server-side template injection — input used AS the template (EJS/Pug/Jinja2/Go templates/Twig/Ruby ERB) |
 | <a name="rule-cookie001"></a>COOKIE001 | medium | Cookie set without HttpOnly, or HttpOnly/Secure explicitly disabled |
 | <a name="rule-rand004"></a>RAND004 | medium | `rand()`/`mt_rand()`/`uniqid()` for tokens/secrets (PHP) |
@@ -523,7 +525,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-perm001"></a>PERM001 | medium | World-writable file permissions — `chmod` with 0777/0666 (ordinary 0644/0755 stay silent) |
 | <a name="rule-bind001"></a>BIND001 | medium | Service bound to `0.0.0.0` (all network interfaces) instead of `127.0.0.1` |
 | <a name="rule-ssh001"></a>SSH001 | high | SSH host-key verification disabled — paramiko `AutoAddPolicy`, Go `InsecureIgnoreHostKey`, `StrictHostKeyChecking=no`, Rails `verify_host_key: false` |
-| <a name="rule-timeout001"></a>TIMEOUT001 | medium | Python `requests` / Ruby `HTTParty` call with no `timeout` (can hang forever) |
+| <a name="rule-timeout001"></a>TIMEOUT001 | medium | Python `requests` / Ruby `HTTParty` / Rust `reqwest` call with no `timeout` (can hang forever) |
 | <a name="rule-dos001"></a>DOS001 | medium | Go `io.ReadAll` / `ioutil.ReadAll` on a request body with no size limit — `http.MaxBytesReader` / `io.LimitReader` stay silent |
 | <a name="rule-exc001"></a>EXC001 | medium | Exception silently swallowed: Python `except: pass`, JavaScript empty `catch` blocks and `.catch()` handlers, PHP empty `catch` blocks, Go empty `if err != nil {}` blocks, and C# empty `catch` blocks |
 | <a name="rule-assert001"></a>ASSERT001 | medium | `assert` used as runtime validation — Python `assert` (stripped under `-O`) and PHP `assert()` guarding user input, auth or permissions (compiled out when `zend.assertions=-1`) |
@@ -939,7 +941,7 @@ loophalt/
 ├── README.md
 └── tests/
     ├── selftest.py        # python3 tests/selftest.py
-    └── fixtures/          # 35 fixtures (18 vulnerable + 17 clean)
+    └── fixtures/          # 50 fixtures (26 vulnerable + 24 clean)
 ```
 
 ## Contributing

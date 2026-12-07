@@ -1,6 +1,7 @@
 <?php
 // Fixture: vulnerable PHP (intentionally insecure — scanner must flag)
 $api_key = "sk-live-9f2k4m7q8w3e5r6t7y2u9i4o6p1"; // SEC001
+$session_token = "xK9mQ2vZ8wLp4RtY7uI3oP6sA1dF5gH0jK9mN3bV6cX8z"; // SEC005 (issue #729)
 
 $id = $_GET['id']; // tainted
 $result = mysqli_query($conn, "SELECT * FROM users WHERE id = " . $id); // SQLI004

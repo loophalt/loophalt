@@ -3,7 +3,9 @@ using System;
 using System.Data.SqlClient;
 using System.Diagnostics;
 using System.DirectoryServices;
+using System.IdentityModel.Tokens.Jwt;
 using System.IO;
+using Microsoft.IdentityModel.Tokens;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.Serialization.Formatters.Binary;
@@ -65,6 +67,14 @@ public class Vulnerable
         handler.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator; // TLS005
         handler.ServerCertificateCustomValidationCallback = (sender, cert, chain, errors) => errors == SslPolicyErrors.None; // safe: validates
 
+        var token = Request.Headers["Authorization"]; // tainted
+        var jwtHandler = new JwtSecurityTokenHandler();
+        var jwt = new JwtSecurityToken(token); // JWT001 (parse-only, no verification)
+        var userId = jwt.Subject;
+        var parsed = jwtHandler.ReadJwtToken(token); // JWT001
+        var parsed2 = jwtHandler.ReadToken(token); // JWT001
+        var weakParams = new TokenValidationParameters { ValidateIssuerSigningKey = false }; // JWT001
+
         var hash = MD5.Create().ComputeHash(Encoding.UTF8.GetBytes(password)); // CRY001
         var hash2 = SHA1.Create().ComputeHash(Encoding.UTF8.GetBytes(password)); // CRY002
         var hash3 = SHA256.Create().ComputeHash(Encoding.UTF8.GetBytes(password)); // CRY006
@@ -78,6 +88,9 @@ public class Vulnerable
         var users = client.GetDatabase("app").GetCollection<User>("users");
         var found = users.Find(BsonDocument.Parse(Request.Query["filter"])).FirstOrDefault(); // NOSQL001 (BsonDocument.Parse of request data)
         var byId = users.Find(Builders<User>.Filter.Eq(u => u.Id, id)).FirstOrDefault(); // NOSQL001 (tainted filter)
+        // LOG001 (issue #590): ILogger / Serilog calls writing secrets to logs
+        _logger.LogInformation("User login with password {Password}", password); // LOG001
+        Log.Warning("Auth token {Token} rejected", token); // LOG001 (Serilog)
         var safeUser = users.Find(Builders<User>.Filter.Eq(u => u.Id, "507f1f77bcf86cd799439011")).FirstOrDefault(); // safe: literal filter
         // LDAP injection (issue #569): DirectorySearcher filter built from user input
         var ldapUid = Request.Query["uid"]; // tainted
@@ -88,6 +101,18 @@ public class Vulnerable
         var privateKey = "-----BEGIN PRIVATE KEY-----"; // SEC003
         var awsAccessKey = "AKIAIOSFODNN7EXAMPLE"; // SEC004
         var apiToken = "Zx9kQ2mV7pL4tR8wB3nF6yH1cJ5dG0sA"; // SEC005
+    }
+
+    // SSRF001 (issue #476): HttpClient calls with a user-controlled URL
+    public async Task FetchUrl(HttpRequest Request)
+    {
+        var http = new HttpClient();
+        var target = Request.Query["url"]; // tainted
+        var resp = await http.GetAsync(target); // SSRF001 (tainted var)
+        var resp2 = await http.PostAsync(Request.Query["endpoint"], null); // SSRF001 (direct source)
+        var resp3 = await http.GetStringAsync("https://api.example.com/" + target); // SSRF001 (concat)
+        var resp4 = await http.GetAsync($"https://api.example.com/{target}"); // SSRF001 (interpolation)
+        var safe = await http.GetAsync("https://api.example.com/health"); // safe: literal URL
     }
 
     public void ConfigureApp(string[] args)
@@ -192,4 +217,48 @@ public string ReadTraversal(HttpRequest Request)
 public IActionResult OpenRedirect(HttpRequest Request)
 {
     return Redirect(Request.Query["next"]); // REDIR001
+}
+
+// BIND001 (issue #695): Kestrel / TcpListener bound to all interfaces.
+public class BindAllInterfaces
+{
+    public void Configure(WebApplicationBuilder builder)
+    {
+        builder.WebHost.UseUrls("http://0.0.0.0:5000"); // BIND001
+        builder.WebHost.UseUrls("http://*:5000"); // BIND001
+        builder.WebHost.ConfigureKestrel(o => o.ListenAnyIP(5000)); // BIND001
+        builder.WebHost.ConfigureKestrel(o => o.Listen(IPAddress.Any, 5000)); // BIND001
+        var listener = new TcpListener(IPAddress.Any, 8080); // BIND001
+        var endpoint = new IPEndPoint(IPAddress.Any, 8080); // BIND001
+    }
+}
+
+public TokenValidationParameters WeakTokenValidation()
+{
+    return new TokenValidationParameters
+    {
+        ValidateIssuerSigningKey = false, // JWT002
+        ValidAlgorithms = new[] { SecurityAlgorithms.None } // JWT002
+    };
+}
+
+public async Task<string> FetchNoTimeout(string url)
+{
+    var http = new HttpClient(); // TIMEOUT001
+    return await http.GetStringAsync(url);
+}
+
+public XmlNode LookupUserXpath(HttpRequest req)
+{
+    var name = req.Query["name"];
+    var doc = new XmlDocument();
+    doc.Load("users.xml");
+    return doc.SelectSingleNode("//user[name='" + name + "']"); // XPATH001
+}
+
+public XmlDocument ParseUnsafeXml(string userXml)
+{
+    var doc = new XmlDocument();
+    doc.LoadXml(userXml); // XXE001
+    return doc;
 }

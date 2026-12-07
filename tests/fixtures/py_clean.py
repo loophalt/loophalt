@@ -16,6 +16,7 @@ CSRFProtect(app)
 @app.after_request
 def security_headers(resp):
     resp.headers["Content-Security-Policy"] = "default-src 'self'"
+    resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     resp.headers["X-Frame-Options"] = "DENY"
     return resp
 

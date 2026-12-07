@@ -408,3 +408,9 @@ class Admin::UsersController < ApplicationController
     render json: @user
   end
 end
+
+# --- Issue #721: Ruby Kernel#open / bare open() with leading '|' pipe (CMD008) ---
+open("|ls -la") # CMD008 (bare open with pipe)
+open("|cat #{params[:file]}") # CMD008 (interpolated pipe)
+Kernel.open("|whoami") # CMD008 (Kernel.open with pipe)
+Kernel.open("|grep " + params[:q]) # CMD008 (concatenated pipe)

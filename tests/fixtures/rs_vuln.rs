@@ -2,6 +2,7 @@
 use std::fs;
 use std::fs::File;
 use std::process::Command;
+use std::time::Duration;
 
 fn main() {
     let api_key = "sk-live-9f2h7dKQp4vX8wZ1mN6b"; // SEC001
@@ -37,8 +38,8 @@ fn main() {
     Command::new("sh").arg("-c").arg("ls -la").output().unwrap(); // safe: literal -c arg
 
     // TLS verification disabled (reqwest).
-    let _client = reqwest::Client::builder().danger_accept_invalid_certs(true).build().unwrap(); // TLS001
-    let _safe_client = reqwest::Client::builder().danger_accept_invalid_certs(false).build().unwrap(); // safe
+    let _client = reqwest::Client::builder().timeout(Duration::from_secs(10)).danger_accept_invalid_certs(true).build().unwrap(); // TLS001
+    let _safe_client = reqwest::Client::builder().timeout(Duration::from_secs(10)).danger_accept_invalid_certs(false).build().unwrap(); // safe
 
     // Weak hashes for passwords.
     let _hash = md5::compute(password.as_bytes()); // CRY001 (MD5 password hash)
@@ -94,6 +95,41 @@ fn main() {
     let _local = TcpListener::bind("127.0.0.1:8080"); // safe
 }
 
+// SSRF001 (issue #476): reqwest calls with a user-controlled URL.
+async fn fetch_remote() {
+    let target = std::env::args().nth(11).unwrap(); // tainted
+    let _body = reqwest::get(&target).await.unwrap().text().await.unwrap(); // SSRF001 (tainted var)
+    let _direct = reqwest::post(&std::env::args().nth(12).unwrap()).await.unwrap(); // SSRF001 (direct source)
+    let http = reqwest::Client::new();
+    let _resp = http.get(&target).send().await.unwrap(); // SSRF001 (client var)
+    let _chained = reqwest::Client::new().get(&target).send().await.unwrap(); // SSRF001 (Client::new chain)
+    let _safe = reqwest::get("https://api.example.com/health").await.unwrap(); // safe: literal URL
+}
+
+// TIMEOUT001 (issue #692): reqwest calls with no timeout configured.
+async fn fetch_no_timeout() {
+    let client = reqwest::Client::new();
+    let _r1 = client.get("https://example.com/").send().await.unwrap(); // TIMEOUT001
+    let _r2 = reqwest::get("https://example.com/").await.unwrap(); // TIMEOUT001
+    let _c = reqwest::Client::new().post("https://example.com").send().await.unwrap(); // TIMEOUT001
+    let _b = reqwest::Client::builder().build().unwrap(); // TIMEOUT001
+    let _multi = client
+        .post("https://example.com/") // TIMEOUT001
+        .send()
+        .await
+        .unwrap();
+    let _timed = reqwest::Client::builder() // safe: builder timeout
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let _ok = _timed.get("https://example.com/").send().await.unwrap(); // safe: timed client
+    let _per = client.get("https://example.com/")
+        .timeout(Duration::from_secs(5)) // safe: per-request timeout
+        .send()
+        .await
+        .unwrap();
+}
+
 async fn download(path: web::Path<String>) {
     let _d = fs::read(path.into_inner()).unwrap(); // PATH001 (extractor param)
 }
@@ -134,4 +170,18 @@ fn weak_cookie(token: &str) {
 fn unverified_jwt(token: &str, key: &DecodingKey) {
     let _data = jsonwebtoken::dangerous_insecure_decode::<Claims>(&token); // JWT001 (also JWT002)
     let _data2 = decode::<Claims>(&token, key, &Validation::new(Algorithm::None)); // JWT001
+}
+
+async fn find_user_untrusted(collection: &mongodb::Collection<Document>) {
+    let username = std::env::args().nth(1).unwrap();
+    let filter = doc! { "user": username };
+    let _cur = collection.find(filter).await.unwrap(); // NOSQL001
+}
+
+fn hash_password_weak(password: &str) -> String {
+    bcrypt::hash(password, 4).unwrap() // CRY007
+}
+
+fn hash_password_low_cost(password: &str) -> String {
+    bcrypt::hash(password, 8).unwrap() // CRY007
 }

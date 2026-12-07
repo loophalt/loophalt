@@ -6,6 +6,25 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **BIND001 ported to C# (fixes #695)** — Kestrel / socket binds to all interfaces now fire BIND001 (medium, CWE-200): `UseUrls("http://0.0.0.0:5000")` and `Urls.Add("http://0.0.0.0:5000")` (including the `http://*:5000` wildcard), `ConfigureKestrel(o => o.ListenAnyIP(5000))` / `Listen(IPAddress.Any, ...)`, and `new TcpListener(IPAddress.Any, port)` / `new IPEndPoint(IPAddress.Any, port)`. `127.0.0.1`, `IPAddress.Loopback` and `ListenLocalhost` stay silent. C# fixtures extended and covered by selftest; `scan --rules` lists BIND001 with `js,py,go,php,rb,rs,cs`; `CACHE_VERSION` 50.
+
+- **CRY007 ported to Rust (fixes #699)** — `bcrypt::hash(pw, <n>)` and `bcrypt::hash_with_result(pw, <n>)` with a numeric cost below 10 now fire CRY007 (high at cost <= 4, medium at 5-9, CWE-916), matching the existing C#/Go branches. `bcrypt::hash(pw, 12)`, `bcrypt::DEFAULT_COST`, a variable cost and the boundary cost of 10 stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists CRY007 with `js,py,cs,php,go,rs`; `CACHE_VERSION` 51.
+
+- **LOG001 ported to C# (fixes #590)** — `ILogger` extension methods
+  (`LogTrace` / `LogDebug` / `LogInformation` / `LogWarning` /
+  `LogError` / `LogCritical` on any receiver) and the static Serilog
+  `Log.Verbose` / `Debug` / `Information` / `Warning` / `Error` /
+  `Fatal` shape now fire LOG001 (medium, CWE-532) when the logged
+  value names a password/token/secret, reusing the existing
+  sensitive-name set. Logging a user name or an elapsed time stays
+  clean. C# fixtures extended and covered by selftest; the skill
+  REFERENCE.md language list updated to match;
+  `scan --rules` lists LOG001 with `cs`; `CACHE_VERSION` 52.
+
+- **TIMEOUT001 ported to Rust (fixes #692)** — `reqwest::get / post / put / delete / head / patch` free-function calls, `.get / .post / ...` calls on a variable bound from `Client::new()` or from a `Client::builder()` chain, and inline `Client::new().<verb>(...)` chains now fire TIMEOUT001 (medium, CWE-400) when no timeout is configured anywhere: a `Client::builder()` chain with no `.timeout(...)` is flagged at the builder line itself, and a request call is flagged unless the builder that produced the client or the request chain carries a `.timeout(...)`. A builder with `.timeout(Duration::from_secs(10))` (and requests on the client it builds) and a per-request `.timeout(...)` (single- or multi-line chains) stay silent, as do calls named only in a comment or a string and `.get(...)` on a receiver that is not a reqwest client. Rust fixtures extended and covered by selftest; `scan --rules` lists TIMEOUT001 with `py, rb, rs`; `CACHE_VERSION` 49.
+
+- **SSRF001 ported to C# and Rust (fixes #476)** — `HttpClient.GetAsync / PostAsync / PutAsync / DeleteAsync / SendAsync / GetStringAsync / GetStreamAsync` on a variable the file constructs with `new HttpClient(...)` (or a `new HttpClient().<verb>(...)` chain) and `reqwest::get / post / put / delete / head / patch` plus `Client::new().<verb>(...)` chains (inline or via a variable bound from `Client::new()`) now fire SSRF001 (high, CWE-918) when the URL carries user input — a tainted variable, a direct `Request.Query[...]` / `env::args()` use, concatenation, or `$"..."` / `format!` interpolation. A fixed literal URL stays silent, as does a `GetAsync` / `.get(...)` call on a receiver that is not a proven HttpClient / reqwest client, and a sink named only in a comment. C# and Rust fixtures extended and covered by selftest; `scan --rules` lists SSRF001 with `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 48.
+
 - **LOG002: log injection via unsanitised user input (fixes #572)** —
   user input concatenated or interpolated into a log message now
   fires LOG002 (medium, CWE-117) with a taint note: `logging.info(
@@ -57,6 +76,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   `CACHE_VERSION` 35.
 
 - **CSRF002: new rule for Rails CSRF protection disabled (fixes #309)** — a controller that opts out of Rails' default forgery protection now fires CSRF002 (medium, CWE-352): `skip_before_action :verify_authenticity_token`, `skip_forgery_protection`, or `protect_from_forgery with: :null_session` in a controller that renders HTML forms. The default `with: :exception` stays clean, as does `:null_session` in an API-only controller that renders only JSON. Ruby fixtures extended and covered by selftest; `scan --rules` lists CSRF002 with `rb`; `CACHE_VERSION` 40.
+
+- **New rule HDR002: security headers set with weak values (fixes #478)** —
+  HDR001 is presence-only, so a header that is set but misconfigured
+  scanned clean. HDR002 (medium, CWE-693) flags an HSTS `max-age`
+  below one year (or missing entirely), a Content-Security-Policy
+  containing `'unsafe-inline'` / `'unsafe-eval'`, and an
+  X-Frame-Options value other than `DENY` / `SAMEORIGIN`, on the same
+  Express/Flask/Go net/http entrypoint gating as HDR001. Strong
+  values, a weak value named only in a comment, and a dynamic
+  (variable) value stay silent. Fixtures extended and covered by
+  selftest; `scan --rules` lists HDR002 with `js, py, go`;
+  `CACHE_VERSION` 53.
 
 - **CSRF001 ported to PHP (fixes #165)** — a `$_POST` handler (or a
   `REQUEST_METHOD === "POST"` check) with no CSRF token check anywhere
@@ -209,6 +240,14 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   and `.erb`) extended and covered by selftest.
 
 - **Scan `<script>` blocks of .vue / .svelte components (fixes #146)** — Vue and Svelte single-file components are now recognised as JavaScript and only their `<script>` blocks (plain, `setup`, `lang="ts"`) are scanned, with template markup and styles blanked so reported line numbers and snippets point at the real lines in the component file. A component with `eval(location.search)` in its script block now fires EVAL001; the same text in `<template>` markup stays silent. Fixtures for both extensions added and covered by selftest.
+
+- **JWT001 ported to C# (fixes #470)** — `new JwtSecurityToken(token)`
+  and `JwtSecurityTokenHandler.ReadJwtToken()` / `.ReadToken()` now fire
+  JWT001 (high, CWE-347), as does a `TokenValidationParameters` with
+  `ValidateIssuerSigningKey = false`; a real `ValidateToken()` call with
+  verification enabled stays silent, as do comment-only and string-only
+  mentions. C# fixtures extended and covered by selftest;
+  `CACHE_VERSION` 47.
 
 - **XPATH001 ported to Ruby (fixes #357)** — Nokogiri
   `.xpath()` / `.search()` / `.at_xpath()` / `.at()` with a user-controlled
