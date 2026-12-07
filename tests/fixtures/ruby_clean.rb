@@ -307,3 +307,9 @@ File.open("|not_a_shell_pipe", "r")
 URI.open("|not_a_shell_pipe")
 open("reports/summary.txt", "r")
 Kernel.open("reports/summary.txt", "r")
+
+# --- Issue #719: SEC007 Ruby safe counterparts (must stay silent) ---
+Net::HTTP.get(URI("https://api.example.com/x?page=2"))
+HTTParty.get("https://api.example.com/x", headers: { "Authorization" => "Bearer abc123" }, timeout: 10)
+RestClient.get("https://api.example.com/x")
+Faraday.get("https://api.example.com/x?format=json")

@@ -414,3 +414,12 @@ open("|ls -la") # CMD008 (bare open with pipe)
 open("|cat #{params[:file]}") # CMD008 (interpolated pipe)
 Kernel.open("|whoami") # CMD008 (Kernel.open with pipe)
 Kernel.open("|grep " + params[:q]) # CMD008 (concatenated pipe)
+
+# --- Issue #719: SEC007 ported to Ruby ---
+key = params[:key]
+Net::HTTP.get(URI("https://api.example.com/x?api_key=#{key}")) # SEC007
+url = "https://api.example.com/x?token=" + token
+HTTParty.get(url) # SEC007
+RestClient.get("https://api.example.com/x?password=hunter2") # SEC007
+Faraday.get("https://api.example.com/x?secret=" + secret) # SEC007
+URI.open("https://api.example.com/x?api_key=abc123") # SEC007
