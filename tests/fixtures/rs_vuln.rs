@@ -185,3 +185,16 @@ fn hash_password_weak(password: &str) -> String {
 fn hash_password_low_cost(password: &str) -> String {
     bcrypt::hash(password, 8).unwrap() // CRY007
 }
+
+// CMP001 (issue #694): secrets compared with == instead of ct_eq.
+fn check_token(provided_token: &str, stored_token: &str) -> bool {
+    provided_token == stored_token // CMP001
+}
+
+fn check_api_key(api_key: &str, expected_key: &str) -> bool {
+    api_key.as_bytes() == expected_key.as_bytes() // CMP001
+}
+
+fn check_password(password: &str, stored: &str) -> bool {
+    password == stored // CMP001
+}
