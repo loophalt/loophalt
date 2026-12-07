@@ -223,3 +223,10 @@ file_get_contents($interpPath); // PATH001 (interpolated)
 $accPath = "/data/";
 $accPath .= $userInput;
 file_get_contents($accPath); // PATH001 (concat-assign)
+
+<?php // --- Issue #713: Laravel mass assignment with raw request data ---
+$user = User::create($request->all()); // MASS001
+$profile->fill($request->all()); // MASS001
+$account->update(request()->all()); // MASS001
+$rawInput = $request->all();
+$member = Member::create($rawInput); // MASS001 (tainted variable)

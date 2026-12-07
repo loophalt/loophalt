@@ -353,7 +353,7 @@ EXPECTED = {
                      "REDOS001", "REDOS002", "TLS002", "CRY005", "LOG001", "LOG002", "LDAP001",
                      "RAND004", "JWT001", "JWT002", "NOSQL001", "ERR001", "CORS001", "DBG001",
                      "CRY003", "CRY004", "SEC003", "SEC004", "PATH002", "XPATH001", "CRY006",
-                     "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001"},
+                     "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001", "MASS001"},
     "mail_php.php": {"CRLF002"},
     "mixed_vuln.py": {"SEC003", "SEC004", "SEC005", "PATH002", "CORS001",
                       "DBG001", "HDR002"},
@@ -460,7 +460,7 @@ PINNED_MATRIX = {
     ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
     ("LDAP001", "rb"), ("LDAP001", "cs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LOG001", "cs"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
-    ("LOG002", "py"), ("LOG002", "rb"), ("LS001", "js"), ("MASS001", "py"), ("MASS001", "rb"), ("MSG001", "js"),
+    ("LOG002", "py"), ("LOG002", "rb"), ("LS001", "js"), ("MASS001", "php"), ("MASS001", "py"), ("MASS001", "rb"), ("MSG001", "js"),
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
     ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
@@ -6973,6 +6973,55 @@ class TestFixtures(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_mass001_php_mass_assignment(self):
+        """MASS001 (issue #713): Laravel/Eloquent create/fill/update
+        with $request->all() fires, including through a variable;
+        only()/validated()/explicit arrays stay silent, a raw
+        variable reassigned to validated data is cleared, and a sink
+        named only in a comment or a string stays silent."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "<?php\n"                                                # 1
+            "$user = User::create($request->all());\n"               # 2 MASS001
+            "$profile->fill($request->all());\n"                     # 3 MASS001
+            "$account->update(request()->all());\n"                  # 4 MASS001
+            "$raw = $request->all();\n"                              # 5
+            "$member = Member::create($raw);\n"                      # 6 MASS001
+            "$copy = $raw;\n"                                        # 7
+            "$team->update($copy);\n"                                # 8 MASS001
+            "$safe = User::create($request->only(['name']));\n"      # 9 silent
+            "$profile->fill($request->validated());\n"               # 10 silent
+            "$account->update(['name' => $request->input('name')]);\n"
+            # 11 silent
+            "$validated = $request->validated();\n"                  # 12
+            "$member2 = Member::create($validated);\n"               # 13 silent
+            "$raw = $request->validated();\n"                        # 14
+            "$member3 = Member::create($raw);\n"                     # 15 silent
+            "// User::create($request->all());\n"                    # 16 silent
+            "$example = 'User::create($request->all())';\n"          # 17 silent
+            "$user2 = User::create(\n"                               # 18 MASS001
+            "    $request->all());\n"                                # 19
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".php", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophalt.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            for ln in (2, 3, 4, 6, 8, 18):
+                self.assertIn(("MASS001", ln), by_key,
+                              f"MASS001 line {ln} missing")
+                self.assertEqual(by_key[("MASS001", ln)].severity, "high")
+            self.assertIn("$request->all()", by_key[("MASS001", 2)].taint)
+            self.assertIn("$raw", by_key[("MASS001", 6)].taint)
+            for ln in (9, 10, 11, 13, 15, 16, 17):
+                self.assertNotIn(("MASS001", ln), by_key,
+                                 f"line {ln}: safe counterpart flagged")
+        finally:
+            os.unlink(path)
+
     def test_disp001_ruby_dynamic_dispatch(self):
         """DISP001 (issue #215): send / public_send / __send__ with a
         tainted method name and .constantize on a tainted class name
@@ -10770,13 +10819,15 @@ class TestCache(unittest.TestCase):
         BIND001 was ported to C# (issue #695), and to 51 when
         CRY007 was ported to Rust (issue #699), and to 52 when
         LOG001 was ported to C# (issue #590), and to 53 when
-        TLS002 was ported to C# (issue #701); the version-3
+        TLS002 was ported to C# (issue #701), and to 54 when
+        MASS001 was ported to PHP (issue #713); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 53,
-                         "CACHE_VERSION must be 53 after the TLS002 C# "
-                         "port (issue #701) landed on top of the LOG001 C# port "
+        self.assertEqual(loophalt.CACHE_VERSION, 54,
+                         "CACHE_VERSION must be 54 after the MASS001 PHP "
+                         "port (issue #713) landed on top of the TLS002 C# "
+                         "port (issue #701), the LOG001 C# port "
                          "(issue #590) landed on top of the CRY007 Rust "
                          "port (issue #699) landed on top of the BIND001 C# "
                          "port (issue #695) landed on top of the TIMEOUT001 Rust "

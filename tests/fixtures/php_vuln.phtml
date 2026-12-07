@@ -193,3 +193,10 @@ try {
 $leakedProviderToken = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 <?php // CRY007: bcrypt with a trivial cost factor
 $weakHash = password_hash($pw, PASSWORD_BCRYPT, ['cost' => 4]);
+
+<?php // --- Issue #713: Laravel mass assignment with raw request data ---
+$user = User::create($request->all()); // MASS001
+$profile->fill($request->all()); // MASS001
+$account->update(request()->all()); // MASS001
+$rawInput = $request->all();
+$member = Member::create($rawInput); // MASS001 (tainted variable)

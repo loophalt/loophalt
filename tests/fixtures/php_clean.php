@@ -158,3 +158,10 @@ $multiLineHash = password_hash(
 $u = $_GET['f'];
 $p = sanitize($u);
 file_get_contents($p); // clean: sanitize() may validate
+
+<?php // --- Issue #713: allowlisted Laravel input stays clean (MASS001-safe) ---
+$safeUser = User::create($request->only(['name', 'email']));
+$profile->fill($request->validated());
+$account->update(['name' => $request->input('name')]);
+$validated = $request->validated();
+$member = Member::create($validated);
