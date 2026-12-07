@@ -269,3 +269,15 @@ open(safe_path)  # clean: sanitize() may validate
 escaped_path = escape(raw_name)
 open(escaped_path)  # clean: escape() may validate
 
+
+# --- Issue #359: DISP001 safe counterparts (must stay silent) ---
+def dispatch_literal():
+    name = getattr(user, "display_name")  # DISP001-safe: literal name
+    method = getattr(handler, "list_items")  # DISP001-safe: literal name
+    setattr(obj, "status", "active")  # DISP001-safe: literal name
+    fixed = "name"
+    value = getattr(obj, fixed)  # DISP001-safe: literal-assigned name
+    return name, method, value
+
+# getattr(obj, request.args.get("method"))  # DISP001-safe: comment only
+note = "setattr(obj, attr, value)"  # DISP001-safe: string only
