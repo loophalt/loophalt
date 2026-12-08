@@ -87,6 +87,17 @@ Faraday.get("https://api.example.com/#{params[:path]}") # SSRF001 (interpolation
 data = open(params[:feed]) # SSRF001 (Kernel#open with open-uri)
 Net::HTTP.post(URI(url), "x=1") # SSRF001 (post)
 
+# --- Issue #719: SEC007 credential in a URL query string (Ruby) ---
+api_key = "sk-live-9f2c4a7d1e5b8a3c"
+sec_url = "https://api.example.com/data?api_key=" + api_key
+Net::HTTP.get(URI(sec_url)) # SEC007 (variable: sensitive param in query string)
+Net::HTTP.get(URI("https://api.example.com/x?api_key=#{api_key}")) # SEC007 (interpolation)
+HTTParty.get("https://api.example.com/data?token=" + params[:token]) # SEC007 (taint shape)
+RestClient.get("https://api.example.com/data?password=<redacted>") # SEC007 (literal shape)
+Faraday.get("https://api.example.com/data?secret=" + params[:secret]) # SEC007
+URI.open("https://api.example.com/data?access_token=" + params[:token]) # SEC007
+Net::HTTP.post(URI("https://api.example.com/data?api_key=#{api_key}"), "x=1") # SEC007 (post)
+
 redirect_to params[:return_to] # REDIR001 (direct source)
 redirect_to(params[:next]) # REDIR001 (parenthesised)
 back = params[:back] # tainted

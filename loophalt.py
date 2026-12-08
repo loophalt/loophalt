@@ -196,7 +196,10 @@ VERSION = "1.4.0"
 # v64: TIMEOUT001 now checks JavaScript fetch/axios calls (issue #302),
 # so previously silent bare fetch()/axios calls are now reported and
 # caches need rescanning.
-CACHE_VERSION = 64
+# v65: SEC007 now checks Ruby files (issue #719), so previously silent
+# credentials in URL query strings are now reported and caches need
+# rescanning.
+CACHE_VERSION = 65
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -14856,11 +14859,13 @@ _SEC007_PARAM = re.compile(  # loophalt: skip=SEC005
     r"api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?key|"
     r"client[_-]?secret|authorization|credential|private[_-]?key)=")
 
-# Outbound HTTP client calls (the SSRF001 sink shapes, py + js only
-# for the first version — go/php/cs/rb/rs are follow-ups, issue #571).
-# The legacy `request(` shape is left out: its SSRF001 pattern only
-# matches when the URL literal starts with http, which the param
-# check below does not need.
+# Outbound HTTP client calls (the SSRF001 sink shapes, py + js + rb —
+# go/php/cs/rs are follow-ups, issue #571). The legacy `request(`
+# shape is left out: its SSRF001 pattern only matches when the URL
+# literal starts with http, which the param check below does not need.
+# URI.parse is left out of the Ruby list: it fetches nothing on its
+# own (SSRF001 only counts parse(...).open), and bare Kernel#open is
+# left out too — the issue #719 sink list is the fetching clients.
 _SEC007_SINKS = {
     "py": [r"requests\.(get|post|put|delete|request)\s*\(",
            r"httpx\.(get|post|put|delete|request|stream)\s*\(",
@@ -14868,6 +14873,11 @@ _SEC007_SINKS = {
     "js": [r"(?<![\w.])fetch\s*\(",
            r"axios\.(get|post|request)\s*\(",
            r"(?<![\w.])https?\.(get|request)\s*\("],
+    "rb": [r"Net::HTTP\.(get|post|put|delete|head|request)\s*\(",
+           r"URI\.open\s*\(",
+           r"HTTParty\.(get|post|put|delete|patch|head)\s*\(",
+           r"RestClient\.(get|post|put|delete|patch)\s*\(",
+           r"Faraday\.(get|post|put|delete|patch)\s*\("],
 }
 
 
@@ -14889,6 +14899,15 @@ def _sec007_url_expr(lines, sink_lineno, sink_prefix, url_arg):
         return None
     if _SEC007_PARAM.search(expr):
         return expr
+    # Ruby wraps the URL in URI(...) for Net::HTTP calls, so
+    # `Net::HTTP.get(URI(url))` carries the URL one level down
+    # (issue #719); unwrap it (and URI.parse(...)) before resolving
+    # the variable, or the variable shape is never recognised.
+    m = re.fullmatch(r"(?:URI|URI\.parse)\s*\((.+)\)", expr, re.DOTALL)
+    if m:
+        expr = m.group(1).strip()
+        if _SEC007_PARAM.search(expr):
+            return expr
     m = re.fullmatch(r"[A-Za-z_$][\w$.]*", expr)
     if not m:
         return None
@@ -14907,11 +14926,13 @@ def _sec007_url_expr(lines, sink_lineno, sink_prefix, url_arg):
 
 
 def rule_SEC007(ctx):
-    """Credential sent in a URL query string (fixes #571)."""
+    """Credential sent in a URL query string (fixes #571, #719)."""
     if ctx.lang not in _SEC007_SINKS:
         return []
     out = []
     for i, line in enumerate(ctx.lines, 1):
+        if ctx.lang == "rb":
+            line = _code_line(line, "rb")  # a sink named in a comment is silent
         for pat in _SEC007_SINKS[ctx.lang]:
             m = re.search(pat, line)
             if not m:
@@ -16407,7 +16428,7 @@ RULES = [
     ("DISP001", ("rb", "php"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
-    ("SEC007", ("py", "js"), rule_SEC007),
+    ("SEC007", ("py", "js", "rb"), rule_SEC007),
     ("PERM001", ("js", "py", "go", "php", "rb", "rs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb", "rs"), rule_SSH001),
