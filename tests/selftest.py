@@ -367,7 +367,7 @@ EXPECTED = {
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005", "HDR002"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
-                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001"},
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
@@ -401,8 +401,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # fixture. EXEMPT_MATRIX lists the supported pairs that never fire on
 # any vulnerable fixture – no fixture exercises them yet (their counts
 # are derived directly from PINNED_MATRIX, EXEMPT_MATRIX, and RULES).
-# When a contributor
-# adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
+# When a contributor# adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
 # same PR; when a pinned pair stops firing, test_fixture_matrix_pinned
 # fails and names it.
 #
@@ -484,7 +483,7 @@ PINNED_MATRIX = {
     ("SEC005", "py"), ("SEC005", "rb"), ("SEC005", "rs"),
     ("SEC006", "cs"), ("SEC006", "go"), ("SEC006", "js"), ("SEC006", "php"),
     ("SEC006", "py"), ("SEC006", "rb"), ("SEC006", "rs"),
-    ("SEC007", "js"), ("SEC007", "py"),
+    ("SEC007", "js"), ("SEC007", "py"), ("SEC007", "rb"),
     ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
     ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSH001", "py"),
     ("SSH001", "rs"),
@@ -6775,11 +6774,13 @@ class TestFixtures(unittest.TestCase):
                 os.unlink(path)
 
     def test_sec007_credential_in_url_query(self):
-        """SEC007 (fixes #571): a credential in a URL query string
+        """SEC007 (fixes #571, #719): a credential in a URL query string
         fires — the variable, taint and literal shapes — while the
         same credential in an Authorization header, a non-sensitive
         query parameter or a POST body stays silent. The message
-        names the query parameter found."""
+        names the query parameter found. The Ruby port (issue #719)
+        covers Net::HTTP / URI.open / HTTParty / RestClient / Faraday,
+        unwrapping the URI(...) argument Net::HTTP calls take."""
         sys.path.insert(0, ROOT)
         import loophalt
         cases = {
@@ -6802,6 +6803,18 @@ class TestFixtures(unittest.TestCase):
                     "fetch(\"https://api.example.com/data?password=hunter2\");\n",
                     {("SEC007", 3, "medium"), ("SEC007", 5, "medium"),
                      ("SEC007", 6, "medium"), ("SEC007", 7, "medium")}),
+            ".rb": ("require \"net/http\"\n"
+                    "api_key = \"sk-live-9f2c4a7d1e5b8a3c\"\n"
+                    "sec_url = \"https://api.example.com/data?api_key=\" + api_key\n"
+                    "Net::HTTP.get(URI(sec_url))\n"
+                    "token = params[:token]\n"
+                    "HTTParty.get(\"https://api.example.com/data?token=\" + token)\n"
+                    "RestClient.get(\"https://api.example.com/data?password=<redacted>\")\n"
+                    "Faraday.get(\"https://api.example.com/data?secret=\" + params[:secret])\n"
+                    "Net::HTTP.get(URI(\"https://api.example.com/x?api_key=#{key}\"))\n",
+                    {("SEC007", 4, "medium"), ("SEC007", 6, "medium"),
+                     ("SEC007", 7, "medium"), ("SEC007", 8, "medium"),
+                     ("SEC007", 9, "medium")}),
         }
         for suffix, (src, expected) in cases.items():
             with tempfile.NamedTemporaryFile(
@@ -6843,6 +6856,12 @@ class TestFixtures(unittest.TestCase):
                     "fetch(\"https://api.example.com/data\", { headers: authHeaders });\n"
                     "fetch(\"https://api.example.com/data?page=2\");\n"
                     "fetch(\"https://api.example.com/data\", { method: \"POST\", body: JSON.stringify({ password: pw }) });\n"),
+            ".rb": ("auth_headers = { \"Authorization\" => \"Bearer #{auth_token}\" }\n"
+                    "Net::HTTP.get(URI(\"https://api.example.com/v1/items\"), auth_headers)\n"
+                    "HTTParty.get(\"https://api.example.com/v1/items?page=2\", timeout: 10)\n"
+                    "RestClient.post(\"https://api.example.com/login\", { password: pw })\n"
+                    "Faraday.get(\"https://api.example.com/v1/items\")\n"
+                    "URI.open(\"https://api.example.com/v1/items?format=json\")\n"),
         }
         for suffix, src in clean.items():
             with tempfile.NamedTemporaryFile(
@@ -11179,14 +11198,15 @@ class TestCache(unittest.TestCase):
         SEC001/SEC002 learned numeric/`_N`-suffixed secret
         names (issue #769), and to 63 when DBG001 was ported
         to C# (issue #783), and to 64 when
-        TIMEOUT001 was ported to JavaScript (issue #302); the version-3
+        TIMEOUT001 was ported to JavaScript (issue #302), and to 65 when
+        SEC007 was ported to Ruby (issue #719); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 64,
-                         "CACHE_VERSION must be 64 after the TIMEOUT001 "
-                         "JavaScript port (issue #302) landed on top of the "
-                         "DBG001 C# port (issue #783) landed on top of the "
+        self.assertEqual(loophalt.CACHE_VERSION, 65,
+                         "CACHE_VERSION must be 65 after the "
+                         "SEC007 Ruby port (issue #719) landed on top of the "
+                         "TIMEOUT001 JavaScript port (issue #302) landed on top of the "                         "DBG001 C# port (issue #783) landed on top of the "
                          "SEC001/SEC002 suffixed-name fix (issue #769) "
                          "landed on top of the LOG002 C# "
                          "port (issue #703) landed on top of the SSH001 Rust "
@@ -11198,8 +11218,7 @@ class TestCache(unittest.TestCase):
                          "SSTI001 Rust port (issue #706) landed on top of the "
                          "CRY004 C# port (issue #697) landed on top of the "
                          "TLS002 C# port (issue #701) landed on top of the "
-                         "LOG001 C# port "
-                         "(issue #590) landed on top of the CRY007 Rust "
+                         "LOG001 C# port "                         "(issue #590) landed on top of the CRY007 Rust "
                          "port (issue #699) landed on top of the BIND001 C# "
                          "port (issue #695) landed on top of the TIMEOUT001 Rust "
                          "port (issue #692) landed on top of the SSRF001 C# and "
