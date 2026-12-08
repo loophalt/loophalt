@@ -500,7 +500,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-cry005"></a>CRY005 | medium | ECB mode or zero/static IV |
 | <a name="rule-log001"></a>LOG001 | medium | Sensitive data (passwords/tokens) written to logs — including C# `ILogger` / Serilog calls |
 | <a name="rule-log002"></a>LOG002 | medium | Log injection — user input concatenated or interpolated into a log message (CWE-117; C# `ILogger` / Serilog included) |
-| <a name="rule-ldap001"></a>LDAP001 | high | LDAP injection via unescaped input (JS, Python, PHP, Ruby, C#) |
+| <a name="rule-ldap001"></a>LDAP001 | high | LDAP injection via unescaped input (JS, Python, PHP, Ruby, C#, Rust) |
 | <a name="rule-xpath001"></a>XPATH001 | high | XPath injection — user input concatenated into an XPath expression (Python lxml, JS `document.evaluate`, PHP `DOMXPath::query`, Ruby Nokogiri `.xpath`/`.search`/`.at_xpath`/`.at`) |
 | <a name="rule-hdr001"></a>HDR001 | medium | Missing security headers (Express/Flask/Go net/http/PHP request handlers/ASP.NET Core minimal APIs/Rust axum and actix-web, app-level heuristic) |
 | <a name="rule-hdr002"></a>HDR002 | medium | Security header set with a weak value — HSTS max-age below one year or missing, CSP with 'unsafe-inline'/'unsafe-eval', X-Frame-Options other than DENY/SAMEORIGIN (Express/Flask/Go net/http, app-level heuristic) |
