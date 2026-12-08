@@ -18,7 +18,7 @@ This project is tested with BrowserStack.
 **Loophalt** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
 crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#
-and Dockerfiles, plus Terraform and Kubernetes manifests**. 123 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
+and Dockerfiles, plus Terraform and Kubernetes manifests**. 123 rules, taint tracking, SARIF output — one Python package, no dependencies, no network calls.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
 
@@ -62,7 +62,7 @@ on its own PRs.)
 Most scanners are either heavyweight SaaS products or regex grep-scripts with
 noisy output. Loophalt sits in the middle:
 
-- **Single file, stdlib only** — no install, no dependencies, runs anywhere
+- **Package, stdlib only** — no install, no dependencies, runs anywhere
   Python 3.8+ exists. Drop it into CI in seconds.
 - **Taint-aware (v1)** — it doesn't just pattern-match sinks; it tracks
   variables assigned from request/user input (`req.query`, `ctx.query`
@@ -167,8 +167,9 @@ so the exit code does not depend on path order.
 ## Docker
 
 No local Python needed — scan from the container image instead.
-The image is `python:3.12-slim`, contains only `loophalt.py`
-(stdlib only, no extra dependencies), and runs as a non-root user.
+The image is `python:3.12-slim`, contains only the `loophalt.py` shim and
+the `loophalt/` package (stdlib only, no extra dependencies), and runs as
+a non-root user.
 
 ```bash
 docker build -t loophalt .
@@ -934,12 +935,18 @@ of being lost with the job.
 
 ```
 loophalt/
-├── loophalt.py            # the scanner (single file, stdlib only)
+├── loophalt.py            # thin shim: re-exports the package and runs it
+├── loophalt/              # the scanner (stdlib only)
+│   ├── __init__.py        # public surface: main, RULES, Finding, ...
+│   ├── config.py          # version, languages, config files
+│   ├── engine.py          # language detection, taint tracking, scanning
+│   ├── rules.py           # the 123 rule implementations + RULES registry
+│   ├── reports.py         # terminal/JSON/SARIF/HTML/JUnit/GitLab output
+│   └── cli.py             # argument parsing and main()
 ├── completions/           # shell completions for bash and zsh
 │   ├── loophalt.bash
 │   └── _loophalt
 ├── Dockerfile               # container image: python:3.12-slim, non-root, stdlib only
-├── loophalt                # shell wrapper: loophalt scan <path>
 ├── README.md
 └── tests/
     ├── selftest.py        # python3 tests/selftest.py
@@ -948,14 +955,14 @@ loophalt/
 
 ## Contributing
 
-1. New rules go in `loophalt.py`: write a `rule_XXXnnn(ctx)` function
+1. New rules go in `loophalt/rules.py`: write a `rule_XXXnnn(ctx)` function
    returning a list of findings, register it in `RULES` with its languages.
 2. Add a vulnerable fixture *and* a clean counterpart under
    `tests/fixtures/` — the clean one must produce **zero** findings.
 3. Run `python3 tests/selftest.py` and the dogfood check below before
    submitting.
 
-**Dogfood rule:** every change must keep `python3 loophalt.py scan loophalt.py`
+**Dogfood rule:** every change must keep `python3 loophalt.py scan loophalt.py loophalt/`
 clean (exit 0).
 
 ## License

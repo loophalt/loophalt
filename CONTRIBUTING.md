@@ -1,8 +1,9 @@
 # Contributing to Loophalt
 
-Thanks for helping make codebases safer. Loophalt is a single-file Python
-scanner (`loophalt.py`) with zero dependencies — contributions should keep it
-that way: standard library only, Python 3.8+.
+Thanks for helping make codebases safer. Loophalt is a small Python
+scanner (`loophalt/` package, thin `loophalt.py` shim) with zero
+dependencies — contributions should keep it that way: standard library
+only, Python 3.8+.
 
 ## Getting started
 
@@ -18,7 +19,7 @@ doesn't belong in Loophalt.
 
 ## How rules work
 
-Every check is a function in `loophalt.py` named `rule_<ID>` taking a scan
+Every check is a function in `loophalt/rules.py` named `rule_<ID>` taking a scan
 context (`ctx`):
 
 ```python
@@ -96,7 +97,7 @@ fix it**. A finding without a fix suggestion is incomplete.
 ## Adding a new rule
 
 1. Pick the next free ID in the family (check the existing `rule_` functions).
-2. Write the rule in `loophalt.py`. Prefer precise patterns and, where the
+2. Write the rule in `loophalt/rules.py`. Prefer precise patterns and, where the
    family supports it, taint information over raw keyword matching — false
    positives are the enemy.
 3. Add a fixture: a small vulnerable sample (and a safe counterpart) under
@@ -115,7 +116,9 @@ becomes a regression fixture.
 ## Pull requests
 
 - One rule or one fix per PR; small PRs get reviewed the same day.
-- Keep the single-file design: everything ships in `loophalt.py`.
+- Keep the layout: scanner code lives in the `loophalt/` package
+  (`config.py`, `engine.py`, `rules.py`, `reports.py`, `cli.py`);
+  `loophalt.py` stays a thin shim that re-exports the package.
 - Tests must pass (`python3 tests/selftest.py`) and Loophalt must scan its
   own codebase clean.
 - By contributing you agree to the [Code of Conduct](CODE_OF_CONDUCT.md) and
