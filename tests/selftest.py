@@ -375,7 +375,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001"},
+                   "SSTI001", "SSH001", "LDAP001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -461,7 +461,7 @@ PINNED_MATRIX = {
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
     ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
-    ("LDAP001", "rb"), ("LDAP001", "cs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
+    ("LDAP001", "rb"), ("LDAP001", "cs"), ("LDAP001", "rs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LOG001", "cs"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
     ("LOG002", "py"), ("LOG002", "rb"), ("LOG002", "cs"), ("LS001", "js"), ("MASS001", "go"), ("MASS001", "py"), ("MASS001", "rb"), ("MSG001", "js"),
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
@@ -981,6 +981,58 @@ class TestFixtures(unittest.TestCase):
                         f"TLS003 missing from fixture lines {sorted(vuln_lines - hits)}")
         self.assertEqual({f["severity"] for f in findings
                           if f["rule_id"] == "TLS003"}, {"high"})
+
+    def test_ldap001_rs(self):
+        """LDAP001 (issue #707): ldap3 search with a filter built from
+        input fires — a format! interpolation, a format!-built variable
+        and a tainted variable, on both search and search_ext — while a
+        static literal filter, a filter passed through an escaping
+        helper, a .search( call in a file with no ldap3 usage, and
+        sink-shaped text in a comment or a string stay silent. Fixture
+        lines marked LDAP001 must fire on their own line."""
+        code = (
+            "use ldap3::{LdapConn, Scope};\n"  # 1
+            "async fn lookup(conn: &mut LdapConn) {\n"  # 2
+            "    let username = std::env::args().nth(1).unwrap();\n"  # 3
+            "    let filter = format!(\"(uid={})\", username);\n"  # 4
+            "    let (rs, _res) = conn.search(\"dc=example,dc=com\", Scope::Subtree, &filter, vec![\"cn\"]).await.unwrap();\n"  # 5 LDAP001
+            "    let (rs, _res) = conn.search(\"dc=example,dc=com\", Scope::Subtree, &format!(\"(uid={})\", username), vec![\"cn\"]).await.unwrap();\n"  # 6 LDAP001
+            "    let (rs, _res) = conn.search(\"dc=example,dc=com\", Scope::Subtree, &username, vec![\"cn\"]).await.unwrap();\n"  # 7 LDAP001
+            "    let (rs, _res) = conn.search_ext(\"dc=example,dc=com\", Scope::Subtree, &format!(\"(uid={})\", username), vec![\"cn\"]).await.unwrap();\n"  # 8 LDAP001
+            "    let (rs, _res) = conn.search(\"dc=example,dc=com\", Scope::Subtree, \"(objectClass=user)\", vec![\"cn\"]).await.unwrap();\n"  # 9 silent (static)
+            "    let (rs, _res) = conn.search(\"dc=example,dc=com\", Scope::Subtree, &escape_filter(&username), vec![\"cn\"]).await.unwrap();\n"  # 10 silent (escape helper)
+            "    // conn.search(\"dc=example,dc=com\", Scope::Subtree, &filter, vec![\"cn\"]);\n"  # 11 silent (comment)
+            "    let note = \"conn.search(base, scope, filter, attrs)\";\n"  # 12 silent (string)
+            "}\n"  # 13
+        )
+        findings = self._scan_source(code, ".rs")
+        ldap_lines = {f["line"] for f in findings
+                      if f["rule_id"] == "LDAP001"}
+        self.assertEqual(ldap_lines, {5, 6, 7, 8},
+                         "only dynamic-filter ldap3 searches fire")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "LDAP001"}, {"high"})
+        self.assertEqual({f["line"] for f in findings}, ldap_lines,
+                         "the snippet must produce no other findings")
+        # A .search( call in a file with no ldap3 usage is not an LDAP
+        # sink — .search exists on other types too.
+        findings = self._scan_source(
+            "fn find(db: &Db, username: &str) {\n"
+            "    let filter = format!(\"(uid={})\", username);\n"
+            "    let _ = db.search(\"dc=example,dc=com\", Scope::Subtree, &filter, vec![\"cn\"]);\n"
+            "}\n", ".rs")
+        self.assertNotIn("LDAP001", {f["rule_id"] for f in findings})
+        # Fixture lines marked LDAP001 must fire on their own line.
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        hits = {f["line"] for f in findings if f["rule_id"] == "LDAP001"}
+        with open(os.path.join(FIX, "rs_vuln.rs"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if line.rstrip().endswith("// LDAP001")
+        }
+        self.assertTrue(expected_lines.issubset(hits),
+                        f"LDAP001 missing from fixture lines {sorted(expected_lines - hits)}")
 
     def test_ruby_path001(self):
         """PATH001 (issue #206): Ruby file sinks fire on a tainted path
@@ -11010,12 +11062,14 @@ class TestCache(unittest.TestCase):
         cache entries started being validated (issue #727), and to 59 when
         CLEAR001 was ported to C# (issue #785), to 60 when
         SSH001 was ported to Rust (issue #784), and to 61 when
-        LOG002 was ported to C# (issue #703); the version-3
+        LOG002 was ported to C# (issue #703), and to 62 when
+        LDAP001 was ported to Rust (issue #707); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 61,
-                         "CACHE_VERSION must be 61 after the LOG002 C# "
+        self.assertEqual(loophalt.CACHE_VERSION, 62,
+                         "CACHE_VERSION must be 62 after the LDAP001 Rust "
+                         "port (issue #707) landed on top of the LOG002 C# "
                          "port (issue #703) landed on top of the SSH001 Rust "
                          "port (issue #784) landed on top of the CLEAR001 "
                          "C# port (issue #785) landed on top of cache-entry "

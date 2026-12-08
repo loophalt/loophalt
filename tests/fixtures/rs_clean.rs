@@ -185,3 +185,10 @@ fn random_iv_cbc(key: &GenericArray<u8, U16>, iv: &GenericArray<u8, U16>) {
     let _ok2 = cbc::Encryptor::<Aes128>::new(key.into(), rng_iv.into()); // CRY004-safe: RNG IV
     let _ok3 = cbc::Decryptor::<Aes128>::new(key.into(), b"short".into()); // CRY004-safe: short literal
 }
+
+// LDAP001 clean (issue #707): static filters and escaped filters stay silent.
+use ldap3::{LdapConn, Scope};
+async fn ldap_lookup_safe(conn: &mut LdapConn, username: &str) {
+    let (rs, _res) = conn.search("dc=example,dc=com", Scope::Subtree, "(objectClass=user)", vec!["cn"]).await.unwrap();
+    let (rs, _res) = conn.search("dc=example,dc=com", Scope::Subtree, &escape_filter(username), vec!["cn"]).await.unwrap();
+}
