@@ -17981,9 +17981,29 @@ _HTML_CSS = (
     "color:#2980b9}")
 
 
+def _report_text(text):
+    """Render report-invalid characters as visible backslash escapes.
+
+    Control characters other than tab/LF/CR (and lone surrogates and
+    U+FFFE/U+FFFF) are parse errors in HTML and invalid in XML 1.0,
+    so the HTML and JUnit writers share this step (issues #204, #772):
+    a snippet carrying e.g. \x01 stays fully visible as the literal
+    text \\x01 instead of landing in the report as a raw byte.
+    Text without such characters is returned unchanged.
+    """
+    # XML 1.0 Char: https://www.w3.org/TR/xml/#charsets
+    return re.sub(
+        r"[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]",
+        lambda match: match.group().encode("unicode_escape").decode("ascii"),
+        text)
+
+
 def write_html(findings, out_path):
     """Self-contained HTML report: findings grouped by severity."""
-    esc = html.escape
+    # _report_text first (issue #772): html.escape alone leaves raw
+    # control characters from snippets in the page.
+    def esc(text):
+        return html.escape(_report_text(text))
     counts = {s: sum(1 for f in findings if f.severity == s)
               for s in SEVERITIES}
     summary = ", ".join(f"{counts[s]} {s}" for s in SEVERITIES
@@ -18026,15 +18046,6 @@ def write_html(findings, out_path):
 # Output: JUnit XML report (test-style results for CI dashboards)
 # ---------------------------------------------------------------------------
 
-def _junit_text(text):
-    """Render XML 1.0-invalid characters as visible backslash escapes."""
-    # XML 1.0 Char: https://www.w3.org/TR/xml/#charsets
-    return re.sub(
-        r"[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]",
-        lambda match: match.group().encode("unicode_escape").decode("ascii"),
-        text)
-
-
 def write_junit(findings, out_path):
     """JUnit XML report: one testsuite, one testcase per finding.
 
@@ -18052,14 +18063,14 @@ def write_junit(findings, out_path):
     })
     for f in findings:
         case = ET.SubElement(suite, "testcase", {
-            "classname": _junit_text(f.rule_id),
-            "name": _junit_text(f"{f.path}:{f.line}"),
+            "classname": _report_text(f.rule_id),
+            "name": _report_text(f"{f.path}:{f.line}"),
         })
         failure = ET.SubElement(case, "failure", {
-            "message": _junit_text(f"[{f.severity}] {f.rule_id}: {f.title}"),
-            "type": _junit_text(f.rule_id),
+            "message": _report_text(f"[{f.severity}] {f.rule_id}: {f.title}"),
+            "type": _report_text(f.rule_id),
         })
-        failure.text = _junit_text(f"{f.path}:{f.line}: {f.title}\n"
+        failure.text = _report_text(f"{f.path}:{f.line}: {f.title}\n"
                                    f"{f.why}\nFix: {f.fix}\n{f.snippet}")
     ET.ElementTree(suite).write(out_path, encoding="utf-8",
                                 xml_declaration=True)

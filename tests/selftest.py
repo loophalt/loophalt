@@ -9119,6 +9119,70 @@ class TestFixtures(unittest.TestCase):
         finally:
             os.unlink(out)
 
+    def test_html_report_with_control_character_in_source(self):
+        # Issue #772: the HTML writer embedded raw control bytes from
+        # snippets; JUnit already rendered them as visible escapes.
+        with tempfile.TemporaryDirectory() as d:
+            target = os.path.join(d, "control.py")
+            out = os.path.join(d, "report.html")
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write("app.run(debug=True)  # \x01 control character\n")
+            proc = subprocess.run(
+                [sys.executable, SCANNER, "scan", target,
+                 "--html", out, "--no-color", "--fail-on", "medium"],
+                capture_output=True, text=True, cwd=ROOT)
+            self.assertEqual(proc.returncode, 1)
+            with open(out, "rb") as fh:
+                page = fh.read()
+            self.assertNotIn(b"\x01", page)
+            self.assertIn(rb"\x01", page)
+            self.assertIn(b"DBG001", page)
+
+    def test_html_report_escapes_control_characters_in_all_fields(self):
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        invalid = [chr(n) for n in range(32) if n not in (9, 10, 13)]
+        invalid += ["\ud800", "\udfff", "\ufffe", "\uffff"]
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "report.html")
+            for char in invalid:
+                with self.subTest(codepoint=ord(char)):
+                    text = "before" + char + "after"
+                    finding = loophalt.Finding(
+                        text, "high", text, text, 7, text, text, text,
+                        taint=text, cwe=text)
+                    original = finding.to_dict()
+                    loophalt.write_html([finding], out)
+                    with open(out, encoding="utf-8") as fh:
+                        page = fh.read()
+                    self.assertNotIn(char, page)
+                    escaped = ("\\x%02x" if ord(char) < 256 else
+                               "\\u%04x") % ord(char)
+                    safe = "before" + escaped + "after"
+                    # rule_id, title, path, cwe, snippet, taint, why, fix
+                    self.assertEqual(page.count(safe), 8)
+                    self.assertEqual(finding.to_dict(), original)
+
+    def test_html_report_preserves_valid_characters(self):
+        # Clean findings render exactly as before (issue #772): valid
+        # characters — including tab/LF/CR, DEL and NEL — pass through
+        # untouched apart from the existing html.escape step.
+        import html
+
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        text = "\t\n\r <&>\"' café汉字🙂\x7f\x85\ud7ff\ue000\ufffd\U00010000\U0010ffff"
+        finding = loophalt.Finding(text, "high", text, text, 7,
+                                   text, text, text)
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "report.html")
+            loophalt.write_html([finding], out)
+            with open(out, encoding="utf-8", newline="") as fh:
+                page = fh.read()
+        self.assertIn(html.escape(text), page)
+
     def test_junit_report(self):
         with tempfile.NamedTemporaryFile(suffix=".xml",
                                          delete=False) as tmp:

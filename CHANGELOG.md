@@ -673,6 +673,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Bug fixes
 
+- **HTML report no longer embeds raw control characters (fixes
+  #772)** — a finding whose snippet (or any other field) carried a
+  control character such as `\x01` wrote the raw byte into the
+  `--html` report, where it is a parse error and can break
+  downstream HTML consumers. The HTML writer now runs every field
+  through the same visible-escape step the JUnit writer already
+  used for XML-invalid characters (now the shared `_report_text`),
+  so the character shows as the literal text `\x01` and the finding
+  stays fully visible; reports for clean findings are byte-identical.
+  Covered by selftest; findings and `CACHE_VERSION` are unchanged.
+
 - **Stdin scan review fixes (follow-up to #417)** — the CodeRabbit /
   Sourcery findings that went into main with the merged stdin scan
   are fixed: the piped read is now bounded by `--max-size` (at most
