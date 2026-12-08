@@ -353,7 +353,7 @@ EXPECTED = {
                      "REDOS001", "REDOS002", "TLS002", "CRY005", "LOG001", "LOG002", "LDAP001",
                      "RAND004", "JWT001", "JWT002", "NOSQL001", "ERR001", "CORS001", "DBG001",
                      "CRY003", "CRY004", "SEC003", "SEC004", "PATH002", "XPATH001", "CRY006",
-                     "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001"},
+                     "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001", "SEC007"},
     "mail_php.php": {"CRLF002"},
     "mixed_vuln.py": {"SEC003", "SEC004", "SEC005", "PATH002", "CORS001",
                       "DBG001", "HDR002"},
@@ -397,7 +397,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-07 against current main (366 of 379 supported pairs).
+# 2026-12-07 against current main (368 of 381 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -481,7 +481,7 @@ PINNED_MATRIX = {
     ("SEC005", "py"), ("SEC005", "rb"), ("SEC005", "rs"),
     ("SEC006", "cs"), ("SEC006", "go"), ("SEC006", "js"), ("SEC006", "php"),
     ("SEC006", "py"), ("SEC006", "rb"), ("SEC006", "rs"),
-    ("SEC007", "js"), ("SEC007", "py"),
+    ("SEC007", "js"), ("SEC007", "py"), ("SEC007", "php"),
     ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
     ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSH001", "py"),
     ("SSRF001", "go"), ("SSRF001", "js"), ("SSRF001", "php"), ("SSRF001", "py"),
@@ -6726,11 +6726,14 @@ class TestFixtures(unittest.TestCase):
                 os.unlink(path)
 
     def test_sec007_credential_in_url_query(self):
-        """SEC007 (fixes #571): a credential in a URL query string
-        fires — the variable, taint and literal shapes — while the
-        same credential in an Authorization header, a non-sensitive
-        query parameter or a POST body stays silent. The message
-        names the query parameter found."""
+        """SEC007 (fixes #571, #718): a credential in a URL query
+        string fires — the variable, taint and literal shapes, in
+        PHP via curl_init / file_get_contents / fopen on an http(s)
+        URL (concatenation, interpolation, a variable and a .=
+        append) — while the same credential in an Authorization
+        header, a non-sensitive query parameter, a POST body or a
+        non-URL file path stays silent. The message names the query
+        parameter found."""
         sys.path.insert(0, ROOT)
         import loophalt
         cases = {
@@ -6753,6 +6756,23 @@ class TestFixtures(unittest.TestCase):
                     "fetch(\"https://api.example.com/data?password=hunter2\");\n",
                     {("SEC007", 3, "medium"), ("SEC007", 5, "medium"),
                      ("SEC007", 6, "medium"), ("SEC007", 7, "medium")}),
+            ".php": ("<?php\n"
+                     "$key = getenv(\"API_KEY\");\n"
+                     "$ch = curl_init(\"https://api.example.com/x?api_key=\" . $key);\n"
+                     "$data = file_get_contents(\"https://api.example.com/data?token={$key}\");\n"
+                     "$fh = fopen(\"https://api.example.com/data?password=hunter2\", \"r\");\n"
+                     "$keyUrl = \"https://api.example.com/data?api_key=\" . $key;\n"
+                     "$ch2 = curl_init($keyUrl);\n"
+                     "$appendUrl = \"https://api.example.com/data\";\n"
+                     "$appendUrl .= \"?secret=\" . $key;\n"
+                     "$appendData = file_get_contents($appendUrl);\n"
+                     "$baseUrl = \"https://api.example.com/data\";\n"
+                     "$baseData = file_get_contents($baseUrl . \"?token=\" . $key);\n"
+                     "$ch3 = CURL_INIT(\"https://api.example.com/data?token=\" . $key);\n",
+                     {("SEC007", 3, "medium"), ("SEC007", 4, "medium"),
+                      ("SEC007", 5, "medium"), ("SEC007", 7, "medium"),
+                      ("SEC007", 10, "medium"), ("SEC007", 12, "medium"),
+                      ("SEC007", 13, "medium")}),
         }
         for suffix, (src, expected) in cases.items():
             with tempfile.NamedTemporaryFile(
@@ -6794,6 +6814,20 @@ class TestFixtures(unittest.TestCase):
                     "fetch(\"https://api.example.com/data\", { headers: authHeaders });\n"
                     "fetch(\"https://api.example.com/data?page=2\");\n"
                     "fetch(\"https://api.example.com/data\", { method: \"POST\", body: JSON.stringify({ password: pw }) });\n"),
+            ".php": ("<?php\n"
+                     "$ch = curl_init(\"https://api.example.com/data?page=2\");\n"
+                     "$data = file_get_contents(\"https://api.example.com/data?page=2\");\n"
+                     "$fh = fopen(\"/data/static.json\", \"r\");\n"
+                     "$local = file_get_contents(\"/data/report?token=static\");\n"
+                     "$ctx = stream_context_create([\"http\" => [\"header\" => \"Authorization: Bearer \" . $key]]);\n"
+                     "$auth = file_get_contents(\"https://api.example.com/data\", false, $ctx);\n"
+                     "$login = curl_init(\"https://api.example.com/login\");\n"
+                     "curl_setopt($login, CURLOPT_POSTFIELDS, [\"password\" => $pw]);\n"
+                     "$client->curl_init(\"https://api.example.com/data?api_key=\" . $key);\n"
+                     "// curl_init(\"https://api.example.com/data?api_key=\" . $key);\n"
+                     "$url = \"https://api.example.com/data?api_key=\" . $key;\n"
+                     "$url = \"https://api.example.com/data?page=2\";\n"
+                     "$ch2 = curl_init($url);\n"),
         }
         for suffix, src in clean.items():
             with tempfile.NamedTemporaryFile(
@@ -10837,12 +10871,14 @@ class TestCache(unittest.TestCase):
         CRY007 was ported to Rust (issue #699), and to 52 when
         LOG001 was ported to C# (issue #590), and to 53 when
         TLS002 was ported to C# (issue #701), and to 54 when
-        CRY004 was ported to C# (issue #697); the version-3
+        CRY004 was ported to C# (issue #697), and to 55 when
+        SEC007 was ported to PHP (issue #718); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 54,
-                         "CACHE_VERSION must be 54 after the CRY004 C# "
+        self.assertEqual(loophalt.CACHE_VERSION, 55,
+                         "CACHE_VERSION must be 55 after the SEC007 PHP "
+                         "port (issue #718) landed on top of the CRY004 C# "
                          "port (issue #697) landed on top of the TLS002 C# "
                          "port (issue #701) landed on top of the LOG001 C# port "
                          "(issue #590) landed on top of the CRY007 Rust "

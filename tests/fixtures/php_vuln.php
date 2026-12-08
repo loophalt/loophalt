@@ -223,3 +223,14 @@ file_get_contents($interpPath); // PATH001 (interpolated)
 $accPath = "/data/";
 $accPath .= $userInput;
 file_get_contents($accPath); // PATH001 (concat-assign)
+
+// --- Issue #718: SEC007 credential in URL query string (PHP) ---
+$key = getenv('API_KEY');
+$ch2 = curl_init("https://api.example.com/x?api_key=" . $key); // SEC007 (concatenated)
+$data2 = file_get_contents("https://api.example.com/data?token={$token}"); // SEC007 (interpolated)
+$fh = fopen("https://api.example.com/data?password=hunter2", "r"); // SEC007 (literal)
+$keyUrl = "https://api.example.com/data?api_key=" . $key;
+$ch3 = curl_init($keyUrl); // SEC007 (variable)
+$appendUrl = "https://api.example.com/data";
+$appendUrl .= "?secret=" . $key;
+$appendData = file_get_contents($appendUrl); // SEC007 (concat-assign variable)

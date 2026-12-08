@@ -169,7 +169,10 @@ VERSION = "1.4.0"
 # SslProtocols / SecurityProtocolType pins of TLS 1.0/1.1 are now reported.
 # v54: CRY004 now checks C# files (issue #697), so previously silent
 # hardcoded SymmetricAlgorithm.IV assignments are now reported.
-CACHE_VERSION = 54
+# v55: SEC007 now checks PHP files (issue #718), so previously silent
+# credentials in curl_init / file_get_contents / fopen URL query
+# strings are now reported.
+CACHE_VERSION = 55
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -14292,9 +14295,16 @@ _SEC007_PARAM = re.compile(  # loophalt: skip=SEC005
     r"api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?key|"
     r"client[_-]?secret|authorization|credential|private[_-]?key)=")
 
-# Outbound HTTP client calls (the SSRF001 sink shapes, py + js only
-# for the first version — go/php/cs/rb/rs are follow-ups, issue #571).
-# The legacy `request(` shape is left out: its SSRF001 pattern only
+# Outbound HTTP client calls (the SSRF001 sink shapes for py/js;
+# go/cs/rb/rs are follow-ups, issue #571). PHP (issue #718) adds
+# curl_init, which always takes a URL, plus file_get_contents and
+# fopen, which are dual-use — they read local files too — so those
+# two only count when the resolved argument is provably an http(s)
+# URL (see _sec007_is_url_expr). PHP function names are
+# case-insensitive, and the lookbehind keeps method/static calls
+# ($client->curl_init(), Foo::fopen()) and variable functions
+# ($curl_init()) out: only the global functions fetch a URL. The
+# legacy `request(` shape is left out: its SSRF001 pattern only
 # matches when the URL literal starts with http, which the param
 # check below does not need.
 _SEC007_SINKS = {
@@ -14304,21 +14314,54 @@ _SEC007_SINKS = {
     "js": [r"(?<![\w.])fetch\s*\(",
            r"axios\.(get|post|request)\s*\(",
            r"(?<![\w.])https?\.(get|request)\s*\("],
+    "php": [r"(?i)(?<![\w$>:.\-])curl_init\s*\(",
+            r"(?i)(?<![\w$>:.\-])file_get_contents\s*\(",
+            r"(?i)(?<![\w$>:.\-])fopen\s*\("],
 }
+
+
+def _sec007_var_assignment(lines, sink_lineno, sink_prefix, var):
+    """Assignment expression(s) behind a variable, or None.
+
+    Resolves to the most recent assignment before the sink line (the
+    sink line's own prefix is checked first, so
+    `url = "..."; requests.get(url)` on one line works). Append
+    assignments (`url += ...` in py/js, `$url .= ...` in PHP) are
+    accumulated back to the plain assignment they build on, so a
+    URL whose credential parameter is appended in a second statement
+    still resolves whole; a plain reassignment stops the walk, so a
+    variable overwritten with a clean URL stays silent. The backward
+    search is capped at 50 lines: the URL is virtually always built
+    just above the call, and an unbounded scan would be quadratic on
+    files full of client calls.
+    """
+    assign = re.compile(
+        r"(?:^|[;{])\s*(?:const\s+|let\s+|var\s+)?"
+        + re.escape(var) + r"\s*(\.|\+)?=(?!=)\s*(.+)$")
+    candidates = [sink_prefix]
+    candidates.extend(reversed(lines[max(0, sink_lineno - 51):
+                                     sink_lineno - 1]))
+    parts = []
+    for line in candidates:
+        am = assign.search(line)
+        if not am:
+            continue
+        parts.append(am.group(2))
+        if not am.group(1):
+            break
+    if not parts:
+        return None
+    return " ".join(reversed(parts))
 
 
 def _sec007_url_expr(lines, sink_lineno, sink_prefix, url_arg):
     """URL expression behind a client call's first argument.
 
     A literal / concatenated / interpolated URL is returned as-is. A
-    bare variable is resolved to its most recent assignment before the
-    sink line (the sink line's own prefix is checked first, so
-    `url = "..."; requests.get(url)` on one line works), so a URL
-    built in a variable is still caught. Returns None when the
-    argument is not a resolvable URL expression. The backward search
-    is capped at 50 lines: the URL is virtually always built just
-    above the call, and an unbounded scan would be quadratic on
-    files full of client calls.
+    bare variable is resolved to its assignment (see
+    _sec007_var_assignment), so a URL built in a variable is still
+    caught. Returns None when the argument is not a resolvable URL
+    expression.
     """
     expr = url_arg.strip()
     if not expr:
@@ -14328,22 +14371,35 @@ def _sec007_url_expr(lines, sink_lineno, sink_prefix, url_arg):
     m = re.fullmatch(r"[A-Za-z_$][\w$.]*", expr)
     if not m:
         return None
-    var = m.group(0)
-    assign = re.compile(
-        r"(?:^|[;{])\s*(?:const\s+|let\s+|var\s+)?"
-        + re.escape(var) + r"\s*\+?=(?!=)\s*(.+)$")
-    candidates = [sink_prefix]
-    candidates.extend(reversed(lines[max(0, sink_lineno - 51):
-                                     sink_lineno - 1]))
-    for line in candidates:
-        am = assign.search(line)
-        if am:
-            return am.group(1)
-    return None
+    return _sec007_var_assignment(lines, sink_lineno, sink_prefix,
+                                  m.group(0))
+
+
+def _sec007_is_url_expr(lines, sink_lineno, sink_prefix, url_expr):
+    """True when the expression is provably an http(s) URL.
+
+    PHP's file_get_contents/fopen read local files as readily as
+    URLs, so a credential parameter alone is not enough there: a
+    non-URL path stays silent. The scheme may sit in the expression
+    itself (literal, concatenation or interpolation) or in the
+    assignment of a variable concatenated/interpolated into it
+    before the credential parameter (`$base . "?token=" . $key`
+    with `$base = "https://..."` above).
+    """
+    if re.search(r"https?://", url_expr, re.I):
+        return True
+    pm = _SEC007_PARAM.search(url_expr)
+    prefix = url_expr[:pm.start()] if pm else url_expr
+    for var in re.findall(r"\$[A-Za-z_]\w*", prefix):
+        assigned = _sec007_var_assignment(lines, sink_lineno,
+                                          sink_prefix, var)
+        if assigned and re.search(r"https?://", assigned, re.I):
+            return True
+    return False
 
 
 def rule_SEC007(ctx):
-    """Credential sent in a URL query string (fixes #571)."""
+    """Credential sent in a URL query string (fixes #571, #718)."""
     if ctx.lang not in _SEC007_SINKS:
         return []
     out = []
@@ -14353,7 +14409,13 @@ def rule_SEC007(ctx):
             if not m:
                 continue
             fname = re.sub(r"\s*\($", "", m.group(0))
-            args = call_args(line, re.escape(fname), lang=ctx.lang)
+            func_pat = re.escape(fname)
+            if ctx.lang == "php":
+                # Keep the global-function lookbehind when extracting
+                # the arguments, so a method call of the same name
+                # earlier on the line is not mistaken for the sink.
+                func_pat = r"(?<![\w$>:.\-])" + func_pat
+            args = call_args(line, func_pat, lang=ctx.lang)
             if args is None:
                 continue
             parts = _split_top_level_args(args)
@@ -14365,6 +14427,11 @@ def rule_SEC007(ctx):
                 continue
             pm = _SEC007_PARAM.search(url_expr)
             if not pm:
+                continue
+            if (ctx.lang == "php"
+                    and fname.lower() in ("file_get_contents", "fopen")
+                    and not _sec007_is_url_expr(
+                        ctx.lines, i, line[:m.start()], url_expr)):
                 continue
             taint_var, taint_src = ctx.flow(args, i)
             out.append(ctx.hit(
@@ -15702,7 +15769,7 @@ RULES = [
     ("DISP001", ("rb", "php"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
-    ("SEC007", ("py", "js"), rule_SEC007),
+    ("SEC007", ("py", "js", "php"), rule_SEC007),
     ("PERM001", ("js", "py", "go", "php", "rb", "rs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb"), rule_SSH001),

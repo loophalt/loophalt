@@ -158,3 +158,12 @@ $multiLineHash = password_hash(
 $u = $_GET['f'];
 $p = sanitize($u);
 file_get_contents($p); // clean: sanitize() may validate
+
+// --- Issue #718: SEC007 safe counterparts (must stay silent) ---
+$pageCh = curl_init('https://api.example.com/data?page=2'); // SEC007-safe: non-sensitive query param
+$pageData = file_get_contents('https://api.example.com/data?page=2'); // SEC007-safe: non-sensitive query param
+$localFh = fopen('/data/static.json', 'r'); // SEC007-safe: local file, not a URL
+$authCtx = stream_context_create(['http' => ['header' => 'Authorization: Bearer ' . $api_key]]);
+$authData = file_get_contents('https://api.example.com/data', false, $authCtx); // SEC007-safe: credential in header, not URL
+$loginCh = curl_init('https://api.example.com/login');
+curl_setopt($loginCh, CURLOPT_POSTFIELDS, ['password' => $_POST['password']]); // SEC007-safe: credential in POST body
