@@ -243,3 +243,14 @@ fn fixed_iv_cbc(key: &GenericArray<u8, U16>) {
     let _e4 = cbc::Encryptor::new_from_slices(key, b"1234567890123456"); // CRY004
     let _e5 = Encryptor::new(key, [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8].into()); // CRY004
 }
+
+// SEC007 (issue #780): credentials in URL query strings (reqwest).
+async fn fetch_with_credential_in_url(api_key: &str) {
+    let _a = reqwest::get(format!("https://api.example.com/data?api_key={}", api_key)).await.unwrap(); // SEC007
+    let _b = reqwest::post(format!("https://api.example.com/login?password={}", api_key)).await.unwrap(); // SEC007
+    let client = reqwest::Client::new();
+    let _c = client.get(format!("https://api.example.com/data?token={}", api_key)).await.unwrap(); // SEC007
+    let _d = reqwest::Client::new().put(format!("https://api.example.com/data?secret={}", api_key)).send().await.unwrap(); // SEC007
+    let url = format!("https://api.example.com/data?api_key={}", api_key);
+    let _e = client.post(&url).send().await.unwrap(); // SEC007 (variable, by reference)
+}
