@@ -185,3 +185,16 @@ fn random_iv_cbc(key: &GenericArray<u8, U16>, iv: &GenericArray<u8, U16>) {
     let _ok2 = cbc::Encryptor::<Aes128>::new(key.into(), rng_iv.into()); // CRY004-safe: RNG IV
     let _ok3 = cbc::Decryptor::<Aes128>::new(key.into(), b"short".into()); // CRY004-safe: short literal
 }
+
+// SEC007 clean (issue #780): the credential travels in a header or a
+// POST body, or the query parameter is not sensitive — all stay silent.
+async fn fetch_credential_safe(api_key: &str) {
+    let http = reqwest::Client::builder().timeout(Duration::from_secs(10)).build().unwrap();
+    let _a = http.get("https://api.example.com/data").bearer_auth(api_key).send().await.unwrap();
+    let _b = http.get("https://api.example.com/data?page=2").send().await.unwrap();
+    let _c = http.post("https://api.example.com/login").body(format!("password={}", api_key)).send().await.unwrap();
+    // A sink named only in a comment or a string must stay silent.
+    // reqwest::get("https://api.example.com/data?api_key=KEY") would leak the key — do not do this.
+    let _doc = "call reqwest::get(url) to fetch";
+    let _ = _doc;
+}
