@@ -169,7 +169,10 @@ VERSION = "1.4.0"
 # SslProtocols / SecurityProtocolType pins of TLS 1.0/1.1 are now reported.
 # v54: CRY004 now checks C# files (issue #697), so previously silent
 # hardcoded SymmetricAlgorithm.IV assignments are now reported.
-CACHE_VERSION = 54
+# v55: LOG002 now checks Rust files (issue #704), so previously silent
+# log:: / tracing:: macro calls interpolating user input into the
+# message are now reported.
+CACHE_VERSION = 55
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -11238,6 +11241,10 @@ _LOG_SINKS = {
         r"\.(LogTrace|LogDebug|LogInformation|LogWarning|LogError"
         r"|LogCritical)\s*\(|"
         r"\bLog\.(Verbose|Debug|Information|Warning|Error|Fatal)\s*\("),
+    # Rust: the log / tracing level macros (issue #704). LOG001 does
+    # not run on Rust yet; this entry is LOG002's sink gate.
+    "rs": re.compile(r"\b(?:log|tracing)::"
+                     r"(?:info|warn|error|debug|trace)!\s*\("),
 }
 _LOG_SENSITIVE = re.compile(
     r"(?i)(?<![\w])(password|passwd|pwd|token|secret|api[_-]?key|"
@@ -11311,8 +11318,9 @@ _LOG002_WHY = ("A newline (or carriage return) inside user input written "
                "log-based alerting.")
 _LOG002_FIX = ("Strip CR/LF from user input before logging it (e.g. "
                "value.replace('\\n', '')), or pass it as a structured "
-               "field (logger.info('login', extra={'user': value})) "
-               "instead of concatenating it into the message.")
+               "field (logger.info('login', extra={'user': value}) / "
+               "tracing::info!(user = %value, \"login\")) instead of "
+               "concatenating or interpolating it into the message.")
 
 # Calls that make a value safe to log: the newline is gone (a
 # newline-stripping replace/gsub, a newline-pattern re.sub /
@@ -11341,6 +11349,9 @@ _LOG002_CALL = {
     "rb": r"(?:\bRails\.logger\.(?:info|debug|warn|error|fatal)\b|"
           r"(?<![\w.])logger\.(?:info|debug|warn|error|fatal)\b|"
           r"\b(?:STDOUT|\$stdout)\.puts\b|(?<![\w.])puts\b)",
+    # Rust macros: the trailing `!` stays in the pattern so the
+    # `\s*\(` _iter_call_args appends lands on the macro's paren.
+    "rs": r"(?:\b(?:log|tracing)::(?:info|warn|error|debug|trace)!)",
 }
 
 
@@ -11362,7 +11373,17 @@ def _log002_sanitised_text(text, name):
     replace/gsub on it, a newline-pattern re.sub/preg_replace with it
     as the subject, or a quoting/encoding call wrapping it."""
     pat = _log002_name_pat(name)
-    if re.search(pat + r"\s*\.\s*(?:replace|gsub)\s*\([^)]*\\[nr]",
+    # A method chain may sit between the value and the replace
+    # (username.as_str().replace('\n', " ") in Rust,
+    # username.strip().replace("\n", "") in Python).
+    if re.search(pat + r"(?:\s*\.\s*\w+\s*(?:\([^()]*\))?)*"
+                 r"\s*\.\s*(?:replace|gsub)\s*\([^)]*\\[nr]",
+                 text):
+        return True
+    # Rust str::escape_debug / escape_default / escape_unicode turn
+    # a newline into the two characters \ and n, like repr() does.
+    if re.search(pat + r"(?:\s*\.\s*\w+\s*(?:\([^()]*\))?)*"
+                 r"\s*\.\s*escape_(?:debug|default|unicode)\s*\(",
                  text):
         return True
     if re.search(r"(?:re\.sub|preg_replace)\s*\([^)]*\\[nr][^)]*"
@@ -11387,7 +11408,7 @@ def _log002_sanitised(ctx, var, lineno):
     assign = re.compile(pat + r"\s*(?::=|=(?!=))")
     guard = re.compile(
         r"(?:in_array|array_key_exists)\s*\([^)]*" + pat
-        + r"|\.(?:includes|include\?|contains|has)\s*\(\s*" + pat
+        + r"|\.(?:includes|include\?|contains|has)\s*\(\s*&?\s*" + pat
         + r"|" + pat + r"\s+(?:not\s+)?in\b"
         + r"|(?:slices\.)?Contains\s*\([^)]*" + pat
         + r"|(?:re\.fullmatch|re\.match|preg_match)\s*\([^)]*" + pat)
@@ -11450,6 +11471,300 @@ def _log002_built(first, lang, name):
     return False
 
 
+def _rs_skip_literal(text, i):
+    """Index just past the Rust literal starting at text[i], or None.
+
+    Covers "..." strings, raw r#"..."# / byte b"..." strings and
+    char literals; a lifetime ('a) is not a literal and returns None.
+    """
+    n = len(text)
+    prev_ok = i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")
+    if prev_ok and text[i] in "rb":
+        m = re.match(r'b?r(#+)"', text[i:])
+        if m:
+            closer = '"' + m.group(1)
+            j = text.find(closer, i + m.end())
+            return n if j == -1 else j + len(closer)
+        if re.match(r'(?:br?|r)"', text[i:]):
+            i = text.index('"', i)
+        elif text[i] == "r":
+            return None
+    if text[i] == '"':
+        j = i + 1
+        while j < n:
+            if text[j] == "\\":
+                j += 2
+                continue
+            if text[j] == '"':
+                return j + 1
+            j += 1
+        return n
+    if text[i] == "'" and _rs_char_literal(text, i):
+        j = i + 1
+        while j < n:
+            if text[j] == "\\":
+                j += 2
+                continue
+            if text[j] == "'":
+                return j + 1
+            j += 1
+        return n
+    return None
+
+
+def _rs_strip_comments(text):
+    """Rust text with // and /* */ comments blanked (literal-aware)."""
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        end = _rs_skip_literal(text, i)
+        if end is not None:
+            out.append(text[i:end])
+            i = end
+            continue
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            if j == -1:
+                break
+            out.append("\n")
+            i = j + 1
+            continue
+        if text.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if text.startswith("/*", j):
+                    depth += 1
+                    j += 2
+                elif text.startswith("*/", j):
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            out.append(" ")
+            i = j
+            continue
+        out.append(text[i])
+        i += 1
+    return "".join(out)
+
+
+def _rs_split_top_level(text, sep):
+    """Split Rust text on top-level `sep` (nesting/literal aware)."""
+    parts, depth, start, i, n = [], 0, 0, 0, len(text)
+    while i < n:
+        end = _rs_skip_literal(text, i)
+        if end is not None:
+            i = end
+            continue
+        ch = text[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == sep and depth == 0:
+            parts.append(text[start:i])
+            start = i + 1
+        i += 1
+    parts.append(text[start:])
+    return parts
+
+
+def _rs_string_literal(part):
+    """Contents of `part` when it is exactly a Rust string literal."""
+    part = part.strip()
+    m = re.fullmatch(r'r(#+)"(.*)"\1', part, re.DOTALL)
+    if m:
+        return m.group(2)
+    m = re.fullmatch(r'"((?:[^"\\]|\\.)*)"', part, re.DOTALL)
+    return m.group(1) if m else None
+
+
+def _rs_format_placeholders(fmt):
+    """[(kind, key, is_debug)] for a Rust format string's placeholders.
+
+    kind is "implicit" ({}), "index" ({0}) or "named" ({user} /
+    {user:?}); {{ and }} are escaped literal braces, not
+    placeholders. A trailing ? in the spec ({:?}, {:#?}) is Debug
+    formatting, which escapes newlines in strings.
+    """
+    out, i, n = [], 0, len(fmt)
+    while i < n:
+        if fmt[i:i + 2] in ("{{", "}}"):
+            i += 2
+            continue
+        if fmt[i] != "{":
+            i += 1
+            continue
+        j = fmt.find("}", i + 1)
+        if j == -1:
+            break
+        m = re.fullmatch(r"([A-Za-z_]\w*|\d+)?(?::(.*))?",
+                         fmt[i + 1:j], re.DOTALL)
+        if m:
+            arg, spec = m.group(1), m.group(2) or ""
+            kind = ("implicit" if arg is None
+                    else "index" if arg.isdigit() else "named")
+            key = int(arg) if kind == "index" else arg
+            out.append((kind, key, spec.rstrip().endswith("?")))
+        i = j + 1
+    return out
+
+
+# A tracing/log structured field: `user = %name`, `user.name = ?x`,
+# the `%name` / `?name` sigil shorthand, or a bare `name` shorthand.
+_RS_LOG_FIELD = re.compile(
+    r"(?:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\s*=(?!=)\s*.+"
+    r"|[%?]\s*[A-Za-z_][\w.]*"
+    r"|[A-Za-z_]\w*)", re.DOTALL)
+
+
+def _rs_matching_paren(text, i):
+    """Index of the ')' matching the '(' at text[i], or -1."""
+    depth, j, n = 0, i, len(text)
+    while j < n:
+        end = _rs_skip_literal(text, j)
+        if end is not None:
+            j = end
+            continue
+        if text[j] == "(":
+            depth += 1
+        elif text[j] == ")":
+            depth -= 1
+            if depth == 0:
+                return j
+        j += 1
+    return -1
+
+
+def _log002_rs_expr(ctx, expr, i):
+    """(taint_var, taint_src) when a Rust expression interpolated
+    into a log message carries unsanitised user input, else None
+    (issue #704): a tainted variable or direct source, a format!
+    build, or a `+` concatenation with a tainted operand. A value
+    sanitised inline (.replace('\\n', ...), .escape_debug()) or on
+    a nearby line stays silent, mirroring the other languages."""
+    expr = expr.strip()
+    while expr.startswith("&"):
+        expr = expr[1:].lstrip()
+        if expr.startswith("mut "):
+            expr = expr[4:].lstrip()
+    if expr.startswith("(") and _rs_matching_paren(expr, 0) == len(expr) - 1:
+        expr = expr[1:-1].strip()
+    m = re.match(r"(?:std::)?format!\s*\(", expr)
+    if m:
+        close = _rs_matching_paren(expr, m.end() - 1)
+        inner = expr[m.end():close if close != -1 else len(expr)]
+        return _log002_rs_from_args(ctx, inner, i)
+    operands = _rs_split_top_level(expr, "+")
+    if len(operands) > 1:
+        for operand in operands:
+            if _rs_string_literal(operand) is not None:
+                continue
+            found = _log002_rs_expr(ctx, operand, i)
+            if found is not None:
+                return found
+        return None
+    var, src = ctx.flow(expr, i)
+    if var is not None:
+        if _log002_sanitised_text(expr, var) or \
+                _log002_sanitised(ctx, var, i):
+            return None
+        return var, src
+    if src is not None:
+        if _log002_sanitised_text(expr, src):
+            return None
+        pos = expr.find(src)
+        if pos != -1 and re.match(
+                r"(?:\s*\.\s*\w+\s*(?:\([^()]*\))?)*"
+                r"\s*\.\s*(?:replace\s*\([^)]*\\[nr]"
+                r"|escape_(?:debug|default|unicode)\s*\()",
+                expr[pos + len(src):]):
+            return None
+        return None, src
+    return None
+
+
+def _log002_rs_from_args(ctx, args, i):
+    """(taint_var, taint_src) for a Rust log:: / tracing:: macro's
+    argument text that fires LOG002, or None (issue #704).
+
+    The message is the format-string literal; only the values its
+    placeholders actually interpolate are examined — positional
+    ({} / {0}), named ({user} with user = expr) and captured
+    ({username}) arguments, plus a format! / concatenation build
+    used as the message. Structured fields stay silent wherever
+    they sit: tracing fields before the message (user = %username,
+    %username, ?username, bare username), log-crate key-values
+    before the `;` (user = username; "login"), a field-shaped
+    argument no placeholder references, and a constant-only
+    message. Debug placeholders ({:?} / {:#?}) escape newlines in
+    strings, like repr(), so they stay silent too."""
+    args = _rs_strip_comments(args)
+    # log-crate key-values: info!(user = username; "login") — only
+    # the segment after the top-level `;` is the format message.
+    segments = _rs_split_top_level(args, ";")
+    if len(segments) > 1:
+        args = segments[-1]
+    parts = [p.strip() for p in _rs_split_top_level(args, ",")
+             if p.strip()]
+    if parts and re.match(r"target\s*:", parts[0]):
+        parts = parts[1:]
+    fmt, rest = None, []
+    for idx, part in enumerate(parts):
+        literal = _rs_string_literal(part)
+        if literal is not None:
+            fmt, rest = literal, parts[idx + 1:]
+            break
+        if _RS_LOG_FIELD.fullmatch(part):
+            continue  # structured field before the message
+        found = _log002_rs_expr(ctx, part, i)
+        if found is not None:
+            return found
+        # A clean built expression (format!/concat) is consumed;
+        # keep scanning in case a literal message follows.
+    if fmt is None:
+        return None  # fields / bare shorthand only: no message
+    positional, named = [], {}
+    for part in rest:
+        m = re.fullmatch(r"([A-Za-z_]\w*)\s*=(?!=)\s*(.+)",
+                         part, re.DOTALL)
+        if m:
+            named[m.group(1)] = m.group(2)
+        elif re.match(r"[%?]\s*[A-Za-z_]", part):
+            continue  # structured sigil field after the message
+        else:
+            positional.append(part)
+    implicit, tainted = 0, None
+    for kind, key, is_debug in _rs_format_placeholders(fmt):
+        expr = None
+        if kind == "implicit":
+            if implicit < len(positional):
+                expr = positional[implicit]
+            implicit += 1
+        elif kind == "index":
+            if key < len(positional):
+                expr = positional[key]
+        elif key in named:
+            expr = named[key]
+        elif not is_debug:
+            # Captured identifier: {username} interpolates the
+            # variable itself (a named argument would shadow it,
+            # handled above).
+            if tainted is None:
+                tainted = ctx.taint_asof(i)
+            if key in tainted and not _log002_sanitised(ctx, key, i):
+                return key, tainted[key]
+            continue
+        else:
+            continue
+        if is_debug or expr is None:
+            continue
+        found = _log002_rs_expr(ctx, expr, i)
+        if found is not None:
+            return found
+    return None
+
+
 def _log002_from_args(ctx, args, i):
     """(taint_var, taint_src) for a log call's argument text that
     fires LOG002, or None (issue #572).
@@ -11459,9 +11774,14 @@ def _log002_from_args(ctx, args, i):
     stays silent, as does a bare tainted variable with no string
     building at the sink. A message built before the call
     (msg = "x" + tainted; log(msg)) still counts: formatted_at()
-    names exactly those variables. The finding itself is built by
+    names exactly those variables. Rust log:: / tracing:: macros
+    invert the shape — the tainted value is a format argument after
+    the message literal — so they are analysed by
+    _log002_rs_from_args. The finding itself is built by
     rule_LOG002, so the rule catalogue can read it (the metadata
     reader only sees ctx.hit() calls in the rule function)."""
+    if ctx.lang == "rs":
+        return _log002_rs_from_args(ctx, args, i)
     first = _first_arg(args).strip()
     if not first:
         return None
@@ -11493,11 +11813,13 @@ def rule_LOG002(ctx):
 
     Flags only when the tainted value is built into the message
     string (concatenation, f-string/template/#{} interpolation,
-    %-format, .format(), Sprintf); a bare tainted variable, a %-args
-    call and a structured extra={...} field stay silent, as does a
-    value sanitised on a nearby line (.replace("\\n", ...), re.sub,
-    allowlist validation) or inline. Precision rules are documented
-    in _log002_built / _log002_sanitised.
+    %-format, .format(), Sprintf, and for Rust log:: / tracing::
+    macros a {} / {name} format placeholder); a bare tainted
+    variable, a %-args call and a structured extra={...} / tracing
+    field (user = %value) stay silent, as does a value sanitised on
+    a nearby line (.replace("\\n", ...), re.sub, allowlist
+    validation) or inline. Precision rules are documented in
+    _log002_built / _log002_rs_from_args / _log002_sanitised.
     """
     out = []
     sink = _LOG_SINKS[ctx.lang]
@@ -15676,7 +15998,7 @@ RULES = [
     ("TLS002", ("js", "py", "go", "php", "rb", "cs"), rule_TLS002),
     ("CRY005", ("js", "py", "php", "go", "cs"), rule_CRY005),
     ("LOG001", ("js", "py", "go", "php", "rb", "cs"), rule_LOG001),
-    ("LOG002", ("js", "py", "go", "php", "rb"), rule_LOG002),
+    ("LOG002", ("js", "py", "go", "php", "rb", "rs"), rule_LOG002),
     ("LDAP001", ("js", "py", "php", "rb", "cs"), rule_LDAP001),
     ("HDR001", ("js", "py", "go", "php", "cs", "rs"), rule_HDR001),
     ("HDR002", ("js", "py", "go"), rule_HDR002),

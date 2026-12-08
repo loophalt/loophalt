@@ -374,7 +374,7 @@ EXPECTED = {
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
-                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007"},
+                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "LOG002"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -397,7 +397,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # are subset assertions: they cannot notice when a rule stops firing for
 # one language. PINNED_MATRIX is the full set of (rule_id, language)
 # pairs that fire on at least one vulnerable fixture, measured
-# 2026-12-07 against current main (366 of 379 supported pairs).
+# 2026-12-07 against current main (368 of 381 supported pairs).
 # EXEMPT_MATRIX lists the 13 supported pairs that never fire on any
 # vulnerable fixture — no fixture exercises them yet. When a contributor
 # adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
@@ -460,7 +460,7 @@ PINNED_MATRIX = {
     ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
     ("LDAP001", "rb"), ("LDAP001", "cs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LOG001", "cs"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
-    ("LOG002", "py"), ("LOG002", "rb"), ("LS001", "js"), ("MASS001", "py"), ("MASS001", "rb"), ("MSG001", "js"),
+    ("LOG002", "py"), ("LOG002", "rb"), ("LOG002", "rs"), ("LS001", "js"), ("MASS001", "py"), ("MASS001", "rb"), ("MSG001", "js"),
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
     ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
@@ -10517,6 +10517,62 @@ class TestLog002(unittest.TestCase):
             ".rb")
         self.assertEqual(got, [])
 
+    def test_rs_log_and_tracing_interpolation_fire(self):
+        # Issue #704: the tainted value is a format argument after
+        # the message literal (positional, captured, named, a
+        # format!/concat build, or a prebuilt message).
+        got = self._log_findings(
+            "fn main() {\n"
+            "    let username = std::env::args().nth(1).unwrap();\n"
+            "    let query = std::env::args().nth(2).unwrap();\n"
+            "    log::info!(\"User login: {}\", username);\n"
+            "    tracing::info!(\"search: {}\", query);\n"
+            "    log::warn!(\"login failed for {username}\");\n"
+            "    log::error!(\"login {user}\", user = username);\n"
+            "    tracing::debug!(\"{}\", format!(\"search {}\", query));\n"
+            "    let msg = \"login: \".to_string() + &username;\n"
+            "    tracing::error!(\"{}\", msg);\n"
+            "}\n",
+            ".rs")
+        self.assertEqual([(f["title"], f["line"]) for f in got],
+                         [("Log injection via unsanitised user input", 4),
+                          ("Log injection via unsanitised user input", 5),
+                          ("Log injection via unsanitised user input", 6),
+                          ("Log injection via unsanitised user input", 7),
+                          ("Log injection via unsanitised user input", 8),
+                          ("Log injection via unsanitised user input", 10)])
+        self.assertEqual(got[0]["severity"], "medium")
+        self.assertEqual(got[0]["cwe"], "CWE-117")
+        self.assertIn("-> username -> log message", got[0]["taint_flow"])
+
+    def test_rs_structured_and_sanitised_stay_silent(self):
+        got = self._log_findings(
+            "fn main() {\n"
+            "    let username = std::env::args().nth(1).unwrap();\n"
+            "    tracing::info!(username = %username, \"login\");\n"
+            "    tracing::info!(username = ?username, \"login\");\n"
+            "    tracing::info!(%username, \"login\");\n"
+            "    tracing::info!(username, \"login\");\n"
+            "    log::info!(user = username; \"login\");\n"
+            "    log::info!(\"login {}\", username.replace('\\n', \" \"));\n"
+            "    log::info!(\"login {}\", username.escape_debug());\n"
+            "    log::info!(\"login {:?}\", username);\n"
+            "    log::info!(\"login ok\");\n"
+            "    // log::info!(\"login {}\", username);\n"
+            "}\n",
+            ".rs")
+        self.assertEqual(got, [])
+
+    def test_rs_extractor_param_fires_structured_silent(self):
+        got = self._log_findings(
+            "async fn search(Query(params): Query<String>) {\n"
+            "    tracing::info!(\"search: {}\", params);\n"
+            "    tracing::info!(params = %params, \"search\");\n"
+            "}\n",
+            ".rs")
+        self.assertEqual([(f["title"], f["line"]) for f in got],
+                         [("Log injection via unsanitised user input", 2)])
+
 
 class TestPrecommit(unittest.TestCase):
     """pre-commit hook (issue #53): the hooks file parses, the hook
@@ -10837,12 +10893,14 @@ class TestCache(unittest.TestCase):
         CRY007 was ported to Rust (issue #699), and to 52 when
         LOG001 was ported to C# (issue #590), and to 53 when
         TLS002 was ported to C# (issue #701), and to 54 when
-        CRY004 was ported to C# (issue #697); the version-3
+        CRY004 was ported to C# (issue #697), and to 55 when
+        LOG002 was ported to Rust (issue #704); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 54,
-                         "CACHE_VERSION must be 54 after the CRY004 C# "
+        self.assertEqual(loophalt.CACHE_VERSION, 55,
+                         "CACHE_VERSION must be 55 after the LOG002 Rust "
+                         "port (issue #704) landed on top of the CRY004 C# "
                          "port (issue #697) landed on top of the TLS002 C# "
                          "port (issue #701) landed on top of the LOG001 C# port "
                          "(issue #590) landed on top of the CRY007 Rust "

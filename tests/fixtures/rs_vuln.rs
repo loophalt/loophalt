@@ -200,3 +200,14 @@ impl ServerCertVerifier for AcceptAllVerifier {
         Ok(ServerCertVerified::assertion())
     }
 }
+
+// LOG002 (issue #704): user input interpolated into a log message.
+fn log_injection() {
+    let username = std::env::args().nth(1).unwrap(); // tainted
+    let query = std::env::args().nth(2).unwrap(); // tainted
+    log::info!("User login: {}", username); // LOG002
+    tracing::info!("search: {}", query); // LOG002
+    log::warn!("login failed for {username}"); // LOG002 (captured)
+    let msg = format!("login attempt: {}", username);
+    tracing::error!("{}", msg); // LOG002 (prebuilt message)
+}
