@@ -194,7 +194,11 @@ VERSION = "1.4.0"
 # v63: DBG001 now checks C# files (issue #783), so a previously silent
 # unconditional UseDeveloperExceptionPage() call is now reported and
 # caches need rescanning.
-CACHE_VERSION = 63
+# v64: EXC001 now checks Rust files (issue #778), so previously silent
+# `let _ =` discards, bare `.ok()` / `.unwrap_or_default()` calls and
+# empty `if let Err(_) = ... {}` blocks are now reported and caches need
+# rescanning.
+CACHE_VERSION = 64
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -15589,9 +15593,136 @@ def _go_mask_strings_and_comments(text):
     return "".join(masked)
 
 
+def _rs_mask_strings_and_comments(text):
+    """Replace Rust comments, strings and char literals with spaces,
+    preserving offsets, so a pattern named only in a comment or a
+    string literal is not mistaken for code. Raw strings (r"..." /
+    r#"..."#) span lines and block comments nest; a lone ' is a
+    lifetime, not a char literal, unless it closes as 'x' or an
+    escape (issue #778)."""
+    masked = list(text)
+    i = 0
+    n = len(text)
+
+    def blank(start, end):
+        for pos in range(start, end):
+            if text[pos] not in "\r\n":
+                masked[pos] = " "
+
+    while i < n:
+        if text.startswith("//", i):
+            start = i
+            newline = text.find("\n", i + 2)
+            i = n if newline < 0 else newline
+            blank(start, i)
+            continue
+        if text.startswith("/*", i):
+            start = i
+            depth = 1
+            i += 2
+            while i < n and depth:
+                if text.startswith("/*", i):
+                    depth += 1
+                    i += 2
+                elif text.startswith("*/", i):
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            blank(start, i)
+            continue
+        if text[i] in "rb":
+            # Raw string: r"..." / r#"..."# / br"..." / br#"..."#.
+            j = i
+            if text[j] == "b":
+                j += 1
+            if j < n and text[j] == "r":
+                j += 1
+                hashes = 0
+                while j < n and text[j] == "#":
+                    hashes += 1
+                    j += 1
+                if j < n and text[j] == '"':
+                    close = '"' + "#" * hashes
+                    end = text.find(close, j + 1)
+                    end = n if end < 0 else end + len(close)
+                    blank(i, end)
+                    i = end
+                    continue
+        if text[i] == '"':
+            start = i
+            i += 1
+            while i < n:
+                if text[i] == "\\":
+                    i += 2
+                elif text[i] == '"':
+                    i += 1
+                    break
+                elif text[i] == "\n":
+                    break
+                else:
+                    i += 1
+            blank(start, min(i, n))
+            continue
+        if text[i] == "'":
+            # Char literal only: 'x', '\n', '\u{...}'. A lifetime
+            # ('a, &'a str) has no closing quote right after.
+            j = i + 1
+            if j < n and text[j] == "\\":
+                j += 1
+                if j < n and text[j] == "u":
+                    close = text.find("}", j)
+                    j = close + 1 if close >= 0 else n
+                else:
+                    j += 1
+            elif j < n:
+                j += 1
+            if j < n and text[j] == "'":
+                blank(i, j + 1)
+                i = j + 1
+                continue
+        i += 1
+    return "".join(masked)
+
+
+# Rust: `let _ = <fallible call>;` — the value (and any Result it
+# holds) is discarded; `.ok()` / `.unwrap_or_default()` as a bare
+# statement; and an empty `if let Err(_) = ... {}` block. Comments,
+# strings and char literals are masked before these are used, so
+# trivia is whitespace only and a pattern named only in a comment or
+# a string stays silent. The `.ok()` form must start a statement
+# (after `;`, `{`, `}` or the start of the file) and end at its `;`,
+# so a kept value (`let x = ...ok()`), a returned one, a value passed
+# as an argument, or a `.ok()` chained into a further check stays
+# silent (issue #778).
+# Call arguments allow one level of nested parens / braces (the same
+# depth as call_args): flat arg text holds no ( ) { }, so a step
+# cannot swallow a later call's closing paren — a `match` arm such as
+# `Ok(_d) => {}` ahead of a `.ok()` statement must stay silent. Every
+# repetition consumes a ( or {, so the pattern cannot backtrack
+# exponentially on a long chain that never reaches `.ok()`.
+_RS_ARGS = r"\([^;(){}]*(?:\([^;(){}]*\)[^;(){}]*|\{[^{}]*\}[^;(){}]*)*\)"
+_RS_LET_DISCARD = re.compile(
+    r"\b(?P<clause>let)\s+_\s*=\s*[^;{}]*?"
+    r"(?:[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*\s*"
+    r"(?:\s*::\s*<[^;{}]*>)?\s*(?:!\s*)?" + _RS_ARGS + r")"
+    r"[^;{}]*;")
+_RS_OK_DISCARD = re.compile(
+    r"(?:^|[;{}])\s*(?P<clause>[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*)"
+    r"(?:\s*" + _RS_ARGS +
+    r"|\s*\.\s*[A-Za-z_]\w*\s*(?:\s*::\s*<[^;{}]*>)?\s*" + _RS_ARGS +
+    r"|\s*::\s*[A-Za-z_]\w*\s*(?:\s*::\s*<[^;{}]*>)?\s*" + _RS_ARGS +
+    r"|\s*\.\s*await\b)+"
+    r"\s*\.\s*(?:ok|unwrap_or_default)\s*\(\s*\)\s*(?=;)",
+    re.MULTILINE)
+_RS_EMPTY_IF_LET_ERR = re.compile(
+    r"\b(?P<clause>if)\s+let\s+Err\s*\(\s*_\s*\)\s*=\s*[^;{}]*\{\s*\}")
+
+
 def rule_EXC001(ctx):
     """Exception silently swallowed: Python except: pass, JS empty catch,
-    Go empty if err != nil."""
+    Go empty if err != nil, Rust let _ = / bare .ok() / empty
+    if let Err(_)."""
     out = []
     lines = ctx.lines
     if ctx.lang == "go":
@@ -15614,6 +15745,58 @@ def rule_EXC001(ctx):
                 "vanish without a trace.",
                 "Handle the error, return it, or at minimum log it "
                 "with enough context to debug later."))
+        return out
+    if ctx.lang == "rs":
+        # Rust (issue #778): `let _ = <fallible call>;` discards the
+        # Result, a bare `.ok()` / `.unwrap_or_default()` statement
+        # throws the error away, and an empty `if let Err(_) = ... {}`
+        # block swallows it — while `?` propagation, a logged or
+        # matched error, and a kept Option value stay silent. Strings
+        # and comments are masked first, so a shape named only in a
+        # comment or a string stays silent. Findings land on the line
+        # of the `let` / the call / the `if`.
+        text = _rs_mask_strings_and_comments("\n".join(lines))
+        line_starts = [0]
+        for pos, char in enumerate(text):
+            if char == "\n":
+                line_starts.append(pos + 1)
+
+        def _rs_line(m):
+            return bisect.bisect_right(line_starts, m.start("clause"))
+
+        for m in _RS_LET_DISCARD.finditer(text):
+            out.append(ctx.hit(
+                "EXC001", "medium",
+                "Error silently swallowed (`let _ =` discards a Result)",
+                _rs_line(m),
+                "Assigning a fallible call's Result to `_` discards the "
+                "error and lets the program continue as if the operation "
+                "succeeded — failed reads, writes and network calls "
+                "vanish without a trace.",
+                "Handle the error, propagate it with `?`, or at minimum "
+                "log it with enough context to debug later."))
+        for m in _RS_OK_DISCARD.finditer(text):
+            out.append(ctx.hit(
+                "EXC001", "medium",
+                "Error silently swallowed (`.ok()` discards a Result)",
+                _rs_line(m),
+                "Calling `.ok()` (or `.unwrap_or_default()`) on a Result "
+                "as a bare statement throws the error away — the program "
+                "continues as if the operation succeeded, and a failed "
+                "read, write or network call vanishes without a trace.",
+                "Handle the error, propagate it with `?`, or at minimum "
+                "log it with enough context to debug later."))
+        for m in _RS_EMPTY_IF_LET_ERR.finditer(text):
+            out.append(ctx.hit(
+                "EXC001", "medium",
+                "Error silently swallowed (empty `if let Err(_)` block)",
+                _rs_line(m),
+                "An empty `if let Err(_) = ... {}` block discards the "
+                "error and lets the program continue as if the operation "
+                "succeeded — failed reads, writes and network calls "
+                "vanish without a trace.",
+                "Handle the error, return it, or at minimum log it with "
+                "enough context to debug later."))
         return out
     if ctx.lang in ("js", "php", "cs"):
         # Only an empty body (whitespace or comments) counts, so a catch
@@ -16368,7 +16551,7 @@ RULES = [
     ("TIMEOUT001", ("py", "rb", "rs", "cs"), rule_TIMEOUT001),
     ("DOS001", ("go",), rule_DOS001),
     ("PLG001", ("go",), rule_PLG001),
-    ("EXC001", ("py", "js", "php", "go", "cs"), rule_EXC001),
+    ("EXC001", ("py", "js", "php", "go", "cs", "rs"), rule_EXC001),
     ("ASSERT001", ("py", "php"), rule_ASSERT001),
     ("CLEAR001", ("js", "py", "go", "php", "rb", "cs"), rule_CLEAR001),
     ("DOCK001", ("docker",), rule_DOCK001),

@@ -125,7 +125,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | TIMEOUT001 | CWE-400 | py,rb,rs,cs |
 | DOS001 | CWE-400 | go |
 | PLG001 | CWE-829 | go |
-| EXC001 | CWE-703 | py,js,php,go,cs |
+| EXC001 | CWE-703 | py,js,php,go,cs,rs |
 | ASSERT001 | CWE-617 | py,php |
 | CLEAR001 | CWE-319 | js,py,go,php,rb,cs |
 | DOCK001 | CWE-250 | docker |

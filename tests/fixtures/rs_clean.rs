@@ -199,3 +199,21 @@ async fn ldap_lookup_safe(conn: &mut LdapConn) {
         &format!("(objectClass=user)"), vec!["cn"]).await.unwrap(); // LDAP001-safe: format! without interpolation
     let _ = (_rs, _res, _rs2, _res2, _rs3, _res3);
 }
+
+// EXC001-safe (issue #778): handled or propagated errors stay silent —
+// `?` propagation, a named `Err` binding that logs, a matched error,
+// a kept `.ok()` value, and `let _ =` on a plain value, not a call.
+fn handle_errors(path: &str) -> std::io::Result<()> {
+    let _contents = std::fs::read_to_string(path)?; // propagated with ?
+    if let Err(e) = std::fs::write(path, b"ok") {
+        eprintln!("write failed: {e}"); // named binding, logged
+    }
+    match std::fs::read(path) {
+        Ok(_data) => {}
+        Err(e) => eprintln!("read failed: {e}"), // matched error
+    }
+    let _kept = std::fs::read(path).ok(); // kept Option value
+    let _ = 5; // plain value, not a call
+    let _ = path; // plain variable, not a call
+    Ok(())
+}

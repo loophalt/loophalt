@@ -256,3 +256,31 @@ async fn ldap_lookup(conn: &mut LdapConn) {
         &filter, vec!["cn"]).await.unwrap();
     let _ = (rs, _res, _rs2, _res2);
 }
+
+// Swallowed errors (issue #778): `let _ =` discards, bare `.ok()` /
+// `.unwrap_or_default()` statements, and empty `if let Err(_)` blocks.
+fn swallow_errors(path: &str, data: &[u8]) {
+    let _ = std::fs::write(path, data); // EXC001
+    let _ = std::fs::read_to_string(path); // EXC001
+    let _ = fallible_call(); // EXC001
+    let _ = client.get(url).send().await; // EXC001
+    std::fs::remove_file(path).ok(); // EXC001
+    std::fs::read(path).unwrap_or_default(); // EXC001
+    if let Err(_) = std::fs::remove_file(path) {} // EXC001
+    if let Err(_) = std::fs::write(path, data) { // EXC001
+        // ignored on purpose
+    }
+    let _ = std::fs::write(path, data).ok(); // EXC001
+    // Handled errors stay silent: `?` propagates, a named Err binding
+    // logs, a matched error is handled, and a kept `.ok()` value is used.
+    let _contents = std::fs::read_to_string(path)?; // safe: propagated
+    if let Err(e) = std::fs::write(path, data) { // safe: named + logged
+        eprintln!("write failed: {e}");
+    }
+    match std::fs::read(path) { // safe: matched error
+        Ok(_d) => {}
+        Err(e) => eprintln!("read failed: {e}"),
+    }
+    let _kept = std::fs::read(path).ok(); // safe: kept Option value
+    let _ = 5; // safe: plain value, not a call
+}

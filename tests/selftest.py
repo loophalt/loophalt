@@ -375,7 +375,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001"},
+                   "SSTI001", "SSH001", "LDAP001", "EXC001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -453,7 +453,7 @@ PINNED_MATRIX = {
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
-    ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("LIB001", "py"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
+    ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("LIB001", "py"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXC001", "rs"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
     ("HDR001", "cs"), ("HDR001", "rs"),
     ("HDR002", "go"), ("HDR002", "js"), ("HDR002", "py"), ("JWT001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
@@ -11136,12 +11136,14 @@ class TestCache(unittest.TestCase):
         LOG002 was ported to C# (issue #703), to 62 when
         SEC001/SEC002 learned numeric/`_N`-suffixed secret
         names (issue #769), and to 63 when DBG001 was ported
-        to C# (issue #783); the version-3 rejection
+        to C# (issue #783), and to 64 when EXC001 was
+        ported to Rust (issue #778); the version-3 rejection
         behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 63,
-                         "CACHE_VERSION must be 63 after the "
+        self.assertEqual(loophalt.CACHE_VERSION, 64,
+                         "CACHE_VERSION must be 64 after the "
+                         "EXC001 Rust port (issue #778) landed on top of the "
                          "DBG001 C# port (issue #783) landed on top of the "
                          "SEC001/SEC002 suffixed-name fix (issue #769) "
                          "landed on top of the LOG002 C# "
@@ -13519,6 +13521,69 @@ class TestCWE(unittest.TestCase):
         findings = self._scan_source(code, ".go")
         lines = sorted(f["line"] for f in findings if f["rule_id"] == "EXC001")
         self.assertEqual(lines, [5, 8, 9, 12, 13, 14])
+
+    def test_exc001_rs_lines(self):
+        """EXC001 for Rust (issue #778): only a `let _ =` discard of a
+        call, a bare `.ok()` / `.unwrap_or_default()` statement, or an
+        empty (or comment-only) `if let Err(_) = ... {}` block is
+        flagged, on the line of the `let` / the call / the `if`."""
+        code = (
+            "fn f() {\n"                                               # 1
+            "    let _ = std::fs::write(path, data);\n"               # 2 flag
+            "    let _ = fallible();\n"                                # 3 flag
+            "    let _ = client.get(url).send().await;\n"             # 4 flag
+            "    std::fs::remove_file(path).ok();\n"                   # 5 flag
+            "    std::fs::read(path).unwrap_or_default();\n"          # 6 flag
+            "    if let Err(_) = std::fs::write(path, data) {}\n"     # 7 flag
+            "    if let Err(_) = std::fs::write(path, data) {\n"      # 8 flag
+            "        // ignored on purpose\n"                         # 9
+            "    }\n"                                                 # 10
+            "    let _ = 5;\n"                                         # 11 clean
+            "    let _ = some_var;\n"                                  # 12 clean
+            "    let _ = (a, b);\n"                                     # 13 clean
+            "    let kept = std::fs::read(path).ok();\n"              # 14 clean
+            "    return std::fs::read(path).ok();\n"                  # 15 clean
+            "    let _data = std::fs::read_to_string(path)?;\n"       # 16 clean
+            "    if let Err(e) = std::fs::write(path, data) {\n"      # 17 clean
+            "        eprintln!(\"{e}\");\n"                            # 18
+            "    }\n"                                                 # 19
+            "    if let Ok(v) = std::fs::read(path) {}\n"             # 20 clean
+            "    let _x = std::fs::read(path).ok();\n"                # 21 clean
+            "    // let _ = std::fs::write(path, data);\n"            # 22 clean: comment
+            "    let s = \"let _ = fallible();\";\n"                   # 23 clean: string
+            "    let _ = writeln!(io::stdout(), \"hi\");\n"           # 24 flag (macro)
+            "    foo().ok();\n"                                        # 25 flag
+            "    match std::fs::read(path) {\n"                       # 26 clean: match arm
+            "        Ok(_d) => {}\n"                                   # 27
+            "        Err(e) => eprintln!(\"{e}\"),\n"                  # 28
+            "    }\n"                                                 # 29
+            "}\n"                                                      # 30
+        )
+        findings = self._scan_source(code, ".rs")
+        lines = sorted(f["line"] for f in findings if f["rule_id"] == "EXC001")
+        self.assertEqual(lines, [2, 3, 4, 5, 6, 7, 8, 24, 25])
+
+    def test_rs_exc001_fixture_lines(self):
+        """Issue #778: every EXC001-marked line in rs_vuln.rs fires
+        EXC001, and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        exc_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "EXC001"}
+        with open(os.path.join(FIX, "rs_vuln.rs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// EXC001" in line
+        }
+        self.assertEqual(
+            exc_lines, expected_lines,
+            "EXC001 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - exc_lines)}, "
+            f"extra {sorted(exc_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "EXC001"}, {"medium"})
 
     def test_php_exc001_cache_version_rescans_unchanged_files(self):
         with tempfile.TemporaryDirectory() as d:

@@ -6,6 +6,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **EXC001 ported to Rust (fixes #778)** — `let _ = <fallible call>;`
+  discarding a `Result`, a bare `.ok()` / `.unwrap_or_default()` statement,
+  and an empty `if let Err(_) = ... {}` block (or one holding only
+  comments) now fire EXC001 (medium, CWE-703). `?` propagation, a named
+  `Err` binding that logs or handles the error, a matched error, and a
+  `.ok()` value kept in a `let` binding stay silent, as do shapes named
+  only in a comment or a string. Rust fixtures extended and covered by
+  selftest; `scan --rules` lists EXC001 with `py,js,php,go,cs,rs`;
+  `CACHE_VERSION` 64.
+
 - **DBG001 ported to C# (fixes #783)** — `app.UseDeveloperExceptionPage()`
   wired without an environment gate now fires DBG001 (medium, CWE-489):
   the ASP.NET Core developer exception page ships stack traces and
