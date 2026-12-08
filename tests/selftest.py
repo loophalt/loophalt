@@ -375,7 +375,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001"},
+                   "SSTI001", "SSH001", "SEC007"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -484,7 +484,7 @@ PINNED_MATRIX = {
     ("SEC005", "py"), ("SEC005", "rb"), ("SEC005", "rs"),
     ("SEC006", "cs"), ("SEC006", "go"), ("SEC006", "js"), ("SEC006", "php"),
     ("SEC006", "py"), ("SEC006", "rb"), ("SEC006", "rs"),
-    ("SEC007", "js"), ("SEC007", "py"),
+    ("SEC007", "js"), ("SEC007", "py"), ("SEC007", "rs"),
     ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
     ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSH001", "py"),
     ("SSH001", "rs"),
@@ -6737,7 +6737,9 @@ class TestFixtures(unittest.TestCase):
         fires — the variable, taint and literal shapes — while the
         same credential in an Authorization header, a non-sensitive
         query parameter or a POST body stays silent. The message
-        names the query parameter found."""
+        names the query parameter found. Rust sinks (fixes #780):
+        reqwest::get/post, Client::new() variables and inline
+        Client::new() chains."""
         sys.path.insert(0, ROOT)
         import loophalt
         cases = {
@@ -6760,6 +6762,20 @@ class TestFixtures(unittest.TestCase):
                     "fetch(\"https://api.example.com/data?password=hunter2\");\n",
                     {("SEC007", 3, "medium"), ("SEC007", 5, "medium"),
                      ("SEC007", 6, "medium"), ("SEC007", 7, "medium")}),
+            ".rs": ("use reqwest::Client;\n"
+                    "async fn f(api_key: &str) {\n"
+                    "    let _a = reqwest::get(format!(\"https://api.example.com/data?api_key={}\", api_key)).await;\n"
+                    "    let _b = reqwest::post(format!(\"https://api.example.com/login?password={}\", api_key)).await;\n"
+                    "    let client = Client::new();\n"
+                    "    let _c = client.get(format!(\"https://api.example.com/data?token={}\", api_key)).await;\n"
+                    "    let _d = reqwest::Client::new().put(format!(\"https://api.example.com/data?secret={}\", api_key)).send().await;\n"
+                    "    let url = format!(\"https://api.example.com/data?api_key={}\", api_key);\n"
+                    "    let _e = client.post(&url).send().await;\n"
+                    "    let _f = client.post(url).send().await;\n"
+                    "}\n",
+                    {("SEC007", 3, "medium"), ("SEC007", 4, "medium"),
+                     ("SEC007", 6, "medium"), ("SEC007", 7, "medium"),
+                     ("SEC007", 9, "medium"), ("SEC007", 10, "medium")}),
         }
         for suffix, (src, expected) in cases.items():
             with tempfile.NamedTemporaryFile(
@@ -6801,6 +6817,15 @@ class TestFixtures(unittest.TestCase):
                     "fetch(\"https://api.example.com/data\", { headers: authHeaders });\n"
                     "fetch(\"https://api.example.com/data?page=2\");\n"
                     "fetch(\"https://api.example.com/data\", { method: \"POST\", body: JSON.stringify({ password: pw }) });\n"),
+            ".rs": ("use reqwest::Client;\n"
+                    "async fn f(api_key: &str) {\n"
+                    "    let http = Client::builder().timeout(std::time::Duration::from_secs(10)).build().unwrap();\n"
+                    "    let _a = http.get(\"https://api.example.com/data\").bearer_auth(api_key).send().await;\n"
+                    "    let _b = http.get(\"https://api.example.com/data?page=2\").send().await;\n"
+                    "    let _c = http.post(\"https://api.example.com/login\").body(format!(\"password={}\", api_key)).send().await;\n"
+                    "    // reqwest::get(\"https://api.example.com/data?api_key=KEY\") in a comment\n"
+                    "    let _doc = \"call reqwest::get(url) to fetch\";\n"
+                    "}\n"),
         }
         for suffix, src in clean.items():
             with tempfile.NamedTemporaryFile(
@@ -11010,12 +11035,14 @@ class TestCache(unittest.TestCase):
         cache entries started being validated (issue #727), and to 59 when
         CLEAR001 was ported to C# (issue #785), to 60 when
         SSH001 was ported to Rust (issue #784), and to 61 when
-        LOG002 was ported to C# (issue #703); the version-3
+        LOG002 was ported to C# (issue #703), and to 62 when
+        SEC007 was ported to Rust (issue #780); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 61,
-                         "CACHE_VERSION must be 61 after the LOG002 C# "
+        self.assertEqual(loophalt.CACHE_VERSION, 62,
+                         "CACHE_VERSION must be 62 after the SEC007 Rust "
+                         "port (issue #780) landed on top of the LOG002 C# "
                          "port (issue #703) landed on top of the SSH001 Rust "
                          "port (issue #784) landed on top of the CLEAR001 "
                          "C# port (issue #785) landed on top of cache-entry "
