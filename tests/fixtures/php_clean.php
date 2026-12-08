@@ -158,3 +158,9 @@ $multiLineHash = password_hash(
 $u = $_GET['f'];
 $p = sanitize($u);
 file_get_contents($p); // clean: sanitize() may validate
+
+// --- Issues #724/#725: literal concatenations and escaped vars stay clean ---
+$q = $_GET["q"] ?? "";
+$qSafe = escapeshellarg($q);
+system("ls " . $qSafe . " -l"); // CMD004-safe: escaped var in concat
+system("ls " . " -l"); // CMD004-safe: purely literal concatenation

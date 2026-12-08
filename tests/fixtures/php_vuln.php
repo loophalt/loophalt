@@ -223,3 +223,11 @@ file_get_contents($interpPath); // PATH001 (interpolated)
 $accPath = "/data/";
 $accPath .= $userInput;
 file_get_contents($accPath); // PATH001 (concat-assign)
+
+// --- Issues #724/#725: "lit" . $tainted . "lit" is not a literal ---
+$q = $_GET["q"]; // tainted
+system("ls " . $q . " -l"); // CMD004 (concatenated, issue #724)
+$qSafe = escapeshellarg($q);
+system("ls " . $qSafe . " -l"); // clean: escaped var in concat (issue #725)
+system("ls " . $qSafe . $q); // CMD004 (partially sanitised, issue #725)
+system("ls " . " -l"); // clean: purely literal concatenation (issue #724)

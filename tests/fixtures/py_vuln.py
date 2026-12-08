@@ -419,3 +419,18 @@ req_args = request.args
 aliased = req_args.get("x")
 open(aliased)  # PATH001
 
+# --- Issues #724/#725: "lit" + tainted + "lit" is not a literal ---
+import shlex
+
+
+@app.route('/concat')
+def concat_sinks():
+    q = request.args.get('q')  # tainted
+    os.system("ls " + q + " -l")  # CMD002 (concatenated, issue #724)
+    open("/tmp/" + q + ".txt").read()  # PATH001 (concatenated, issue #724)
+    requests.get("http://internal/" + q + "/data", timeout=10)  # SSRF001 (concatenated, issue #724)
+    safe = shlex.quote(q)
+    os.system("ls " + safe + " -l")  # clean: quoted var in concat (issue #725)
+    os.system("ls " + safe + q)  # CMD002 (partially sanitised, issue #725)
+    os.system("ls " + "-l")  # clean: purely literal concatenation (issue #724)
+    return "ok"

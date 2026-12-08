@@ -1466,7 +1466,7 @@ class TestFixtures(unittest.TestCase):
         with workflow-command escaping, and exit code unchanged."""
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"))
         self.assertEqual(code, 1)
-        # 94 = 74 before the SEC007 fixture block (issue #571) plus
+        # 99 = 75 before the SEC007 fixture block (issue #571) plus
         # the five findings that block adds, plus the four MASS001
         # findings (issue #364), plus the nine findings the issue #222
         # fixture lines add: SEC001 (high) on the api_key assignment,
@@ -1475,11 +1475,16 @@ class TestFixtures(unittest.TestCase):
         # **request.form.to_dict(), .update(request.json),
         # .objects.create(**request.POST) and **data lines, and eight
         # PATH001 + one SSRF001 (all high) from #222, plus the two
-        # LOG002 (medium) findings from the issue #572 fixture lines.
-        self.assertEqual(len(lines), 94)
+        # LOG002 (medium) findings from the issue #572 fixture lines,
+        # plus four findings from the issues #724/#725 fixture block
+        # (two CMD002 critical, one PATH001 high, one SSRF001 high).
+        # The 75th finding before the SEC007 block is the CMD002 on the
+        # concatenated subprocess line 33 (issue #724), previously
+        # missed as a string literal.
+        self.assertEqual(len(lines), 99)
         errors = [l for l in lines if l.startswith("::error ")]
         warnings = [l for l in lines if l.startswith("::warning ")]
-        self.assertEqual(len(errors), 64)
+        self.assertEqual(len(errors), 69)
         self.assertEqual(len(warnings), 30)
         for line in lines:
             self.assertRegex(
@@ -1513,12 +1518,16 @@ class TestFixtures(unittest.TestCase):
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"),
                                        "--severity", "high")
         self.assertEqual(code, 1)
-        # 64: 49 before either block plus two high findings from the
+        # 69: 50 before either block plus two high findings from the
         # SEC007 block (SEC001 on the api_key assignment, SSRF001 on the
         # tainted-URL line), four high MASS001 findings (issue #364),
         # and nine high findings from the issue #222 lines (eight
-        # PATH001, one SSRF001).
-        self.assertEqual(len(lines), 64)
+        # PATH001, one SSRF001), plus four findings from the issues
+        # #724/#725 fixture block (two CMD002 critical, one PATH001
+        # high, one SSRF001 high). The 50th finding before either block
+        # is the CMD002 on the concatenated subprocess line 33 (issue
+        # #724), previously missed as a string literal.
+        self.assertEqual(len(lines), 69)
         self.assertFalse(any(l.startswith("::warning ") for l in lines))
 
     def test_severity_filters_whole_run(self):
@@ -14755,6 +14764,87 @@ class TestIssue726Cmd002NumericCast(unittest.TestCase):
             self.assertEqual(len(hits), 1,
                              "expected one CMD002 for:\n" + code)
             self.assertEqual(hits[0]["severity"], "critical")
+
+
+class TestIssue724ConcatenatedLiteral(unittest.TestCase):
+    """Issues #724/#725: `"lit" + tainted + "lit"` is not a plain string
+    literal — CMD002/CMD004/PATH001/SSRF001 must flag the most common
+    concatenation shape, while a purely literal concatenation and a
+    shlex.quote()/escapeshellarg()-built variable inside one stay
+    silent. A partially sanitised concatenation still fires, naming
+    the unsanitised part."""
+
+    @staticmethod
+    def _scan_py(code):
+        with tempfile.NamedTemporaryFile(suffix=".py", mode="w",
+                                         delete=False) as tmp:
+            tmp.write(code)
+            path = tmp.name
+        try:
+            _code, findings = scan(path)
+        finally:
+            os.unlink(path)
+        return findings
+
+    @staticmethod
+    def _scan_php(code):
+        with tempfile.NamedTemporaryFile(suffix=".php", mode="w",
+                                         delete=False) as tmp:
+            tmp.write(code)
+            path = tmp.name
+        try:
+            _code, findings = scan(path)
+        finally:
+            os.unlink(path)
+        return findings
+
+    def test_py_concatenated_sinks_fire(self):
+        code = (
+            "import os, sys, shlex, requests\n"
+            "user = sys.argv[1]\n"
+            'os.system("ls " + user + " -l")\n'
+            'open("/tmp/" + user + ".txt").read()\n'
+            'requests.get("http://internal/" + user + "/data", timeout=10)\n'
+            "safe = shlex.quote(user)\n"
+            'os.system("ls " + safe + " -l")\n'
+            'os.system("ls " + safe + user)\n'
+            'os.system("ls " + "-l")\n'
+        )
+        findings = self._scan_py(code)
+        by_rule = {}
+        for f in findings:
+            by_rule.setdefault(f["rule_id"], []).append(f["line"])
+        self.assertEqual(by_rule.get("CMD002"), [3, 8],
+                         "concatenated command and partially sanitised "
+                         "command must fire; quoted-var and literal-only "
+                         "concatenations must stay silent")
+        self.assertEqual(by_rule.get("PATH001"), [4])
+        self.assertEqual(by_rule.get("SSRF001"), [5])
+        hits = [f for f in findings if f["rule_id"] == "CMD002"]
+        self.assertTrue(all(h["severity"] == "critical" for h in hits))
+        self.assertEqual(hits[0].get("taint_flow"),
+                         "sys.argv[1] -> system")
+        self.assertEqual(hits[1].get("taint_flow"),
+                         "sys.argv[1] -> system")
+
+    def test_php_concatenated_system_fires(self):
+        code = (
+            "<?php\n"
+            '$user = $_GET["q"];\n'
+            'system("ls " . $user . " -l");\n'
+            "$safe = escapeshellarg($user);\n"
+            'system("ls " . $safe . " -l");\n'
+            'system("ls " . $safe . $user);\n'
+            'system("ls " . " -l");\n'
+        )
+        findings = self._scan_php(code)
+        hits = [f for f in findings if f["rule_id"] == "CMD004"]
+        self.assertEqual([h["line"] for h in hits], [3, 6],
+                         "concatenated command and partially sanitised "
+                         "command must fire; escaped-var and literal-only "
+                         "concatenations must stay silent")
+        self.assertTrue(all(h["severity"] == "critical" for h in hits))
+        self.assertIn("$_GET", hits[1].get("taint_flow", ""))
 
 
 class TestJwt002Cs(unittest.TestCase):

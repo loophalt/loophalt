@@ -361,6 +361,26 @@ def is_single_string_literal(arg):
     return not code.strip(" \t\"'`")
 
 
+def is_static_string(arg):
+    """True if arg is a fixed string: one string literal, or string
+    literals joined by + / . — nothing dynamic in between.
+
+    is_string_literal() is fooled by concatenation — '"a" + x + "b"'
+    starts and ends with a quote — so the sink rules that must flag
+    concatenations use this instead (issue #724). A template literal
+    counts only without ${...}: the ${ is live code, not text, so
+    any ${ anywhere rejects the argument, mirroring the ${ guard
+    is_string_literal() already applies inside a literal.
+    """
+    a = arg.strip()
+    if "${" in a:
+        return False
+    code = re.sub(r'"(?:\\.|[^"\\])*"', '""', a)
+    code = re.sub(r"`[^`]*`", "``", code)
+    code = re.sub(r"'(?:\\.|[^'\\])*'", "''", code)
+    return not code.strip(" \t\"'`+.")
+
+
 def _is_constant_payload(arg):
     """True if a PHP unserialize() payload is a constant string literal.
 
@@ -4945,7 +4965,9 @@ CMD_FIX = ("Avoid shells entirely: use execFile/spawn with an argument array "
 def _cmd_dynamic(args, tainted):
     if args is None:
         return False, None
-    if is_string_literal(args):
+    # A single literal — or literals joined by + — is a fixed command
+    # (issue #724): is_string_literal() is fooled by '"a" + x + "b"'.
+    if is_static_string(args):
         return False, None
     taint_var = tainted_in_call(args, tainted)
     # variable / concat / interpolation present
@@ -5199,6 +5221,36 @@ def _py_numeric_only_expr(expr, ctx, upto, seen=None):
     return _py_args_literal_only(cleaned)
 
 
+def _py_shell_safe_expr(expr, ctx, upto, seen=None):
+    """True when `expr` cannot carry a shell metacharacter (issue #725).
+
+    Mirrors _py_numeric_only_expr() for shlex.quote(): strips
+    shlex.quote() calls, then substitutes every variable whose own
+    value is built only from literals and shlex.quote() calls;
+    whatever is left must be string literals, numbers and keywords.
+    Variables resolve through their last assignment before `upto`,
+    recursively; `seen` guards cycles along one resolution chain
+    (a fresh set per branch, so the same safe variable used twice
+    still resolves).
+    """
+    if seen is None:
+        seen = set()
+    cleaned = _strip_py_shell_sanitizers(expr)
+
+    def repl(match):
+        name = match.group(1)
+        if name in _PY_NOT_VARS or name in seen:
+            return name
+        rhs = _py_last_assignment(ctx, name, upto)
+        if rhs is not None and _py_shell_safe_expr(
+                rhs, ctx, upto, seen | {name}):
+            return '""'
+        return name
+
+    cleaned = _PY_IDENTIFIER_RE.sub(repl, cleaned)
+    return _py_args_literal_only(cleaned)
+
+
 def rule_CMD002(ctx):
     """Python os.system / shell=True with dynamic command."""
     out = []
@@ -5229,6 +5281,13 @@ def rule_CMD002(ctx):
                 bare = re.fullmatch(r"([A-Za-z_]\w*)", first)
                 if bare and _py_var_shell_safe(ctx, bare.group(1), i):
                     continue  # built only from literals + shlex.quote()
+                # A variable holding only literals / shlex.quote() output
+                # is safe even inside a concatenation (issue #725):
+                # `os.system("ls " + safe)` with safe = shlex.quote(user)
+                # is fully sanitised, while `... + safe + user` still
+                # fires on the unsanitised part.
+                if _py_shell_safe_expr(clean_args, ctx, i):
+                    continue
                 args = clean_args
                 asof = ctx.taint_asof(i)
                 dyn, taint_var = _cmd_dynamic(args, asof)
@@ -5593,6 +5652,22 @@ def _php_var_shell_safe(ctx, var, upto):
     return cleaned == "" or cleaned.isdigit()
 
 
+def _subst_php_shell_safe_vars(expr, ctx, upto):
+    """expr with every shell-safe $variable replaced by a literal.
+
+    A variable is shell-safe when its last assignment before `upto`
+    builds its value only from string literals, numbers and
+    escapeshellarg()/escapeshellcmd() calls (_php_var_shell_safe,
+    issue #263) — so it stays safe inside a concatenation too
+    (issue #725). Anything else is left untouched, so a partially
+    sanitised command still fires on the remaining $variable.
+    """
+    def repl(match):
+        var = "$" + match.group(1)
+        return '""' if _php_var_shell_safe(ctx, var, upto) else match.group(0)
+    return re.sub(r"\$([A-Za-z_]\w*)", repl, expr)
+
+
 def _php_backtick_spans(line):
     """Backtick shell-exec spans on one PHP line, as (start, end, content).
 
@@ -5686,7 +5761,7 @@ def rule_CMD004(ctx):
         if not m:
             continue
         args = call_args(line, r"(?i)\b" + m.group(1))
-        if args is None or is_string_literal(args):
+        if args is None or is_static_string(args):
             continue
         # escapeshellarg()/escapeshellcmd() sanitise what they wrap, so
         # strip those calls before judging the arguments (issue #263).
@@ -5694,7 +5769,12 @@ def rule_CMD004(ctx):
         bare = re.fullmatch(r"\s*(\$[A-Za-z_]\w*)\s*", clean_args)
         if bare and _php_var_shell_safe(ctx, bare.group(1), i):
             continue
-        args = clean_args
+        # A variable holding only literals / escapeshellarg() output is
+        # safe even inside a concatenation (issue #725, PHP twin of the
+        # shlex.quote() gap): substitute each such variable with a
+        # literal, so `system("ls " . $safe . " -l")` stays silent while
+        # `system("ls " . $safe . $user)` still fires on $user.
+        args = _subst_php_shell_safe_vars(clean_args, ctx, i)
         taint_var, taint_src = ctx.flow(args, i)
         if "$" in args or taint_var:
             out.append(ctx.hit(
@@ -6154,7 +6234,7 @@ def rule_PATH001(ctx):
                     parts = _split_top_level_args(args) if args else []
                     args = (parts[1].strip()
                             if len(parts) > 1 else None)
-            if args is None or is_string_literal(args):
+            if args is None or is_static_string(args):
                 continue
             taint_var, taint_src = ctx.flow(args, i)
             dynamic = (taint_var is not None or taint_src is not None
@@ -7673,7 +7753,7 @@ def rule_SSRF001(ctx):
             args = call_args(line, re.escape(fname))
             if args is None:
                 continue
-            if is_string_literal(args) and not (
+            if is_static_string(args) and not (
                     ctx.lang == "rb" and _rb_interp_present(args)):
                 # A double-quoted string only counts as a fixed literal
                 # when it has no live #{...}: "https://x/#{params[:id]}"

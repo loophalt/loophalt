@@ -269,3 +269,12 @@ open(safe_path)  # clean: sanitize() may validate
 escaped_path = escape(raw_name)
 open(escaped_path)  # clean: escape() may validate
 
+# --- Issues #724/#725: literal concatenations and quoted vars stay clean ---
+def concat_safe(request):
+    q = request.args.get("q")
+    safe = shlex.quote(q)
+    os.system("ls " + safe + " -l")  # CMD002-safe: quoted var in concat
+    os.system("ls " + "-l")  # CMD002-safe: purely literal concatenation
+    open("/tmp/" + "fixed" + ".txt").read()  # PATH001-safe: purely literal concatenation
+    requests.get("https://example.com/" + "x", timeout=10)  # SSRF001-safe: purely literal concatenation
+    return "ok"
