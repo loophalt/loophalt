@@ -5,7 +5,7 @@ description: Scan code for security vulnerabilities with Loophalt (zero-dependen
 
 # Loophalt Security Scan
 
-Loophalt is a single-file, zero-dependency static security scanner (Python 3.8+, standard library only, no network calls) with 123 rules across JavaScript/TypeScript, Python, Go, PHP, Ruby, C# and Dockerfiles, plus taint tracking that follows user input from its source to a dangerous sink. This skill is the workflow for running it well: pick the right scan mode, read findings from the machine-readable output, fix them with the guidance each finding carries, and prove every fix with a re-scan.
+Loophalt is a zero-dependency static security scanner (Python 3.8+, standard library only, no network calls) with 123 rules across JavaScript/TypeScript, Python, Go, PHP, Ruby, C# and Dockerfiles, plus taint tracking that follows user input from its source to a dangerous sink. This skill is the workflow for running it well: pick the right scan mode, read findings from the machine-readable output, fix them with the guidance each finding carries, and prove every fix with a re-scan.
 
 One scan is one pass. A full-repository scan, a diff scan of a pull request, and a history scan of a repository are three separate passes with three separate reports — never merge their findings into one list.
 
@@ -13,7 +13,7 @@ One scan is one pass. A full-repository scan, a diff scan of a pull request, and
 
 Do not start without all of these. If one is missing, say which and stop — do not guess it.
 
-- **The scanner.** Check `loophalt` on the PATH first. If it is absent, use the single file from the repository (https://github.com/loophalt/loophalt): `python3 loophalt.py scan ...` behaves identically to the installed `loophalt` command. Never install anything else as a substitute.
+- **The scanner.** Check `loophalt` on the PATH first. If it is absent, use a checkout of the repository (https://github.com/loophalt/loophalt) that contains both `loophalt.py` and the `loophalt/` package, and run `python3 loophalt.py scan ...` from that checkout. This behaves identically to the installed `loophalt` command. Never install anything else as a substitute.
 - **The scan target** — a file or directory the user named, or the repository root when they asked for "the project". For a diff scan, the git ref to compare against (default `origin/main` for PR work; ask if the base is unclear). For a history scan, a path inside a git working tree.
 - **Write access only if fixes are in scope.** A review-only request gets a report, not edits. Fixing is in scope when the user asked for fixes, or when the finding is in code written earlier in the same session.
 

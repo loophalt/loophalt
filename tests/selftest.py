@@ -4011,17 +4011,21 @@ class TestFixtures(unittest.TestCase):
             self.assertTrue(
                 any(f.rule_id == "SEC001" for f in baseline),
                 "fixture did not trigger SEC001 as expected")
-            orig_scan_file = loophalt.scan_file
+            # _scan_roots resolves scan_file from the engine module, so
+            # patch it there: patching loophalt.scan_file leaves the stub
+            # unused and the test compares the baseline with itself.
+            from loophalt import engine
+            orig_scan_file = engine.scan_file
 
             def double_emit(path, config=None, max_size_kb=None):
                 # Simulate a rule double-emitting the same finding.
                 return orig_scan_file(path, config, max_size_kb) * 2
 
-            loophalt.scan_file = double_emit
+            engine.scan_file = double_emit
             try:
                 doubled, _ = loophalt.scan_path(tmp, [])
             finally:
-                loophalt.scan_file = orig_scan_file
+                engine.scan_file = orig_scan_file
             self.assertEqual(
                 [(f.rule_id, f.path, f.line) for f in doubled],
                 [(f.rule_id, f.path, f.line) for f in baseline],
@@ -7952,9 +7956,13 @@ class TestFixtures(unittest.TestCase):
             lines.append(f"    return x + str({i})")
             lines.append(f"v{i} = helper{i}(sys.argv[1])")
         lines.append(f"os.system(v{n - 1})")
+        # _interproc_facts resolves _call_sites from the engine
+        # module, so patch it there: patching loophalt._call_sites
+        # leaves the spy unused and the count reads 0.
+        from loophalt import engine
         with mock.patch.object(
-                loophalt, "_call_sites",
-                wraps=loophalt._call_sites) as spy:
+                engine, "_call_sites",
+                wraps=engine._call_sites) as spy:
             scoped, returners = loophalt._interproc_facts(lines, "py")
         self.assertEqual(
             spy.call_count, n,
@@ -13753,10 +13761,10 @@ class TestMcpServer(unittest.TestCase):
 
     SERVER = os.path.join(ROOT, "loophalt_mcp.py")
 
-    def _session(self, messages):
-        proc = subprocess.Popen([sys.executable, self.SERVER],
+    def _session(self, messages, server=None, env=None):
+        proc = subprocess.Popen([sys.executable, server or self.SERVER],
                                 stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, text=True)
+                                stdout=subprocess.PIPE, text=True, env=env)
         out = []
         try:
             for msg in messages:
@@ -13813,6 +13821,34 @@ class TestMcpServer(unittest.TestCase):
         self.assertFalse(resp["result"]["isError"])
         self.assertIn("CMD002", text)
 
+    def test_installed_layout_server_scans(self):
+        # A wheel install ships loophalt_mcp.py beside the loophalt/
+        # package but no loophalt.py shim: the server must still find
+        # its scanner (console script, else `python -m loophalt`).
+        with tempfile.TemporaryDirectory() as tmp:
+            site = os.path.join(tmp, "site")
+            pkg = os.path.join(site, "loophalt")
+            os.makedirs(pkg)
+            shutil.copy(os.path.join(ROOT, "loophalt_mcp.py"), site)
+            for name in os.listdir(os.path.join(ROOT, "loophalt")):
+                if name.endswith(".py"):
+                    shutil.copy(os.path.join(ROOT, "loophalt", name),
+                                os.path.join(pkg, name))
+            self.assertFalse(os.path.exists(
+                os.path.join(site, "loophalt.py")))
+            target_dir = os.path.join(tmp, "target")
+            os.makedirs(target_dir)
+            with open(os.path.join(target_dir, "app.py"), "w") as fh:
+                fh.write('import os\nos.system("ping " + host)\n')
+            env = dict(os.environ, PATH="/usr/bin:/bin")
+            (resp,) = self._session([
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "scan",
+                            "arguments": {"path": target_dir}}},
+            ], server=os.path.join(site, "loophalt_mcp.py"), env=env)
+        text = resp["result"]["content"][0]["text"]
+        self.assertFalse(resp["result"]["isError"])
+        self.assertIn("CMD002", text)
 
 class TestPriority(unittest.TestCase):
     """Fix-first priority ranking (Qualys/Wiz lesson, 2026-12-01)."""
