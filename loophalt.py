@@ -190,7 +190,10 @@ VERSION = "1.4.0"
 # v61: LOG002 now checks C# files (issue #703), so previously silent
 # ILogger / Serilog calls with user input interpolated or concatenated
 # into the message are now reported.
-CACHE_VERSION = 61
+# v62: SEC007 now checks Rust files (issue #780), so previously silent
+# reqwest calls whose URL carries a credential query parameter are now
+# reported.
+CACHE_VERSION = 62
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -14641,8 +14644,8 @@ _SEC007_PARAM = re.compile(  # loophalt: skip=SEC005
     r"api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?key|"
     r"client[_-]?secret|authorization|credential|private[_-]?key)=")
 
-# Outbound HTTP client calls (the SSRF001 sink shapes, py + js only
-# for the first version — go/php/cs/rb/rs are follow-ups, issue #571).
+# Outbound HTTP client calls (the SSRF001 sink shapes; go/php/cs are
+# follow-ups, issue #571; rb landed in issue #719, rs in issue #780).
 # The legacy `request(` shape is left out: its SSRF001 pattern only
 # matches when the URL literal starts with http, which the param
 # check below does not need.
@@ -14653,6 +14656,11 @@ _SEC007_SINKS = {
     "js": [r"(?<![\w.])fetch\s*\(",
            r"axios\.(get|post|request)\s*\(",
            r"(?<![\w.])https?\.(get|request)\s*\("],
+    # Rust free functions are self-gating on the `reqwest::` prefix; a
+    # file with no reqwest use cannot match them. Client chains need a
+    # proven reqwest receiver and are added in rule_SEC007 below,
+    # mirroring SSRF001 (issue #476).
+    "rs": [r"reqwest::(get|post|put|delete|head|patch)\s*\("],
 }
 
 
@@ -14669,7 +14677,7 @@ def _sec007_url_expr(lines, sink_lineno, sink_prefix, url_arg):
     above the call, and an unbounded scan would be quadratic on
     files full of client calls.
     """
-    expr = url_arg.strip()
+    expr = url_arg.strip().lstrip("&").strip()
     if not expr:
         return None
     if _SEC007_PARAM.search(expr):
@@ -14678,9 +14686,13 @@ def _sec007_url_expr(lines, sink_lineno, sink_prefix, url_arg):
     if not m:
         return None
     var = m.group(0)
+    # `let mut url` and `let url: String` are idiomatic Rust; the
+    # optional `mut` and `: Type` keep the backward search working
+    # for them (and for annotated Python assignments) without
+    # changing the py/js shapes.
     assign = re.compile(
-        r"(?:^|[;{])\s*(?:const\s+|let\s+|var\s+)?"
-        + re.escape(var) + r"\s*\+?=(?!=)\s*(.+)$")
+        r"(?:^|[;{])\s*(?:const\s+|let\s+|var\s+)?(?:mut\s+)?"
+        + re.escape(var) + r"(?:\s*:[^=]+)?\s*\+?=(?!=)\s*(.+)$")
     candidates = [sink_prefix]
     candidates.extend(reversed(lines[max(0, sink_lineno - 51):
                                      sink_lineno - 1]))
@@ -14695,9 +14707,31 @@ def rule_SEC007(ctx):
     """Credential sent in a URL query string (fixes #571)."""
     if ctx.lang not in _SEC007_SINKS:
         return []
+    pats = list(_SEC007_SINKS[ctx.lang])
+    if ctx.lang == "rs" and any("reqwest" in l for l in ctx.lines):
+        # Client chains need the receiver to be a reqwest client:
+        # `Client::new().get(...)` inline, or a variable bound from
+        # `Client::new()` (bare or `reqwest::`-qualified). The gate is
+        # the same file-local `reqwest` mention as the SSRF001 Rust
+        # gate (issue #476), so another crate's Client::new() with a
+        # .get() method cannot false-positive.
+        verbs = r"(get|post|put|delete|head|patch)"
+        pats.append(r"reqwest::Client::new\s*\(\s*\)\s*\.\s*"
+                    + verbs + r"\s*\(")
+        pats.append(r"(?<![\w:])Client::new\s*\(\s*\)\s*\.\s*"
+                    + verbs + r"\s*\(")
+        for line in ctx.lines:
+            m = re.search(
+                r"(?<![A-Za-z0-9_:])([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*"
+                r"(?:reqwest::)?Client::new\s*\(", line)
+            if m:
+                pats.append(r"\b" + re.escape(m.group(1)) + r"\."
+                            + verbs + r"\s*\(")
     out = []
     for i, line in enumerate(ctx.lines, 1):
-        for pat in _SEC007_SINKS[ctx.lang]:
+        if ctx.lang == "rs":
+            line = _code_line(line, "rs")  # a sink named in a comment is silent
+        for pat in pats:
             m = re.search(pat, line)
             if not m:
                 continue
@@ -16148,7 +16182,7 @@ RULES = [
     ("DISP001", ("rb", "php"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
-    ("SEC007", ("py", "js"), rule_SEC007),
+    ("SEC007", ("py", "js", "rs"), rule_SEC007),
     ("PERM001", ("js", "py", "go", "php", "rb", "rs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb", "rs"), rule_SSH001),
