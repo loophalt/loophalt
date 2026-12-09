@@ -314,3 +314,14 @@ public void SetStaticHeader(HttpResponse Response)
     Response.Headers.Append("X-Static", "fixed-value"); // CRLF001-safe: literal
     // Response.Headers.Add("X-User", userInput); // CRLF001-safe: commented out
 }
+
+// --- Issue #851: ASSERT001-safe internal invariants (C#) ---
+public void CheckInvariants(List<int> items, string name)
+{
+    Debug.Assert(items.Count > 0); // ASSERT001-safe: internal invariant
+    Trace.Assert(name != null); // ASSERT001-safe: internal invariant
+    Debug.Assert(items.Count > 0, "user list must not be empty"); // ASSERT001-safe: keyword only in message
+    // Debug.Assert(currentUser.IsAdmin); // ASSERT001-safe: commented out
+    var sample = "Debug.Assert(currentUser.IsAdmin)"; // ASSERT001-safe: string
+    if (!currentUser.IsAdmin) { throw new UnauthorizedAccessException(); }
+}
