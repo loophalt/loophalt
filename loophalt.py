@@ -230,6 +230,11 @@ CACHE_VERSION = 73
 # Markup() calls wrapping dynamic values are now reported and caches
 # need rescanning.
 CACHE_VERSION = 74
+# v75: ASSERT001 now checks Rust files (issue #852), so previously silent
+# debug_assert! / debug_assert_eq! / debug_assert_ne! calls guarding
+# user input, auth or permissions are now reported and caches need
+# rescanning.
+CACHE_VERSION = 75
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -17199,8 +17204,37 @@ def rule_EXC001(ctx):
 
 
 def rule_ASSERT001(ctx):
-    """Assert used as runtime input validation (Python and PHP)."""
+    """Assert used as runtime input validation (Python, PHP and Rust)."""
     out = []
+    if ctx.lang == "rs":
+        # Rust (issue #852): debug_assert! / debug_assert_eq! /
+        # debug_assert_ne! are compiled out in release builds, so a
+        # check guarding user input, auth or permissions silently
+        # disappears in production — the same hole as Python's assert
+        # under -O and PHP's assert() under zend.assertions=-1. A plain
+        # assert!(...) survives release builds and stays silent, as
+        # does a debug_assert! on a pure internal invariant.
+        pat = re.compile(
+            r"^\s*debug_assert(?:_eq|_ne)?!\s*\(.*\b(req\b|request\b|"
+            r"input\b|params?\b|args\b|headers\b|cookies?\b|session\b|"
+            r"user\b|auth|token|permission|role\b|password)",
+            re.I)
+        for i, line in enumerate(ctx.lines, 1):
+            code = _code_line(line, "rs")
+            m = pat.search(code)
+            if not m or _in_string(code, m.start(), "rs"):
+                continue
+            out.append(ctx.hit(
+                "ASSERT001", "medium",
+                "debug_assert used as runtime validation", i,
+                "Rust compiles out debug_assert! / debug_assert_eq! / "
+                "debug_assert_ne! in release builds, so a check "
+                "guarding user input, auth or permissions silently "
+                "disappears in production.",
+                "Validate with a real if/panic or Result: if !... { "
+                "panic!(...) } or return Err(...). Keep debug_assert "
+                "for internal invariants that must never fail."))
+        return out
     if ctx.lang == "php":
         pat = re.compile(
             r"^\s*assert\s*\(.*\b(\$_GET|\$_POST|\$_REQUEST|\$_COOKIE|"
@@ -17899,7 +17933,7 @@ RULES = [
     ("DOS001", ("go",), rule_DOS001),
     ("PLG001", ("go",), rule_PLG001),
     ("EXC001", ("py", "js", "php", "go", "cs"), rule_EXC001),
-    ("ASSERT001", ("py", "php"), rule_ASSERT001),
+    ("ASSERT001", ("py", "php", "rs"), rule_ASSERT001),
     ("CLEAR001", ("js", "py", "go", "php", "rb", "cs"), rule_CLEAR001),
     ("DOCK001", ("docker",), rule_DOCK001),
     ("DOCK002", ("docker",), rule_DOCK002),

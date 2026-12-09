@@ -377,7 +377,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "ASSERT001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -423,7 +423,7 @@ PINNED_MATRIX = {
     ("SEC003", "docker"), ("SEC004", "tf"), ("SEC004", "yaml"), ("SEC004", "docker"),
     ("SEC005", "tf"), ("SEC005", "yaml"), ("SEC005", "docker"), ("SEC006", "tf"),
     ("SEC006", "yaml"), ("SEC006", "docker"),
-    ("ASSERT001", "php"), ("ASSERT001", "py"), ("AUTH001", "cs"), ("AUTH001", "go"), ("AUTH001", "js"), ("AUTH001", "php"), ("AUTH001", "py"), ("AUTH001", "rb"), ("AUTH001", "rs"),
+    ("ASSERT001", "php"), ("ASSERT001", "py"), ("ASSERT001", "rs"), ("AUTH001", "cs"), ("AUTH001", "go"), ("AUTH001", "js"), ("AUTH001", "php"), ("AUTH001", "py"), ("AUTH001", "rb"), ("AUTH001", "rs"),
     ("BIND001", "cs"), ("BIND001", "rb"), ("BIND001", "rs"), ("CLEAR001", "go"), ("CLEAR001", "js"), ("CLEAR001", "php"),
     ("CLEAR001", "py"), ("CLEAR001", "rb"), ("CLEAR001", "cs"), ("CMD001", "js"), ("CMD002", "py"),
     ("CMD003", "go"), ("CMD004", "php"), ("CMD005", "rb"), ("CMD006", "cs"),
@@ -8024,6 +8024,56 @@ class TestFixtures(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_assert001_rust(self):
+        """ASSERT001 (issue #852): Rust debug_assert! / debug_assert_eq! /
+        debug_assert_ne! guarding user input, auth or permissions fires;
+        a plain assert! (which survives release builds), a debug_assert!
+        on a pure internal invariant, and a debug_assert! named only in
+        a comment or a string stay silent."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "fn transfer(a: &Account, user: &User) {\n"              # 1
+            "    debug_assert!(a.owner == user.id);\n"              # 2 ASSERT001
+            "    debug_assert_eq!(user.role, \"admin\");\n"          # 3 ASSERT001
+            "    debug_assert_ne!(token, \"\");\n"                   # 4 ASSERT001
+            "    debug_assert!(request.is_authenticated());\n"      # 5 ASSERT001
+            "    debug_assert!(session.user_id == user.id);\n"      # 6 ASSERT001
+            "    assert!(user.is_admin());\n"                       # 7 silent
+            "    debug_assert!(count > 0);\n"                        # 8 silent
+            "    debug_assert_eq!(retries, MAX_RETRIES);\n"         # 9 silent
+            "    // debug_assert!(user.is_admin());\n"              # 10 silent
+            "    let _s = \"debug_assert!(user.is_admin())\";\n"     # 11 silent
+            "}\n"                                                    # 12
+        )
+        findings = self._scan_source(src, ".rs")
+        by_key = {(f["rule_id"], f["line"]): f for f in findings}
+        for ln in (2, 3, 4, 5, 6):
+            self.assertIn(("ASSERT001", ln), by_key,
+                          f"ASSERT001 line {ln} missing")
+            self.assertEqual(by_key[("ASSERT001", ln)]["severity"],
+                             "medium")
+        self.assertEqual(
+            [f["rule_id"] for f in findings if f["line"] == 2],
+            ["ASSERT001"])
+        flagged = {f["line"] for f in findings}
+        for ln in (7, 8, 9, 10, 11):
+            self.assertNotIn(ln, flagged,
+                             f"line {ln}: safe counterpart flagged")
+        # Fixture lines marked ASSERT001 must fire on their own line.
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        hits = {f["line"] for f in findings if f["rule_id"] == "ASSERT001"}
+        with open(os.path.join(FIX, "rs_vuln.rs"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if line.rstrip().endswith("// ASSERT001")
+        }
+        self.assertTrue(expected_lines.issubset(hits),
+                        f"ASSERT001 missing from fixture lines {sorted(expected_lines - hits)}")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "ASSERT001"}, {"medium"})
+
     def test_ruby_pctq_strings(self):
         """Ruby %Q{} interpolated strings (issue #202): %Q with any
         delimiter is tracked as a formatted variable exactly like the
@@ -11951,12 +12001,13 @@ class TestCache(unittest.TestCase):
         DISP001 was ported to Go (issue #716), and to 70 when CSRF001 was ported to Rust (issue #773), and to 71 when
         CORS002 was ported to Rust (issue #782), and to 72
         for concatenation and shell-quoting fixes (issues #724/#725), and to 73 when SEC007 was ported to Ruby (issue #719), and to 74 when
-        XSS005 was ported to Python (issue #849); the version-3
+        XSS005 was ported to Python (issue #849), and to 75 when
+        ASSERT001 was ported to Rust (issue #852); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 74,
-                         "CACHE_VERSION must be 74 after the XSS005 Python port "
+        self.assertEqual(loophalt.CACHE_VERSION, 75,
+                         "CACHE_VERSION must be 75 after the ASSERT001 Rust port "
                          "(issue #849) landed on top of the SEC007 Ruby port "
                          "(issue #719) landed on top of concatenation fixes "
                          "(issues #724/#725) on top of the CORS002 Rust port "

@@ -6,6 +6,19 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **ASSERT001 ported to Rust (fixes #852)** — `debug_assert!(...)` /
+  `debug_assert_eq!(...)` / `debug_assert_ne!(...)` now fire ASSERT001
+  (medium, CWE-617) when the condition guards user input, auth or
+  permissions (`user` / `request` / `token` / `session` / `permission` /
+  `role` / `password` ...). A `debug_assert!` is compiled out in release
+  builds, so such a check silently disappears in production — the same
+  hole as Python's `assert` under `-O` and PHP's `assert()` under
+  `zend.assertions=-1`. A plain `assert!(...)` (which survives release
+  builds), a `debug_assert!` on a pure internal invariant, and a sink
+  named only in a comment or a string stay silent. Rust fixtures
+  extended and covered by selftest; `scan --rules` lists ASSERT001
+  with `py,php,rs`; `CACHE_VERSION` 75.
+
 - **XSS005 ported to Python (fixes #849)** — `Markup(tainted)` /
   `markupsafe.Markup(...)` / `jinja2.Markup(...)` / `flask.Markup(...)`
   now fire XSS005 (high, CWE-79) when the argument is dynamic

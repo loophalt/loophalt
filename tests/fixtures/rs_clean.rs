@@ -239,3 +239,16 @@ fn state_changing_routes_safe() {
         .same_site(SameSite::Strict).http_only(true).secure(true).finish();
     let _ = (_app, _actix_submit, _cookie);
 }
+
+// Issue #852: ASSERT001-safe — a plain assert! survives release builds,
+// and debug_assert! on pure internal invariants (no request / user /
+// auth / token / permission / role / session data) stays silent, as
+// does a debug_assert! named only in a comment or a string.
+fn assert001_rust_safe() {
+    assert!(user.is_admin());
+    debug_assert!(count > 0);
+    debug_assert_eq!(retries, MAX_RETRIES);
+    debug_assert!(is_valid(&config));
+    // debug_assert!(user.is_admin());
+    let _s = "debug_assert!(user.is_admin())";
+}
