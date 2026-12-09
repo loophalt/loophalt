@@ -23,7 +23,7 @@ itself (`loophalt scan --rules`); regenerate after any rule change.
 Exit codes: `0` clean at the `--fail-on` threshold, `1` findings at or
 above it, `2` usage/environment errors (missing path, bad git ref).
 
-## Rules (123)
+## Rules (124)
 | Rule | CWE | Languages |
 | --- | --- | --- |
 | SEC001 | CWE-798 | js,py,go,php,cs,rs,rb,tf,yaml,docker |
@@ -90,7 +90,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | REDOS001 | CWE-1333 | js,py,go,php,rb,rs |
 | REDOS002 | CWE-1333 | js,py,go,php,rb |
 | JWT002 | CWE-347 | js,py,php,go,rb,rs,cs |
-| TLS002 | CWE-327 | js,py,go,php,rb,cs |
+| TLS002 | CWE-327 | js,py,go,php,rb,cs,rs |
 | CRY005 | CWE-327 | js,py,php,go,cs |
 | LOG001 | CWE-532 | js,py,go,php,rb,cs |
 | LOG002 | CWE-117 | js,py,go,php,rb,cs |
@@ -98,7 +98,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | HDR001 | CWE-693 | js,py,go,php,cs,rs |
 | HDR002 | CWE-693 | js,py,go |
 | SSTI001 | CWE-1336 | js,py,go,php,rb,rs |
-| COOKIE001 | CWE-614 | js,py,php,rs |
+| COOKIE001 | CWE-614 | js,py,php,rb,rs |
 | RAND004 | CWE-338 | php |
 | RAND005 | CWE-338 | rb |
 | TLS003 | CWE-295 | js,py,php,rb,rs |
@@ -107,7 +107,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | CORS002 | CWE-942 | js,py,go,php,rb,rs |
 | CRLF001 | CWE-113 | js,py,php,rb,cs |
 | CRLF002 | CWE-113 | php |
-| CMP001 | CWE-208 | js,py,go,php,rb |
+| CMP001 | CWE-208 | js,py,go,php,rb,cs |
 | REDIR002 | CWE-601 | js |
 | XXE002 | CWE-611 | js |
 | XSS005 | CWE-79 | js,go,py |
@@ -119,7 +119,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | DISP001 | CWE-470 | rb,php,py,go |
 | SEC006 | CWE-798 | js,py,go,php,rb,cs,rs,tf,yaml,docker |
 | SEC007 | CWE-598 | py,js,rb,go |
-| PERM001 | CWE-732 | js,py,go,php,rb,rs |
+| PERM001 | CWE-732 | js,py,go,php,rb,rs,cs |
 | BIND001 | CWE-200 | js,py,go,php,rb,rs,cs |
 | SSH001 | CWE-295 | js,py,go,php,rb,rs |
 | TIMEOUT001 | CWE-400 | py,rb,js,rs,cs |
@@ -148,5 +148,6 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | KUB002 | CWE-250 | yaml |
 | KUB003 | CWE-200 | yaml |
 | KUB004 | CWE-829 | yaml |
-| XPATH001 | CWE-643 | js,py,php,rb,cs |
+| XPATH001 | CWE-643 | js,py,php,rb,cs,rs |
+| SES001 | CWE-384 | php |
 

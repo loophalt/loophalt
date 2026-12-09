@@ -230,10 +230,29 @@ CACHE_VERSION = 73
 # Markup() calls wrapping dynamic values are now reported and caches
 # need rescanning.
 CACHE_VERSION = 74
-# v75: SEC007 now checks Go files (issue #717), so credentials in the
+# v75: TLS002 now checks Rust files (issue #841), so previously silent
+# openssl set_min/max_proto_version pins to TLS 1.0/1.1 are now reported
+# and caches need rescanning.
+CACHE_VERSION = 75
+# v76: CMP001 now checks C# files (issue #693), so previously silent
+# == / .Equals() comparisons of secrets are now reported and caches
+# need rescanning.
+CACHE_VERSION = 76
+# v77: XPATH001 now checks Rust files (issue #837), so previously silent
+# sxd-xpath evaluate_xpath / Factory builds over user-built expressions
+# are now reported and caches need rescanning.
+CACHE_VERSION = 77
+# v78: PERM001 now checks C# files (issue #839), so previously silent
+# FileSystemAccessRule grants of FullControl/Modify/Write to Everyone
+# are now reported and caches need rescanning.
+CACHE_VERSION = 78
+# v79: SES001 flags session_id() with user-controlled input (issue #720),
+# so previously silent session-fixation calls are now reported.
+CACHE_VERSION = 79
+# v80: SEC007 now checks Go files (issue #717), so credentials in the
 # query string of http.Get / http.NewRequest / client calls are now
 # reported and caches need rescanning.
-CACHE_VERSION = 75
+CACHE_VERSION = 80
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -12687,6 +12706,12 @@ def rule_TLS002(ctx):
         # silent (a digit is a word char, so no boundary follows Tls).
         "cs": [r"SslProtocols\.Tls(?:10|11)?\b",
                r"SecurityProtocolType\.Tls(?:11)?\b"],
+        # Rust (issue #841): the openssl crate pins the protocol with
+        # set_min/max_proto_version(Some(SslVersion::TLS1_0 | TLS1_1)).
+        # rustls cannot negotiate TLS 1.0/1.1 at all, so there is no
+        # rustls pattern to add. TLS1_2/TLS1_3 stay silent: [01] only.
+        "rs": [r"set_(?:min|max)_proto_version\s*\(\s*Some\s*\(\s*"
+               r"(?:[A-Za-z_]\w*::)*SslVersion::TLS1_[01]\b"],
     }
     return regex_rule(
         ctx, "TLS002", "medium", "Weak/outdated TLS version allowed", pats,
@@ -13532,6 +13557,235 @@ _CS_XPATH_CALL_RE = re.compile(
     r"(SelectSingleNode|SelectNodes|Select|Evaluate)\s*\(")
 
 
+_RS_XPATH_GATE_RE = re.compile(r"\bsxd_(?:xpath|document)\b")
+_RS_XPATH_FACTORY_VAR_RE = re.compile(
+    r"\blet\s+(?:mut\s+)?([A-Za-z_]\w*)\s*(?::[^=;]+)?=\s*"
+    r"(?:sxd_xpath\s*::\s*)?Factory\s*::\s*new\s*\(")
+_RS_XPATH_RAW_STR_RE = re.compile(r'r(#*)"(?:[^"]|"(?!#))*"#*\Z', re.S)
+
+
+def _xpath_rs(ctx):
+    """Rust XPath injection via sxd-xpath (issue #837).
+
+    Sinks are `evaluate_xpath(doc, expr)` (the expression is the
+    second argument) and `Factory` builds — `Factory::build(expr)`,
+    `Factory::new().build(expr)`, or `.build(expr)` on a variable
+    assigned from `Factory::new()` (or a plainly named factory).
+    The file must use sxd-xpath / sxd-document first, mirroring the
+    Python branch's lxml gate, so an unrelated `.build(` elsewhere
+    never counts. The judgement mirrors the Rust SSTI branch: a
+    literal (or literal-only concatenation) stays silent; a tainted
+    variable, a direct `format!` that interpolates, a `+`
+    concatenation, or a variable built that way before the sink
+    fires. A `format!` with no `{}` placeholder is a fixed
+    expression, and a variable reassigned to a constant before the
+    sink is no longer a built expression.
+    """
+    out = []
+    rs_code = [_code_line(l, "rs") for l in ctx.lines]
+    if not any(_RS_XPATH_GATE_RE.search(l) for l in rs_code):
+        return out
+    factory_vars = set()
+    for cl in rs_code:
+        for m in _RS_XPATH_FACTORY_VAR_RE.finditer(cl):
+            factory_vars.add(m.group(1))
+    build_pats = [r"(?:\bFactory\s*::\s*build"
+                  r"|\bFactory\s*::\s*new\s*\(\s*\)\s*\.\s*build"
+                  r"|\b(?:xpath_)?factory\s*\.\s*build)"]
+    if factory_vars:
+        build_pats.append(
+            r"\b(?:" + "|".join(re.escape(v)
+                                 for v in sorted(factory_vars))
+            + r")\s*\.\s*build")
+    sinks = [(r"\bevaluate_xpath", 1, "evaluate_xpath")]
+    sinks += [(p, 0, "build") for p in build_pats]
+
+    def literal_expr(text, literal_vars):
+        """True if text is a fixed string: a literal, a literal-only
+        concatenation, or a variable holding one."""
+        t = text.strip().rstrip(";").strip().lstrip("&").strip()
+        m_view = re.match(
+            r"^([A-Za-z_]\w*)\s*\.\s*(?:as_str|as_ref)\s*\(\s*\)$", t)
+        if m_view:
+            t = m_view.group(1)
+        if re.fullmatch(r"[A-Za-z_]\w*", t):
+            return t in literal_vars
+        if re.fullmatch(r"'(?:\\.|[^'\\])'", t):
+            return True
+        fixed = re.sub(r"\.(?:to_string|to_owned)\s*\(\s*\)", "", t)
+        return ((is_string_literal(t) and is_single_string_literal(t))
+                or _RS_XPATH_RAW_STR_RE.match(t) is not None
+                or _fixed_string_expression(fixed, "rs"))
+
+    def built_vars_asof(lineno, sink_start):
+        """Vars holding a dynamically built string at the sink.
+
+        Replays assignments and string mutations in order:
+        a format!/concat assignment (or a copy of a built var)
+        marks the var built, a plain reassignment clears it, and
+        push_str / push / += / write! with a non-literal argument
+        builds it (appending a literal changes nothing). The
+        sink line itself counts only up to the sink, so a
+        same-line reassignment before the sink is honoured.
+        """
+        built = set()
+        literal_vars = set()
+        upto = rs_code[:lineno - 1] + [rs_code[lineno - 1][:sink_start]]
+        for code in upto:
+            for pat in ASSIGN_PATTERNS["rs"]:
+                m = _assign_match(code, pat, "rs")
+                if not m:
+                    continue
+                var, rhs = m.group(1), m.group(2)
+                rhs_bare = rhs.strip().rstrip(";").strip().lstrip("&")
+                if _rs_rhs_built(rhs) or (
+                        re.fullmatch(r"[A-Za-z_]\w*", rhs_bare)
+                        and rhs_bare in built):
+                    built.add(var)
+                    literal_vars.discard(var)
+                elif literal_expr(rhs, literal_vars):
+                    literal_vars.add(var)
+                    built.discard(var)
+                else:
+                    built.discard(var)
+                    literal_vars.discard(var)
+                break
+            for m in re.finditer(
+                    r"\b([A-Za-z_]\w*)\s*\.\s*push(?:_str)?\s*\(", code):
+                args = call_args(code[m.start():], r"\bpush(?:_str)?",
+                                 lang="rs")
+                if args is not None and not literal_expr(
+                        _first_arg(args), literal_vars):
+                    built.add(m.group(1))
+                    literal_vars.discard(m.group(1))
+            for m in re.finditer(
+                    r"\b([A-Za-z_]\w*)\s*\+=\s*([^;]+);", code):
+                if not literal_expr(m.group(2), literal_vars):
+                    built.add(m.group(1))
+                    literal_vars.discard(m.group(1))
+            for m in re.finditer(r"\bwrite(?:ln)?!\s*\(", code):
+                args = call_args(code[m.start():], r"\bwrite(?:ln)?!",
+                                 lang="rs")
+                if args is None:
+                    continue
+                parts = _split_top_level_args(args)
+                if len(parts) < 2:
+                    continue
+                target = parts[0].strip().lstrip("&").strip()
+                target = target.removeprefix("mut ").strip()
+                fmt = parts[1]
+                if re.fullmatch(r"[A-Za-z_]\w*", target) and (
+                        "{" in fmt or not literal_expr(fmt, literal_vars)):
+                    built.add(target)
+                    literal_vars.discard(target)
+        return built
+    hit_lines = set()
+    for i, code in enumerate(rs_code, 1):
+        for pat, arg_idx, sink in sinks:
+            if i in hit_lines:
+                break
+            sink_starts = [m.start() for m in re.finditer(pat, code)
+                           if not _in_string(code, m.start(), "rs")]
+            if not sink_starts:
+                continue
+            for args in _iter_call_args(ctx.lines, i, pat):
+                parts = _split_top_level_args(args)
+                if arg_idx >= len(parts):
+                    continue
+                expr = parts[arg_idx].strip()
+                bare = expr.lstrip("&").strip()
+                if bare.startswith("*"):
+                    bare = bare[1:].strip()
+                # Parentheses around the whole expression (&(expr),
+                # &("//user".to_string() + "[active]")) hide both the
+                # variable and the literal-only shape; unwrap them
+                # (depth counted on string-stripped text).
+                while bare.startswith("(") and bare.endswith(")"):
+                    depth = 0
+                    wraps = True
+                    stripped = _strip_strings(bare)
+                    for pos, ch in enumerate(stripped):
+                        if ch == "(":
+                            depth += 1
+                        elif ch == ")":
+                            depth -= 1
+                            if depth == 0 and pos < len(stripped) - 1:
+                                wraps = False
+                                break
+                    if not wraps or depth != 0:
+                        break
+                    bare = bare[1:-1].strip().lstrip("&").strip()
+                # content-preserving views of a built variable:
+                # expr.as_str() / expr.as_ref()
+                m_view = re.match(
+                    r"^([A-Za-z_]\w*)\s*\.\s*(?:as_str|as_ref)\s*\(\s*\)$",
+                    bare)
+                if m_view:
+                    bare = m_view.group(1)
+                # A literal expression (plain, raw, or a concatenation
+                # of literals only) cannot carry input.
+                fixed_src = re.sub(
+                    r"\.(?:to_string|to_owned)\s*\(\s*\)", "", bare)
+                if (is_string_literal(bare)
+                        and is_single_string_literal(bare)) \
+                        or _RS_XPATH_RAW_STR_RE.match(bare) \
+                        or _fixed_string_expression(fixed_src, "rs"):
+                    continue
+                taint_var, taint_src = ctx.flow(expr, i)
+                # A direct format! counts only when it interpolates
+                # or takes tainted input; format!("...") with no {}
+                # is a fixed expression, not a build. A format! over
+                # a variable template stays a build — its contents
+                # are unknown (same call as _rs_rhs_built).
+                fmt_direct = False
+                if "format!" in expr:
+                    m_fmt = re.search(
+                        r'format!\s*\(\s*r?(#*)"((?:[^"\\]|\\.)*)"',
+                        expr)
+                    fmt_direct = (m_fmt is None
+                                  or "{" in m_fmt.group(2)
+                                  or taint_var is not None
+                                  or taint_src is not None)
+                formatted = bare in ctx.formatted_asof(i)
+                if formatted and not (taint_var or taint_src) \
+                        and re.fullmatch(r"[A-Za-z_]\w*", bare):
+                    # formatted_asof replays whole lines, so a
+                    # reassignment to a constant earlier on the
+                    # sink's own line is invisible to it; the last
+                    # assignment before the sink decides.
+                    assigns = list(re.finditer(
+                        r"\b" + re.escape(bare)
+                        + r"\s*(?::[^=;]+)?=(?!=)\s*([^;]+);",
+                        code[:sink_starts[0]]))
+                    if assigns and not _rs_rhs_built(assigns[-1].group(1)):
+                        formatted = False
+                dynamic = (fmt_direct
+                           or re.search(
+                               r'"\s*\+\s*|\+\s*"|'
+                               r'\.(?:to_string|to_owned)\s*\(\s*\)\s*\+',
+                               expr) is not None
+                           or formatted
+                           or bare in built_vars_asof(i, sink_starts[0]))
+                if dynamic or taint_var or taint_src:
+                    out.append(ctx.hit(
+                        "XPATH001", "high",
+                        "XPath injection via user input", i,
+                        "Building an XPath expression from raw input "
+                        "lets attackers break out of a string literal "
+                        "(' or '1'='1) and read arbitrary nodes — the "
+                        "same injection shape as SQLi, against an XML "
+                        "document.",
+                        "Use a fixed XPath expression and pass values "
+                        "as bound variables through the XPath context "
+                        "instead of formatting input into the "
+                        "expression; validate values against an "
+                        "allowlist.",
+                        taint=_taint_note(taint_var, taint_src, sink)))
+                    hit_lines.add(i)
+                    break
+    return out
+
+
 def rule_XPATH001(ctx):
     """XPath expression built from user input (fixes #161)."""
     out = []
@@ -13559,6 +13813,8 @@ def rule_XPATH001(ctx):
             for m in _CS_XPATH_NAV_VAR.finditer(cl):
                 xpath_nav_vars.add(m.group(1))
         sink_pat = None
+    elif ctx.lang == "rs":
+        return _xpath_rs(ctx)
     else:
         return out
     for i, line in enumerate(ctx.lines, 1):
@@ -14527,7 +14783,9 @@ _COOKIE_FIX = ("Set HttpOnly, Secure and SameSite on session cookies: "
                "sameSite: 'lax' }) / set_cookie(..., httponly=True, "
                "secure=True, samesite='Lax') / setcookie(..., "
                "['httponly' => true, 'secure' => true, "
-               "'samesite' => 'Lax']).")
+               "'samesite' => 'Lax']) / Rails cookies[...] = "
+               "{ value:, httponly: true, secure: true, "
+               "same_site: :lax }.")
 _COOKIE_SAMESITE_WHY = ("Without a SameSite flag the cookie is sent on "
                         "cross-site requests, so a CSRF attack can ride "
                         "the victim's session; SameSite=None additionally "
@@ -14612,6 +14870,17 @@ def rule_COOKIE001(ctx):
             heuristic = bool(re.search(r"\.set_cookie\s*\(", line))
         elif ctx.lang == "php":
             heuristic = bool(re.search(r"\bset(raw)?cookie\s*\(", line))
+        elif ctx.lang == "rb":
+            # Rails: cookies[:name] = ..., cookies.signed[...] = ...,
+            # cookies.encrypted[...] = ..., cookies.permanent[...] = ...
+            # (jar chains may combine, e.g. cookies.permanent.signed[...]).
+            # Only an assignment is a write: plain reads such as
+            # `token = cookies[:session]`, `if cookies[:remember]` or
+            # `session_id = cookies.encrypted[:token]` must not flag.
+            # The `=` must be a plain assignment, not ==, => or =~.
+            heuristic = bool(re.search(
+                r"\bcookies(?:\.(?:permanent|signed|encrypted))*\s*"
+                r"\[[^\]]*\]\s*=(?![=>~])", line))
         if heuristic and re.search(
                 r"(?i)secure['\"]?\s*(?::|=>|=)\s*false", line):
             out.append(ctx.hit(
@@ -14631,7 +14900,7 @@ def rule_COOKIE001(ctx):
             # SameSite=None without Secure is worse still — the cookie
             # then travels over plain HTTP too.
             if re.search(
-                    r"(?i)samesite['\"]?\s*(?::|=>|=)\s*['\"]?none\b",
+                    r"(?i)same_?site['\"]?\s*(?::|=>|=)\s*['\"]?:?none\b",
                     line) and not (
                     re.search(
                         r"(?i)secure['\"]?\s*(?::|=>|=)\s*true", line)
@@ -14640,13 +14909,88 @@ def rule_COOKIE001(ctx):
                     "COOKIE001", "medium",
                     "Cookie set with SameSite=None without Secure flag",
                     i, _COOKIE_SAMESITE_WHY, _COOKIE_FIX, cwe="CWE-352"))
-            elif "samesite" not in low:
+            elif "samesite" not in low and "same_site" not in low:
                 out.append(ctx.hit(
                     "COOKIE001", "medium",
                     "Cookie set without SameSite flag", i,
                     _COOKIE_SAMESITE_WHY + " (Heuristic: options set on "
                     "a following line are not seen by this check.)",
                     _COOKIE_FIX, cwe="CWE-352"))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# SES — PHP session fixation (issue #720)
+# ---------------------------------------------------------------------------
+
+_SES001_WHY = ("Calling session_id() with an attacker-controlled value "
+               "before session_start() forces that session ID on the "
+               "current session — an attacker who can set the victim's "
+               "session ID (e.g. via a link carrying ?PHPSESSID=...) and "
+               "then gets the victim to log in owns the victim's "
+               "authenticated session (CWE-384).")
+_SES001_FIX = ("Never accept a client-supplied session ID: enable "
+               "session.use_strict_mode=1 so uninitialised IDs are "
+               "rejected, and call session_regenerate_id(true) after "
+               "login to rotate the ID.")
+
+_SES001_SINK = re.compile(r"(?<![\w$>:])session_id\s*\(")
+
+
+def rule_SES001(ctx):
+    """PHP session fixation: session_id() with user-controlled input.
+
+    Flags session_id(<tainted>) — a superglobal, or a variable assigned
+    from one, passed as the session ID — at medium (CWE-384). A literal
+    argument, a bare session_id() getter call, and session_regenerate_id()
+    stay silent, as does a variable of unknown origin with no taint
+    visible in this file (a v1 precision choice: it may be
+    server-generated, so it is not flagged without evidence).
+    Method/static calls ($obj->session_id(), Foo::session_id()) and
+    variable-function calls ($session_id(...)) are not the global
+    function and stay silent, as are sinks named only in a comment or
+    a string.
+    """
+    if ctx.lang != "php":
+        return []
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        # Comment stripping comes first, so a sink named only in a
+        # comment stays silent.
+        code = _strip_line_comment(line, ("//", "#"))
+        matches = list(_SES001_SINK.finditer(code))
+        if not matches:
+            continue
+        # _iter_call_args yields one argument string per session_id(
+        # match on the raw line, in order — including matches inside
+        # strings — so only process the yields of matches that are
+        # real code.
+        real_idx = [j for j, m in enumerate(matches)
+                    if not _in_string(code, m.start(), "php")]
+        if not real_idx:
+            continue
+        yields = list(_iter_call_args(ctx.lines, i,
+                                      r"(?<![\w$>:])session_id"))
+        for j in real_idx:
+            if j >= len(yields):
+                continue
+            first = _first_arg(yields[j]).strip()
+            if not first:
+                continue  # getter form: session_id() returns the ID
+            if _is_constant_payload(first):
+                continue  # fixed server-side ID: not attacker-controlled
+            # Taint as of this call only: assignments after it, and
+            # reassignments to trusted data before it, do not count.
+            tainted_here = _php_tainted_asof(ctx.lines, i)
+            taint_var, taint_src = _flow_in(first, tainted_here,
+                                            ctx.lang)
+            if not (taint_var or taint_src):
+                continue
+            out.append(ctx.hit(
+                "SES001", "medium",
+                "session_id() with user-controlled session ID", i,
+                _SES001_WHY, _SES001_FIX,
+                taint=_taint_note(taint_var, taint_src, "session_id")))
     return out
 
 
@@ -15365,7 +15709,7 @@ def rule_CRLF002(ctx):
 
 _CMP_SAFE = re.compile(
     r"(?i)(compare_digest|timingSafeEqual|hash_equals|"
-    r"ConstantTimeCompare|secure_compare)")
+    r"ConstantTimeCompare|secure_compare|FixedTimeEquals)")
 _CMP_NAME = re.compile(
     r"(?i)(token|secret|password|passwd|api[_-]?key|apikey|signature|"
     r"hmac|digest|otp)")
@@ -15403,6 +15747,36 @@ def rule_CMP001(ctx):
     for i, line in enumerate(ctx.lines, 1):
         if _gated_search(_CMP_SAFE, line):
             continue
+        if ctx.lang == "cs":
+            # C# string comparison via .Equals(...) has the same hole:
+            # receiver.Equals(arg), or string.Equals(a, b) / object.Equals(a, b).
+            for em in re.finditer(r"\.\s*Equals\s*\(", line):
+                args = call_args(line[em.start():], r"\.\s*Equals",
+                                 lang="cs")
+                if args is None:
+                    continue
+                parts = [p.strip() for p in _split_top_level_args(args)]
+                if not parts:
+                    continue
+                recv = _operand_left(line[:em.start()])
+                if re.search(r"(?i)^(?:string|object)$", recv):
+                    left, right = (parts + ["", ""])[:2]
+                else:
+                    left, right = recv, parts[0]
+                if _is_literal_operand(left) or _is_literal_operand(right):
+                    continue  # constant check (Equals(""), Equals(null))
+                if not (_CMP_NAME.search(left) or _CMP_NAME.search(right)):
+                    continue
+                out.append(ctx.hit(
+                    "CMP001", "medium",
+                    "Secret compared with .Equals (timing side channel)", i,
+                    ".Equals returns on the first differing byte, leaking how "
+                    "much of a guess was right — over many requests an attacker "
+                    "recovers tokens and HMACs byte by byte.",
+                    "Compare in constant time: hmac.compare_digest (Python), "
+                    "crypto.timingSafeEqual (JS), hash_equals (PHP), "
+                    "subtle.ConstantTimeCompare (Go), "
+                    "CryptographicOperations.FixedTimeEquals (C#)."))
         m = _gated_search(r"(?<![=!<>])={2,3}(?![=])", line)
         if not m:
             continue
@@ -15422,6 +15796,7 @@ def rule_CMP001(ctx):
             "Compare in constant time: hmac.compare_digest (Python), "
             "crypto.timingSafeEqual (JS), hash_equals (PHP), "
             "subtle.ConstantTimeCompare (Go), "
+            "CryptographicOperations.FixedTimeEquals (C#), "
             "ActiveSupport::SecurityUtils.secure_compare (Ruby)."))
     return out
 
@@ -16484,6 +16859,46 @@ def rule_SEC007(ctx):
 
 def rule_PERM001(ctx):
     """World-writable file permissions (0777 / 0666)."""
+    if ctx.lang == "cs":
+        # C# (issue #839): no chmod, but an ACL granting Everyone /
+        # World / BUILTIN\Users FullControl (or Modify / Write) with
+        # AccessControlType.Allow is the same world-writable hole.
+        # A named service account, Read-only access, a Deny rule, and
+        # a sink named only in a comment or a string stay silent.
+        out = []
+        code_lines = [_code_line(line, "cs") for line in ctx.lines]
+        for i, line in enumerate(code_lines, 1):
+            if "FileSystemAccessRule" not in _strip_strings(line):
+                continue
+            for args in _iter_call_args(
+                    code_lines, i, r"\bFileSystemAccessRule"):
+                parts = _split_top_level_args(args)
+                if len(parts) < 3:
+                    continue
+                identity, rights, access = parts[0], parts[1], parts[-1]
+                world = re.search(
+                    r'"(?:Everyone|World|BUILTIN\\\\Users|'
+                    r'NT AUTHORITY\\\\Everyone)"'
+                    r"|WellKnownSidType\.(?:WorldSid|BuiltinUsersSid)",
+                    identity)
+                broad = re.search(
+                    r"FileSystemRights\.(?:FullControl|Modify|Write)\b",
+                    rights)
+                if (world and broad
+                        and "AccessControlType.Allow" in access):
+                    out.append(ctx.hit(
+                        "PERM001", "medium",
+                        "World-writable ACL (Everyone granted "
+                        "FullControl/Modify/Write)", i,
+                        "An ACL granting Everyone full control lets ANY "
+                        "local user or process read, modify or execute "
+                        "the file — the C# equivalent of chmod 0777, "
+                        "including other tenants on a shared host.",
+                        "Grant the least privilege that works: a named "
+                        "service account with Read (or the narrowest "
+                        "rights needed), never Everyone FullControl."))
+                    break
+        return out
     pats = {
         "py": [r"\bos\.chmod\s*\([^)]*0o?(?:777|666)\b",
                r"\bchmod\s*\([^)]*0o?(?:777|666)\b"],
@@ -17838,7 +18253,7 @@ def rule_EXTRACT001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 120 rules
+# Rule registry — 124 rules
 
 # ---------------------------------------------------------------------------
 
@@ -17915,7 +18330,7 @@ RULES = [
     ("REDOS001", ("js", "py", "go", "php", "rb", "rs"), rule_REDOS001),
     ("REDOS002", ("js", "py", "go", "php", "rb"), rule_REDOS002),
     ("JWT002", ("js", "py", "php", "go", "rb", "rs", "cs"), rule_JWT002),
-    ("TLS002", ("js", "py", "go", "php", "rb", "cs"), rule_TLS002),
+    ("TLS002", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_TLS002),
     ("CRY005", ("js", "py", "php", "go", "cs"), rule_CRY005),
     ("LOG001", ("js", "py", "go", "php", "rb", "cs"), rule_LOG001),
     ("LOG002", ("js", "py", "go", "php", "rb", "cs"), rule_LOG002),
@@ -17923,7 +18338,7 @@ RULES = [
     ("HDR001", ("js", "py", "go", "php", "cs", "rs"), rule_HDR001),
     ("HDR002", ("js", "py", "go"), rule_HDR002),
     ("SSTI001", ("js", "py", "go", "php", "rb", "rs"), rule_SSTI001),
-    ("COOKIE001", ("js", "py", "php", "rs"), rule_COOKIE001),
+    ("COOKIE001", ("js", "py", "php", "rb", "rs"), rule_COOKIE001),
     ("RAND004", ("php",), rule_RAND004),
     ("RAND005", ("rb",), rule_RAND005),
     ("TLS003", ("js", "py", "php", "rb", "rs"), rule_TLS003),
@@ -17932,7 +18347,7 @@ RULES = [
     ("CORS002", ("js", "py", "go", "php", "rb", "rs"), rule_CORS002),
     ("CRLF001", ("js", "py", "php", "rb", "cs"), rule_CRLF001),
     ("CRLF002", ("php",), rule_CRLF002),
-    ("CMP001", ("js", "py", "go", "php", "rb"), rule_CMP001),
+    ("CMP001", ("js", "py", "go", "php", "rb", "cs"), rule_CMP001),
     ("REDIR002", ("js",), rule_REDIR002),
     ("XXE002", ("js",), rule_XXE002),
     ("XSS005", ("js", "go", "py"), rule_XSS005),
@@ -17944,8 +18359,8 @@ RULES = [
     ("DISP001", ("rb", "php", "py", "go"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
-    ("SEC007", ("py", "js", "rb", "go"), rule_SEC007),
-    ("PERM001", ("js", "py", "go", "php", "rb", "rs"), rule_PERM001),
+("SEC007", ("py", "js", "rb", "go"), rule_SEC007),
+    ("PERM001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb", "rs"), rule_SSH001),
     ("TIMEOUT001", ("py", "rb", "js", "rs", "cs"), rule_TIMEOUT001),
@@ -17974,7 +18389,8 @@ RULES = [
     ("KUB002", ("yaml",), rule_KUB002),
     ("KUB003", ("yaml",), rule_KUB003),
     ("KUB004", ("yaml",), rule_KUB004),
-    ("XPATH001", ("js", "py", "php", "rb", "cs"), rule_XPATH001),
+    ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
+    ("SES001", ("php",), rule_SES001),
 
 ]
 
@@ -18091,6 +18507,8 @@ RULE_CWE = {
     "CRLF001": "CWE-113",
     "CRLF002": "CWE-113",
     "CMP001": "CWE-208",
+    # Session fixation (CWE-384).
+    "SES001": "CWE-384",
 }
 
 # Short names for the CWEs used above (MITRE titles, shortened).
@@ -18142,6 +18560,7 @@ _CWE_NAMES = {
     "CWE-347": "Improper Verification of Cryptographic Signature",
     "CWE-352": "Cross-Site Request Forgery (CSRF)",
     "CWE-377": "Insecure Temporary File",
+    "CWE-384": "Session Fixation",
     "CWE-434": "Unrestricted Upload of File with Dangerous Type",
     "CWE-470": "Use of Externally-Controlled Input to Select Classes "
                "or Code ('Unsafe Reflection')",
@@ -18482,7 +18901,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 120 rules, fired or not) stays fast. Returns {} when the file
+    all 124 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META
@@ -20809,6 +21228,13 @@ def suggest_fix(finding, lines, lang=None):
                          "SecurityProtocolType.Tls12", new)
             new = re.sub(r"SecurityProtocolType\.Tls\b",
                          "SecurityProtocolType.Tls12", new)
+            if new != raw:
+                return raw, new, None
+            return None
+        if lang == "rs":
+            # Rust openssl pins (issue #841): TLS1_0/TLS1_1 -> TLS1_2.
+            new = re.sub(r"SslVersion::TLS1_[01]\b", "SslVersion::TLS1_2",
+                         raw)
             if new != raw:
                 return raw, new, None
             return None

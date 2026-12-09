@@ -331,3 +331,15 @@ HTTParty.get("https://api.example.com/items?page=2", timeout: 10) # SEC007-safe:
 RestClient.post("https://api.example.com/login", { password: pw }) # SEC007-safe: credential in POST body
 Faraday.get("https://api.example.com/health") # SEC007-safe: no credential parameter
 # HTTParty.get("https://api.example.com/items?token=<redacted>") # SEC007-safe: commented out
+
+# Rails cookies with HttpOnly, Secure and SameSite all set stay silent.
+cookies[:session] = { value: token, httponly: true, secure: true, same_site: :lax }
+cookies.signed[:auth] = { value: token, httponly: true, secure: true, same_site: :lax }
+# Plain cookie reads are not writes and stay silent (issue #209).
+token = cookies[:session]
+if cookies[:remember]
+  puts 'remember me'
+end
+session_id = cookies.encrypted[:token]
+cookies.delete(:session)
+

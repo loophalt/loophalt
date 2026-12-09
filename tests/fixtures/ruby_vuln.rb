@@ -440,3 +440,12 @@ RestClient.get(
   "https://api.example.com/data?password=<redacted>") # SEC007 (URL on next line)
 @sec007_url = "https://api.example.com/data?token=#{params[:token]}"
 Net::HTTP.get(URI(@sec007_url)) # SEC007 (instance-variable URL)
+
+# Rails cookies set without HttpOnly / Secure (issue #209).
+cookies[:session] = { value: token, httponly: false, secure: false } # COOKIE001 (both flags off)
+cookies[:prefs] = params[:prefs] # COOKIE001 (no flags at all)
+cookies[:remember] = { value: user.id, httponly: false } # COOKIE001 (HttpOnly off)
+cookies.signed[:auth] = { value: token, secure: false } # COOKIE001 (Secure off)
+cookies.encrypted[:secret] = { value: token } # COOKIE001 (no flags, encrypted)
+cookies.permanent[:theme] = { value: theme } # COOKIE001 (no flags, permanent)
+
