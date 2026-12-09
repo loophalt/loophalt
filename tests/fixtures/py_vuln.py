@@ -463,3 +463,5 @@ def dispatch_dunder(request):
     obj.__setattr__(method, 1)  # DISP001
     get = operator.attrgetter(method)  # DISP001
     return get
+# BIND001: service bound to all interfaces (issue #583)
+app.run(host="0.0.0.0", port=5000)  # BIND001

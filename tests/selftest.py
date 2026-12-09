@@ -323,7 +323,7 @@ EXPECTED = {
                    "REDOS001", "REDOS002", "LOG001", "LOG002", "ZIP001", "TLS002", "CRY001", "CRY005",
                    "LDAP001", "CSRF001", "HDR001", "DESER001", "DBG001",
                    "CRY002", "CRY003", "SEC003", "SEC004", "XPATH001", "CRY006", "EVAL005",
-                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "SEC007", "EVAL008", "TIMEOUT001"},
+                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "SEC007", "EVAL008", "TIMEOUT001", "BIND001"},
     "ts_vuln.ts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.mts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.cts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
@@ -334,7 +334,7 @@ EXPECTED = {
                    "CSRF001", "UPL001", "REDOS001", "REDOS002", "JWT001", "JWT002", "TLS002",
                    "CRY005", "LOG001", "LOG002", "LDAP001", "HDR001", "XSS006",
                    "CRY003", "CRY004", "XPATH001", "CRY006", "EXTRACT001", "SSH001", "ASSERT001",
-                   "CLEAR001", "CRY007", "SEC007", "EXC001", "MASS001", "LIB001", "DISP001"},
+                   "CLEAR001", "CRY007", "SEC007", "EXC001", "MASS001", "LIB001", "DISP001", "BIND001"},
     "py_suppress_next.py": {"EVAL001", "SEC001"},
     "mktemp_vuln.py": {"PATH003"},
     "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", },
@@ -345,7 +345,7 @@ EXPECTED = {
                    "SSRF001", "PATH001", "PATH002",
                    "CRY001", "CRY002", "SEC003", "SEC004", "REDIR001", "EVAL001", "JWT001",
                    "DBG001", "PPROF001", "REDOS002", "CSRF001", "CRY006", "DOS001", "TMO001",
-                   "ZIP001", "NOSQL001", "CLEAR001", "EXC001", "CRY007", "MASS001", "PLG001", "DISP001"},
+                   "ZIP001", "NOSQL001", "CLEAR001", "EXC001", "CRY007", "MASS001", "PLG001", "DISP001", "BIND001"},
     "go_bare_listen.go": {"HDR001", "SEC002", "TMO001"},
     "php_vuln.php": {"CRY007", "SEC006", "SEC001", "SEC002", "SEC005", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003", "EVAL009",
                      "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",
@@ -353,7 +353,7 @@ EXPECTED = {
                      "REDOS001", "REDOS002", "TLS002", "CRY005", "LOG001", "LOG002", "LDAP001",
                      "RAND004", "JWT001", "JWT002", "NOSQL001", "ERR001", "CORS001", "DBG001",
                      "CRY003", "CRY004", "SEC003", "SEC004", "PATH002", "XPATH001", "CRY006",
-                     "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001"},
+                     "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "BIND001", "CSRF001"},
     "mail_php.php": {"CRLF002"},
     "mixed_vuln.py": {"SEC003", "SEC004", "SEC005", "PATH002", "CORS001",
                       "DBG001", "HDR002"},
@@ -421,7 +421,8 @@ PINNED_MATRIX = {
     ("SEC005", "tf"), ("SEC005", "yaml"), ("SEC005", "docker"), ("SEC006", "tf"),
     ("SEC006", "yaml"), ("SEC006", "docker"),
     ("ASSERT001", "php"), ("ASSERT001", "py"), ("AUTH001", "cs"), ("AUTH001", "go"), ("AUTH001", "js"), ("AUTH001", "php"), ("AUTH001", "py"), ("AUTH001", "rb"), ("AUTH001", "rs"),
-    ("BIND001", "cs"), ("BIND001", "rb"), ("BIND001", "rs"), ("CLEAR001", "go"), ("CLEAR001", "js"), ("CLEAR001", "php"),
+    ("BIND001", "cs"), ("BIND001", "go"), ("BIND001", "js"), ("BIND001", "php"), ("BIND001", "py"),
+    ("BIND001", "rb"), ("BIND001", "rs"), ("CLEAR001", "go"), ("CLEAR001", "js"), ("CLEAR001", "php"),
     ("CLEAR001", "py"), ("CLEAR001", "rb"), ("CLEAR001", "cs"), ("CMD001", "js"), ("CMD002", "py"),
     ("CMD003", "go"), ("CMD004", "php"), ("CMD005", "rb"), ("CMD006", "cs"),
     ("CMD007", "rs"), ("CMD008", "rb"), ("CMP001", "go"), ("CMP001", "js"), ("CMP001", "php"),
@@ -514,7 +515,6 @@ PINNED_MATRIX = {
 }
 
 EXEMPT_MATRIX = {
-    ("BIND001", "go"), ("BIND001", "js"), ("BIND001", "php"), ("BIND001", "py"),
     ("PERM001", "go"), ("PERM001", "js"), ("PERM001", "php"), ("PERM001", "py"),
     ("PERM001", "rb"), ("SSH001", "go"), ("SSH001", "js"), ("SSH001", "php"),
     ("SSH001", "rb"),
@@ -1468,7 +1468,7 @@ class TestFixtures(unittest.TestCase):
         with workflow-command escaping, and exit code unchanged."""
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"))
         self.assertEqual(code, 1)
-        # 105 = 74 before the SEC007 fixture block (issue #571) plus
+        # 106 = 74 before the SEC007 fixture block (issue #571) plus
         # the five findings that block adds, plus the four MASS001
         # findings (issue #364), plus the nine findings the issue #222
         # fixture lines add: SEC001 (high) on the api_key assignment,
@@ -1480,12 +1480,12 @@ class TestFixtures(unittest.TestCase):
         # LOG002 (medium) findings from the issue #572 fixture lines
         # (two from #687, two from this PR), plus the two LIB001 (high)
         # findings from the issue #723 fixture lines, plus the seven
-        # DISP001 (high) findings from the issue #359 fixture lines.
-        self.assertEqual(len(lines), 105)
+        # DISP001 (high) findings from the issue #359 fixture lines, plus the one medium finding the BIND001 fixture line (issue #583) adds.
+        self.assertEqual(len(lines), 106)
         errors = [l for l in lines if l.startswith("::error ")]
         warnings = [l for l in lines if l.startswith("::warning ")]
         self.assertEqual(len(errors), 73)
-        self.assertEqual(len(warnings), 32)
+        self.assertEqual(len(warnings), 33)
         for line in lines:
             self.assertRegex(
                 line,
@@ -15316,6 +15316,37 @@ class TestIssue580Bind001RubyHost(unittest.TestCase):
         for src in cases:
             with self.subTest(src=src.strip()):
                 self.assertEqual(self._bind_lines(src), [])
+
+
+class TestIssue583Bind001SafeBinds(unittest.TestCase):
+    """BIND001 must stay silent on loopback binds (issue #583): a
+    127.0.0.1 bind per language is the safe counterpart of the new
+    0.0.0.0 fixture lines. A bare Go ListenAndServe would fire TMO001,
+    so the safe Go bind is pinned here, not in go_clean.go."""
+
+    def _bind_lines(self, code, suffix):
+        with tempfile.NamedTemporaryFile(suffix=suffix, mode="w",
+                                         delete=False) as tmp:
+            tmp.write(code)
+            path = tmp.name
+        try:
+            _code, findings = scan(path)
+        finally:
+            os.unlink(path)
+        return [f["line"] for f in findings if f["rule_id"] == "BIND001"]
+
+    def test_loopback_binds_stay_silent(self):
+        cases = [
+            ('app.run(host="127.0.0.1", port=5000)\n', ".py"),
+            ('app.listen(3000, "127.0.0.1");\n', ".js"),
+            ('package main\n\nimport "net/http"\n\n'
+             'func main() {\n'
+             '\thttp.ListenAndServe("127.0.0.1:8080", nil)\n}\n', ".go"),
+            ("$s = stream_socket_server('tcp://127.0.0.1:8000');\n", ".php"),
+        ]
+        for src, suffix in cases:
+            with self.subTest(suffix=suffix):
+                self.assertEqual(self._bind_lines(src, suffix), [])
 
 
 class TestIssue695Bind001CSharp(unittest.TestCase):

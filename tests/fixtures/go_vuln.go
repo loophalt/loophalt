@@ -494,3 +494,7 @@ func dispHandler(w http.ResponseWriter, r *http.Request) {
 	m, _ := reflect.TypeOf(dispSvc{}).MethodByName(action) // DISP001
 	_ = m
 }
+// BIND001: service bound to all interfaces (issue #583)
+func bindAllInterfaces() {
+	log.Fatal(http.ListenAndServe("0.0.0.0:8080", nil)) // BIND001
+}

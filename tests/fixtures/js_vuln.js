@@ -320,3 +320,5 @@ app.get('/derived', (req, res) => {
   fs.readFile(q); // PATH001 (destructured request object)
   res.send('ok');
 });
+// BIND001: service bound to all interfaces (issue #583)
+app.listen(3000, "0.0.0.0"); // BIND001

@@ -198,3 +198,6 @@ try {
 $leakedProviderToken = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 <?php // CRY007: bcrypt with a trivial cost factor
 $weakHash = password_hash($pw, PASSWORD_BCRYPT, ['cost' => 4]);
+
+// BIND001: service bound to all interfaces (issue #583)
+$s = stream_socket_server('tcp://0.0.0.0:8000'); // BIND001

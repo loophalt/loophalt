@@ -228,3 +228,6 @@ file_get_contents($interpPath); // PATH001 (interpolated)
 $accPath = "/data/";
 $accPath .= $userInput;
 file_get_contents($accPath); // PATH001 (concat-assign)
+
+// BIND001: service bound to all interfaces (issue #583)
+$s = stream_socket_server('tcp://0.0.0.0:8000'); // BIND001
