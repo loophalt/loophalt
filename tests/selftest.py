@@ -369,15 +369,15 @@ EXPECTED = {
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005", "HDR002"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
-                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007"},
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "DBG001", "CRLF001", "ZIP001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "TLS002", "XPATH001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -428,7 +428,7 @@ PINNED_MATRIX = {
     ("CLEAR001", "py"), ("CLEAR001", "rb"), ("CLEAR001", "cs"), ("CMD001", "js"), ("CMD002", "py"),
     ("CMD003", "go"), ("CMD004", "php"), ("CMD005", "rb"), ("CMD006", "cs"),
     ("CMD007", "rs"), ("CMD008", "rb"), ("CMP001", "go"), ("CMP001", "js"), ("CMP001", "php"),
-    ("CMP001", "py"), ("CMP001", "rb"), ("COOKIE001", "js"), ("COOKIE001", "php"), ("COOKIE001", "py"), ("COOKIE001", "rs"),
+    ("CMP001", "py"), ("CMP001", "rb"), ("CMP001", "cs"), ("COOKIE001", "js"), ("COOKIE001", "php"), ("COOKIE001", "py"), ("COOKIE001", "rb"), ("COOKIE001", "rs"),
     ("CORS001", "go"), ("CORS001", "js"), ("CORS001", "php"), ("CORS001", "py"),
     ("CORS001", "rs"),
     ("CORS002", "go"), ("CORS002", "js"), ("CORS002", "php"), ("CORS002", "py"),
@@ -470,7 +470,7 @@ PINNED_MATRIX = {
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
     ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
-    ("PATH002", "py"), ("PATH002", "rs"), ("PATH003", "py"), ("PERM001", "rs"),
+    ("PATH002", "py"), ("PATH002", "rs"), ("PATH003", "py"), ("PERM001", "rs"), ("PERM001", "cs"),
     ("PPROF001", "go"), ("PROTO001", "js"), ("RAND001", "js"), ("RAND002", "py"),
     ("RAND003", "go"), ("RAND004", "php"), ("RAND005", "rb"), ("REDIR001", "go"),
     ("REDIR001", "js"), ("REDIR001", "php"), ("REDIR001", "py"), ("REDIR001", "rb"),
@@ -496,7 +496,7 @@ PINNED_MATRIX = {
     ("SSTI001", "py"), ("SSTI001", "rb"), ("SSTI001", "rs"), ("TF001", "tf"), ("TF002", "tf"), ("TF003", "tf"), ("TF004", "tf"),
     ("TIMEOUT001", "js"), ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TIMEOUT001", "rs"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"),
     ("TLS001", "rb"), ("TLS001", "rs"), ("TLS002", "cs"), ("TLS002", "go"), ("TLS002", "js"),
-    ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS003", "js"),
+    ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS002", "rs"), ("TLS003", "js"),
     ("TLS003", "php"), ("TLS003", "py"), ("TLS003", "rb"), ("TLS003", "rs"),
     ("TLS004", "go"),
     ("TLS005", "cs"), ("TMO001", "go"), ("UPL001", "cs"), ("UPL001", "go"), ("UPL001", "js"),
@@ -513,6 +513,7 @@ PINNED_MATRIX = {
     ("JWT002", "cs"),
     ("TIMEOUT001", "cs"),
     ("XPATH001", "cs"),
+    ("XPATH001", "rs"),
     ("XXE001", "cs"),
 }
 
@@ -984,6 +985,49 @@ class TestFixtures(unittest.TestCase):
                         f"TLS003 missing from fixture lines {sorted(vuln_lines - hits)}")
         self.assertEqual({f["severity"] for f in findings
                           if f["rule_id"] == "TLS003"}, {"high"})
+
+    def test_tls002_rust_version_pins(self):
+        """Issue #841: TLS002 ported to Rust — openssl
+        set_min/max_proto_version(Some(SslVersion::TLS1_0 | TLS1_1))
+        fires, including a fully-qualified SslVersion path; TLS1_2 /
+        TLS1_3 pins and a bare version mention outside a setter stay
+        silent (rustls cannot negotiate TLS 1.0/1.1 at all, so there
+        is no rustls pattern)."""
+        code = (
+            "use openssl::ssl::{SslConnector, SslMethod, SslVersion};\n"  # 1
+            "fn main() {\n"                                                 # 2
+            "    let mut builder = SslConnector::builder(SslMethod::tls()).unwrap();\n"  # 3
+            "    builder.set_min_proto_version(Some(SslVersion::TLS1_0)).unwrap();\n"  # 4 TLS002
+            "    builder.set_max_proto_version(Some(SslVersion::TLS1_1)).unwrap();\n"  # 5 TLS002
+            "    builder.set_min_proto_version(Some(SslVersion::TLS1_1)).unwrap();\n"  # 6 TLS002
+            "    builder.set_min_proto_version(Some(openssl::ssl::SslVersion::TLS1_0)).unwrap();\n"  # 7 TLS002
+            "    builder.set_min_proto_version(Some(SslVersion::TLS1_2)).unwrap();\n"  # 8 silent
+            "    builder.set_max_proto_version(Some(SslVersion::TLS1_3)).unwrap();\n"  # 9 silent
+            "    let old = SslVersion::TLS1_0;\n"                           # 10 silent (no setter)
+            "    let _ctx = builder.build();\n"                             # 11
+            "}\n"                                                           # 12
+        )
+        findings = self._scan_source(code, ".rs")
+        by_rule = {}
+        for f in findings:
+            by_rule.setdefault(f["rule_id"], []).append(f["line"])
+        self.assertEqual(sorted(by_rule.get("TLS002", [])), [4, 5, 6, 7])
+        flagged = {line for lines in by_rule.values() for line in lines}
+        self.assertFalse(flagged & {1, 2, 3, 8, 9, 10, 11, 12},
+                         f"clean lines flagged: {by_rule}")
+        # Fixture lines marked TLS002 must fire on their own lines.
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        hits = {f["line"] for f in findings if f["rule_id"] == "TLS002"}
+        with open(os.path.join(FIX, "rs_vuln.rs"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if line.rstrip().endswith("// TLS002")
+        }
+        self.assertTrue(expected_lines.issubset(hits),
+                        f"TLS002 missing from fixture lines {sorted(expected_lines - hits)}")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "TLS002"}, {"medium"})
 
     def test_ruby_path001(self):
         """PATH001 (issue #206): Ruby file sinks fire on a tainted path
@@ -3368,7 +3412,7 @@ class TestFixtures(unittest.TestCase):
         # the first new registration, and never on rs_clean.rs.
         _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
         hits = [f for f in findings if f["rule_id"] == "CSRF001"]
-        self.assertEqual([f["line"] for f in hits], [288],
+        self.assertEqual([f["line"] for f in hits], [296],
                          "CSRF001 must fire exactly once on rs_vuln.rs")
         _code, findings = scan(os.path.join(FIX, "rs_clean.rs"))
         self.assertEqual([f for f in findings if f["rule_id"] == "CSRF001"],
@@ -11208,6 +11252,59 @@ class TestCookieSecureExplicitOff(unittest.TestCase):
             "const opts = { secure: false };\n", ".js")
         self.assertEqual(got, [])
 
+    def test_rails_cookies_issue_209(self):
+        """COOKIE001 (issue #209): Rails cookies[...] assignments fire
+        when HttpOnly/Secure are explicitly off or never mentioned,
+        for plain, signed, encrypted and permanent jars."""
+        got = self._cookie_findings(
+            "cookies[:session] = { value: token, httponly: false, "
+            "secure: false }\n"
+            "cookies[:prefs] = params[:prefs]\n"
+            "cookies[:remember] = { value: user.id, httponly: false }\n"
+            "cookies.signed[:auth] = { value: token, secure: false }\n"
+            "cookies.encrypted[:secret] = { value: token }\n"
+            "cookies.permanent[:theme] = { value: theme }\n",
+            ".rb")
+        self.assertEqual([(f["title"], f["line"]) for f in got],
+                         [("Cookie HttpOnly explicitly off", 1),
+                          ("Cookie set without HttpOnly flag", 2),
+                          ("Cookie set without SameSite flag", 2),
+                          ("Cookie HttpOnly explicitly off", 3),
+                          ("Cookie Secure explicitly off", 4),
+                          ("Cookie set without HttpOnly flag", 5),
+                          ("Cookie set without SameSite flag", 5),
+                          ("Cookie set without HttpOnly flag", 6),
+                          ("Cookie set without SameSite flag", 6)])
+
+    def test_rails_cookie_reads_stay_silent(self):
+        """COOKIE001 (issue #209): plain cookie reads are not writes —
+        `token = cookies[:session]`, `if cookies[:remember]` and
+        `session_id = cookies.encrypted[:token]` must stay silent,
+        as must comparisons and deletes."""
+        got = self._cookie_findings(
+            "token = cookies[:session]\n"
+            "if cookies[:remember]\n"
+            "  puts 'remember me'\n"
+            "end\n"
+            "session_id = cookies.encrypted[:token]\n"
+            "if cookies[:session] == 'abc'\n"
+            "  puts 'match'\n"
+            "end\n"
+            "cookies.delete(:session)\n",
+            ".rb")
+        self.assertEqual(got, [])
+
+    def test_rails_cookies_fully_flagged_stay_silent(self):
+        """COOKIE001 (issue #209): a Rails cookie with HttpOnly,
+        Secure and SameSite all set stays silent (plain and signed)."""
+        got = self._cookie_findings(
+            "cookies[:session] = { value: token, httponly: true, "
+            "secure: true, same_site: :lax }\n"
+            "cookies.signed[:auth] = { value: token, httponly: true, "
+            "secure: true, same_site: :lax }\n",
+            ".rb")
+        self.assertEqual(got, [])
+
     def test_httponly_explicitly_off_py(self):
         got = self._cookie_findings(
             "from flask import Flask, make_response\n"
@@ -11952,15 +12049,21 @@ class TestCache(unittest.TestCase):
         CORS002 was ported to Rust (issue #782), and to 72
         for concatenation and shell-quoting fixes (issues #724/#725), and to 73 when SEC007 was ported to Ruby (issue #719), and to 74 when
         XSS005 was ported to Python (issue #849), and to 75 when
-        multi-line sink calls stopped being missed (issue #574); the
-        version-3
+        TLS002 was ported to Rust (issue #841), and to 76 when
+        CMP001 was ported to C# (issue #693), and to 77 when
+        XPATH001 was ported to Rust (issue #837), and to 78 when
+        PERM001 was ported to C# (issue #839), and to 79 when
+        multi-line sink calls stopped being missed (issue #574); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 75,
-                         "CACHE_VERSION must be 75 after multi-line sink "
-                         "calls stopped being missed (issue #574) landed "
-                         "on top of the XSS005 Python port "
+        self.assertEqual(loophalt.CACHE_VERSION, 79,
+                         "CACHE_VERSION must be 79 after multi-line sink calls stopped being missed "
+                         "(#574) landed on top of the PERM001 C# "
+                         "port (issue #839) landed on top of the XPATH001 Rust port "
+                         "(issue #837) landed on top of the CMP001 C# port "
+                         "(issue #693) landed on top of the TLS002 Rust port "
+                         "(issue #841) landed on top of the XSS005 Python port "
                          "(issue #849) landed on top of the SEC007 Ruby port "
                          "(issue #719) landed on top of concatenation fixes "
                          "(issues #724/#725) on top of the CORS002 Rust port "
@@ -13551,7 +13654,6 @@ class TestSSRFHttpClients(unittest.TestCase):
         self.assertEqual(lines, [8, 9, 10, 12],
                          f"TLS002 must fire on the Tls/Tls10/Tls11 pins "
                          f"only, got lines {lines}")
-
 
 
 class TestRuleExceptionDiagnostics(unittest.TestCase):
@@ -16778,6 +16880,142 @@ class TestXpath001Cs(unittest.TestCase):
         self.assertEqual(self._scan_cs(linq_and_compiled), [])
 
 
+class TestXpath001Rs(unittest.TestCase):
+    """Issue #837: XPATH001 Rust sxd-xpath evaluate_xpath / Factory."""
+
+    def _scan_rs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".rs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "XPATH001"]
+        finally:
+            os.unlink(path)
+
+    def test_dynamic_xpath_sinks_flag_high(self):
+        cases = [
+            # The issue's snippet: a format!-built variable.
+            (
+                "use sxd_xpath::{evaluate_xpath, Factory};\n"
+                "fn q(doc: &sxd_document::dom::Document, user: &str) {\n"
+                "    let expr = format!(\"//user[name='{}']\", user);\n"
+                "    let v = evaluate_xpath(doc, &expr).unwrap();\n"
+                "}\n"
+            ),
+            # Direct format! in the sink, multi-line call.
+            (
+                "use sxd_xpath::evaluate_xpath;\n"
+                "fn q(doc: &sxd_document::dom::Document, user: &str) {\n"
+                "    let v = evaluate_xpath(\n"
+                "        doc,\n"
+                "        &format!(\"//user[name='{}']\", user)).unwrap();\n"
+                "}\n"
+            ),
+            # Tainted variable straight into the sink.
+            (
+                "use sxd_xpath::evaluate_xpath;\n"
+                "fn q(doc: &sxd_document::dom::Document) {\n"
+                "    let user = std::env::args().nth(1).unwrap();\n"
+                "    let v = evaluate_xpath(doc, &user).unwrap();\n"
+                "}\n"
+            ),
+            # Factory build over a concatenated expression.
+            (
+                "use sxd_xpath::Factory;\n"
+                "fn q(user: &str) {\n"
+                "    let factory = Factory::new();\n"
+                "    let e = factory.build(\n"
+                "        &(\"//user[name='\".to_string() + user + \"']\"));\n"
+                "}\n"
+            ),
+            # push_str-built expression.
+            (
+                "use sxd_xpath::evaluate_xpath;\n"
+                "fn q(doc: &sxd_document::dom::Document, user: &str) {\n"
+                "    let mut e = String::from(\"//user[name='\");\n"
+                "    e.push_str(user);\n"
+                "    let v = evaluate_xpath(doc, &e).unwrap();\n"
+                "}\n"
+            ),
+        ]
+        for src in cases:
+            hits = self._scan_rs(src)
+            self.assertEqual(len(hits), 1, f"expected 1 XPATH001 for:\n{src}")
+            self.assertEqual(hits[0].severity, "high")
+        tainted = self._scan_rs(cases[2])
+        self.assertTrue(tainted[0].taint)
+
+    def test_fixed_and_guarded_expressions_stay_silent(self):
+        cases = [
+            # Literal, literal variable, placeholder-free format!.
+            (
+                "use sxd_xpath::evaluate_xpath;\n"
+                "fn q(doc: &sxd_document::dom::Document) {\n"
+                "    let v = evaluate_xpath(doc, \"//user\").unwrap();\n"
+                "    let e = \"//user[name='alice']\";\n"
+                "    let v2 = evaluate_xpath(doc, e).unwrap();\n"
+                "    let v3 = evaluate_xpath(\n"
+                "        doc, &format!(\"//user[active='true']\")).unwrap();\n"
+                "}\n"
+            ),
+            # Match-allowlisted expression and one reassigned to a
+            # constant before the sink.
+            (
+                "use sxd_xpath::evaluate_xpath;\n"
+                "fn q(doc: &sxd_document::dom::Document, user: &str) {\n"
+                "    let kind = std::env::args().nth(1).unwrap();\n"
+                "    let e = match kind.as_str() {\n"
+                "        \"admin\" => \"//admin\", _ => \"//user\" };\n"
+                "    let v = evaluate_xpath(doc, e).unwrap();\n"
+                "    let mut r = format!(\"//user[name='{}']\", user);\n"
+                "    r = \"//user\".to_string();\n"
+                "    let v2 = evaluate_xpath(doc, &r).unwrap();\n"
+                "}\n"
+            ),
+            # A sink named only in a comment or a string, and a
+            # .build( on an unrelated receiver.
+            (
+                "use sxd_xpath::evaluate_xpath;\n"
+                "fn q(doc: &sxd_document::dom::Document, user: &str) {\n"
+                "    // evaluate_xpath(doc, &format!(\"//u[{}]\", user))\n"
+                "    let s = \"evaluate_xpath(doc, &expr)\";\n"
+                "    let e = builder.build(&format!(\"//u[{}]\", user));\n"
+                "    let v = evaluate_xpath(doc, \"//user\").unwrap();\n"
+                "}\n"
+            ),
+            # No sxd-xpath use in the file: the gate keeps it silent.
+            (
+                "fn q(doc: &Doc, user: &str) {\n"
+                "    let v = evaluate_xpath(\n"
+                "        doc, &format!(\"//user[name='{}']\", user));\n"
+                "}\n"
+            ),
+        ]
+        for src in cases:
+            self.assertEqual(self._scan_rs(src), [],
+                             f"expected no XPATH001 for:\n{src}")
+
+    def test_rs_fixture_marked_lines_fire_exactly(self):
+        """Every XPATH001-marked line in rs_vuln.rs fires XPATH001,
+        and no other line in the fixture does."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        path = os.path.join(ROOT, "tests", "fixtures", "rs_vuln.rs")
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+        marked = {n for n, line in enumerate(lines, 1)
+                  if "// XPATH001" in line}
+        fired = {f.line for f in loophalt.scan_file(path)
+                 if f.rule_id == "XPATH001"}
+        self.assertEqual(fired, marked,
+                         f"XPATH001 fixture lines mismatch: "
+                         f"fired {sorted(fired)} vs marked {sorted(marked)}")
+
+
 class TestXxe001Cs(unittest.TestCase):
     """Issue #565: XXE001 C# XmlDocument / XmlReader without DTD hardening."""
 
@@ -17241,6 +17479,50 @@ class TestIssue769Sec001Sec002SuffixedNames(unittest.TestCase):
         self.assertEqual(by_rule.get("SEC001", []), [])
         self.assertEqual(by_rule.get("SEC002", []), [])
 
+class TestCmp001Cs(unittest.TestCase):
+    """Issue #693: CMP001 C# — == / .Equals() on secrets, constant-time
+    compare (CryptographicOperations.FixedTimeEquals) stays silent."""
+
+    def _scan_cs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "CMP001"]
+        finally:
+            os.unlink(path)
+
+    def test_secret_equality_forms_fire_medium(self):
+        src = (
+            "if (providedToken == storedToken) { return true; }\n"  # 1
+            "if (apiKey.Equals(storedKey)) { return true; }\n"  # 2
+            "if (string.Equals(providedToken, storedToken)) { return true; }\n"  # 3
+            "if (String.Equals(apiKey, storedKey, StringComparison.Ordinal)) { return true; }\n"  # 4
+            "if (name == storedToken) { return true; }\n"  # 5 secret on right
+            "if (storedSecret == userInput) { return true; }\n"  # 6 secret on left
+        )
+        hits = self._scan_cs(src)
+        self.assertEqual([f.line for f in hits], [1, 2, 3, 4, 5, 6])
+        for f in hits:
+            self.assertEqual(f.severity, "medium")
+            self.assertIn("FixedTimeEquals", f.fix)
+
+    def test_literal_and_constant_time_comparisons_stay_silent(self):
+        clean = (
+            "if (providedToken == null) { return false; }\n"
+            "if (providedToken == \"\") { return false; }\n"
+            "if (name == \"admin\") { return false; }\n"
+            "if (apiKey.Equals(\"\")) { return false; }\n"
+            "if (string.Equals(providedToken, \"\")) { return false; }\n"
+            "if (CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(providedToken), Encoding.UTF8.GetBytes(storedToken))) { return true; }\n"
+            "if (name.Equals(otherName)) { return true; }\n"
+        )
+        self.assertEqual(self._scan_cs(clean), [])
+
 
 class TestIssues724725ConcatSinks(unittest.TestCase):
     """Trailing literals must not hide taint or break shell-quote proofs."""
@@ -17385,6 +17667,57 @@ class TestXss005Python(unittest.TestCase):
                "def r(u):\n    # Markup(u)\n    return 'ok'\n")
         self.assertEqual(self._scan_py(src), [])
 
+
+
+class TestPerm001Cs(unittest.TestCase):
+    """Issue #839: PERM001 C# FileSystemAccessRule Everyone ACL grants."""
+
+    def _scan_cs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "PERM001"]
+        finally:
+            os.unlink(path)
+
+    def test_everyone_broad_allow_flagged(self):
+        cases = [
+            'var r = new FileSystemAccessRule("Everyone", '
+            'FileSystemRights.FullControl, AccessControlType.Allow);\n',
+            'var r = new FileSystemAccessRule("BUILTIN\\\\Users", '
+            'FileSystemRights.Modify, AccessControlType.Allow);\n',
+            'var r = new FileSystemAccessRule('
+            'new SecurityIdentifier(WellKnownSidType.WorldSid, null), '
+            'FileSystemRights.Write, AccessControlType.Allow);\n',
+            'var r = new FileSystemAccessRule(\n'
+            '    "Everyone", FileSystemRights.FullControl,\n'
+            '    InheritanceFlags.None, PropagationFlags.None,\n'
+            '    AccessControlType.Allow);\n',
+        ]
+        for src in cases:
+            hits = self._scan_cs(src)
+            self.assertEqual(len(hits), 1, f"expected 1 PERM001 for:\n{src}")
+            self.assertEqual(hits[0].severity, "medium")
+
+    def test_named_readonly_deny_comment_string_silent(self):
+        clean = (
+            'var a = new FileSystemAccessRule("CONTOSO\\\\svc-app", '
+            'FileSystemRights.FullControl, AccessControlType.Allow);\n'
+            'var b = new FileSystemAccessRule("Everyone", '
+            'FileSystemRights.Read, AccessControlType.Allow);\n'
+            'var c = new FileSystemAccessRule("Everyone", '
+            'FileSystemRights.FullControl, AccessControlType.Deny);\n'
+            '// var d = new FileSystemAccessRule("Everyone", '
+            'FileSystemRights.FullControl, AccessControlType.Allow);\n'
+            'var e = "new FileSystemAccessRule(\\"Everyone\\", '
+            'FileSystemRights.FullControl, AccessControlType.Allow)";\n'
+        )
+        self.assertEqual(self._scan_cs(clean), [])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

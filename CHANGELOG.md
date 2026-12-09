@@ -6,6 +6,44 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **PERM001 ported to C# (fixes #839)** — a `FileSystemAccessRule`
+  granting `Everyone` / `World` / `BUILTIN\Users` (or
+  `WellKnownSidType.WorldSid` / `BuiltinUsersSid`)
+  `FileSystemRights.FullControl` (or `Modify` / `Write`) with
+  `AccessControlType.Allow` now fires PERM001 (medium, CWE-732): the
+  ACL equivalent of chmod 0777. A named service account, Read-only
+  access, a Deny rule, and a sink named only in a comment or a
+  string stay silent. C# fixtures extended and covered by selftest;
+  `scan --rules` lists PERM001 with `js,py,go,php,rb,rs,cs`;
+  `CACHE_VERSION` 78.
+
+- **XPATH001 ported to Rust (fixes #837)** — sxd-xpath
+  `evaluate_xpath(doc, expr)` and `Factory` builds
+  (`Factory::build` / `Factory::new().build` / `.build` on a
+  `Factory::new()` variable) now fire XPATH001 (high, CWE-643) when
+  the XPath expression is built from user input — a tainted
+  variable, a `format!` that interpolates (including over a
+  variable template), a `+` concatenation, or a variable built
+  that way (including `push_str` / `+=` / `write!` builds) before
+  the sink. The file must use sxd-xpath / sxd-document first,
+  mirroring the Python branch's lxml gate. A literal expression, a
+  literal-only concatenation, a placeholder-free `format!`, a
+  match-allowlisted expression and one reassigned to a constant
+  stay silent. Rust fixtures extended and covered by selftest;
+  `scan --rules` lists XPATH001 with `js,py,php,rb,cs,rs`;
+  `CACHE_VERSION` 77.
+
+- **TLS002 ported to Rust (fixes #841)** — openssl
+  `set_min_proto_version(Some(SslVersion::TLS1_0 | TLS1_1))` and
+  `set_max_proto_version(...)` with the same versions now fire TLS002
+  (medium, CWE-327), including a fully-qualified
+  `openssl::ssl::SslVersion::...` path. TLS 1.2/1.3 pins and a bare
+  version mention outside a setter stay silent; rustls cannot
+  negotiate TLS 1.0/1.1 at all, so there is no rustls pattern to add.
+  `--fix-dry` suggests the TLS 1.2 pin. Rust fixtures extended and
+  covered by selftest; `scan --rules` lists TLS002 with
+  `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 75.
+
 - **XSS005 ported to Python (fixes #849)** — `Markup(tainted)` /
   `markupsafe.Markup(...)` / `jinja2.Markup(...)` / `flask.Markup(...)`
   now fire XSS005 (high, CWE-79) when the argument is dynamic
@@ -16,6 +54,14 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   in a comment stay silent. Python fixtures extended and covered by
   selftest; `scan --rules` lists XSS005 with `js,go,py`;
   `CACHE_VERSION` 74.
+
+- **ZIP001 ported to C# (fixes #474)** — `ZipFile.ExtractToDirectory(...)` now fires ZIP001 (high, CWE-22) once per bulk extraction, and `ZipArchiveEntry.ExtractToFile(...)` fires when its target path is built from the entry name — `entry.FullName` directly, through a variable, via interpolation, from a `ZipArchiveEntry` parameter, or via `GetEntry` / `Entries.First` / index. A file that resolves each entry with `Path.GetFullPath` and checks `StartsWith(destDir)`, an entry-name `Contains("..")` rejection, `entry.Name` alone, and a fixed destination stay silent. C# fixtures extended and covered by selftest; `scan --rules` lists ZIP001 with `js,py,php,go,rb,cs`; `CACHE_VERSION` 68.
+
+- **CRLF001 ported to C# (fixes #777)** — `Response.Headers.Add` / `Append` (including via `HttpContext.Response`) and the `Response.Headers["X-..."] = value` indexer form now fire CRLF001 (medium, CWE-113) when the value is tainted, built by concatenation/interpolation, or a direct request value. A fixed literal value stays silent. C# fixtures extended and covered by selftest; `scan --rules` lists CRLF001 with `js,py,php,rb,cs`.
+
+- **LDAP001 ported to Rust (fixes #707)** — `ldap3` / `LdapConn` `.search(` / `.search_ext(` calls whose filter argument is user input now fire LDAP001 (high, CWE-90), including multi-line calls and filters held in a variable resolved via the `let` binding. A static filter string, a variable holding a literal, and a sink named only in a comment or a string stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists LDAP001 with `js,py,php,rb,cs,rs`.
+
+- **CMP001 ported to Ruby (fixes #286)** — secret `==` comparisons in Ruby (`token == params[:token]`) now fire CMP001 (medium, CWE-208); the guidance points to `ActiveSupport::SecurityUtils.secure_compare` / `Rack::Utils.secure_compare`. `secure_compare` and a non-secret `==` stay silent. Ruby fixtures extended and covered by selftest; `scan --rules` lists CMP001 with `js,py,go,php,rb`.
 
 - **SEC007 ported to Ruby (fixes #719)** — `Net::HTTP.*`, `URI.open`,
   `HTTParty.*`, `RestClient.*` and `Faraday.*` calls now fire SEC007
@@ -75,6 +121,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 - **CLEAR001 ported to C# (fixes #785)** — `FtpWebRequest.Create(...)`, `(FtpWebRequest)WebRequest.Create("ftp://...")` and `WebRequest.Create("ftp://...")` now fire CLEAR001 (medium, CWE-319): `FtpWebRequest` is .NET's built-in FTP client and sends credentials and data in cleartext. `WebRequest.Create("https://...")` stays silent. C# fixtures extended and covered by selftest; `scan --rules` lists CLEAR001 with `js,py,go,php,rb,cs`; `CACHE_VERSION` 59.
 - **SSH001 ported to Rust (fixes #784)** — `sess.handshake(&tcp)` (ssh2 crate `Session::handshake`) with no host-key verification in the same file now fires SSH001 (high, CWE-295): the ssh2 crate performs no host-key verification by default, so the handshake succeeds against any server. A file that verifies the key against known hosts (`session.knownhosts()` + `check` / `check_port`) or compares the `session.host_key()` fingerprint stays silent. Rust fixtures extended and covered by selftest; `scan --rules` lists SSH001 with `js,py,go,php,rb,rs`; `CACHE_VERSION` 60.
+- **CMP001 ported to C# (fixes #693)** — `token == expectedToken` and `apiKey.Equals(storedKey)` (including `string.Equals(a, b)` / `String.Equals(a, b, ...)`) now fire CMP001 (medium, CWE-208) when either operand name looks like a secret, matching the existing JS/Python/Go/PHP/Ruby branches. Literal comparisons (`== ""`, `== null`, `.Equals("")`) and `CryptographicOperations.FixedTimeEquals` stay silent. C# fixtures extended and covered by selftest; `scan --rules` lists CMP001 with `js,py,go,php,rb,cs`; `CACHE_VERSION` 77.
 
 - **TLS003 ported to Rust (fixes #702)** — openssl `SslConnectorBuilder::set_verify(SslVerifyMode::NONE)` and a rustls custom verifier whose `verify_server_cert` body is a lone `Ok(...)` now fire TLS003 (high, CWE-295). A builder that verifies with `SslVerifyMode::PEER` (or a default `TlsConnector`), and a verifier that does real work — returning `Err(...)` on failure, a check, or a second statement — stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists TLS003 with `js,py,php,rb,rs`; `CACHE_VERSION` 53.
 
@@ -804,7 +851,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   as-of taint views, and a clean multi-line call
   (`os.system(\n "ls")`) or clean multi-line assignment stays
   silent. Covered by `TestIssue574MultilineSinkCalls` in selftest;
-  `CACHE_VERSION` 75.
+  `CACHE_VERSION` 79.
 
 - **CMD003 stays silent on literal-assigned command variables (fixes #391)** — `exec.Command("sh", "-c", cmd)` fired whenever the last argument was a variable, even when that variable only ever held a string literal (`cmd := "ls"`), while the Python half (`x = "safe"; os.system(x)`) was already silent via the `shlex.quote()` helper (issue #385). The Go rule now resolves a same-file, single-assignment string literal for the trailing variable and treats it as a fixed command; a later reassignment to a source (`cmd = os.Args[1]`) or an augmented assignment (`cmd += os.Args[1]`) still fires, and the Python shell-safe check now treats a later augmented assignment the same way. Py/Go fixtures extended and covered by selftest; `CACHE_VERSION` is 67 in the merged tree so caches written before this fix are rescanned.
 
@@ -954,6 +1001,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 - **Top-level `--help` and module docstring now list the full language scope (fixes #786)** — both still said "JS/TS, Python, Go and PHP" even though the scanner also covers Ruby, Rust, C# and Dockerfiles, plus Terraform and Kubernetes manifests. The `--help` description and the module docstring now match the README's scope, and a selftest pins both against the four-language wording.
 
+- **pyproject.toml description now lists C# (fixes #787)** — the package description now reads "Zero-dependency static security scanner for JS/TS, Python, Go, PHP, Ruby, Rust, C#, Terraform, Kubernetes and Dockerfiles - 123 rules, ...", matching `action.yml` and the README, which already listed C#. Rule count 123 unchanged.
+
 - **CMD003 allowlist recognition (Go)** — the high-severity
   tainted-arg variant no longer fires when the argument was first
   validated against an explicit allowlist: a map-membership check
@@ -966,6 +1015,12 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   reassigned between guard and sink, and every tainted argument must
   be allowlisted. The allowlist patterns are precompiled literals,
   so the scanner no longer flags itself with REDOS002.
+
+- **COOKIE001 ported to Ruby** — flags Rails `cookies[...] = ...`
+  assignments (plain, `signed` and `encrypted` jars) set without
+  HttpOnly / Secure, or with either flag explicitly disabled
+  (fixes #209). A cookie with `httponly: true, secure: true,
+  same_site: :lax` stays clean.
 
 ## 1.4.0 — 2026-12-01
 
