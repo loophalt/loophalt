@@ -228,3 +228,9 @@ file_get_contents($interpPath); // PATH001 (interpolated)
 $accPath = "/data/";
 $accPath .= $userInput;
 file_get_contents($accPath); // PATH001 (concat-assign)
+
+// --- Issue #720: session_id() with user-controlled input (SES001) ---
+session_id($_GET['PHPSESSID']); // SES001 (direct superglobal)
+$sid = $_REQUEST['sid']; // tainted
+session_id($sid); // SES001 (tainted var)
+session_id('sess-' . $_COOKIE['id']); // SES001 (concatenated superglobal)
