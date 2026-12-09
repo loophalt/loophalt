@@ -247,3 +247,24 @@ fn state_changing_routes_safe() {
         .same_site(SameSite::Strict).http_only(true).secure(true).finish();
     let _ = (_app, _actix_submit, _cookie);
 }
+
+// Issue #836: REDOS002 ported to Rust — literal patterns, escaped
+// values and untainted variables stay silent.
+fn redos002_rust_clean() {
+    use regex::{Regex, RegexBuilder, RegexSet};
+    let _re1 = Regex::new("^abc$").unwrap();
+    let _re2 = Regex::new(r"\A\d{3}-\d{4}\z").unwrap();
+    let _re3 = Regex::new(r#"^a"b$"#).unwrap();
+    let _re4 = Regex::new(br"^abc$").unwrap();
+    let clean = "user.*";
+    let _re5 = Regex::new(clean).unwrap();
+    let pat = std::env::args().nth(1).unwrap();
+    let _re6 = Regex::new(regex::escape(&pat)).unwrap();
+    let _re7 = Regex::new(&format!("^{}$", regex::escape(&pat))).unwrap();
+    let _re8 = Regex::new(&format!("^abc$")).unwrap();
+    let _re9 = RegexSet::new(&["a", "b"]).unwrap();
+    let _re10 = RegexBuilder::new("^abc$").build().unwrap();
+    // let _c = Regex::new(&pat);
+    let _s = "Regex::new(&pat)";
+    let _ = (_re1, _re2, _re3, _re4, _re5, _re6, _re7, _re8, _re9, _re10, _s);
+}

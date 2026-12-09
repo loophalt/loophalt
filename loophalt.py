@@ -234,6 +234,10 @@ CACHE_VERSION = 74
 # openssl set_min/max_proto_version pins to TLS 1.0/1.1 are now reported
 # and caches need rescanning.
 CACHE_VERSION = 75
+# v76: REDOS002 now checks Rust files (issue #836), so previously silent
+# Regex::new / RegexBuilder::new / RegexSet::new calls built from user
+# input are now reported and caches need rescanning.
+CACHE_VERSION = 76
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -1377,6 +1381,23 @@ def _rs_rhs_built(rhs):
             return False
         return True
     return any(re.search(p, rhs) for p in _RS_CONCAT_RES)
+
+
+def _rs_is_string_literal(arg):
+    """True if arg is exactly one Rust string literal.
+
+    Plain ("..."), byte (b"...") and raw strings (r"..." / r#"..."# /
+    br"..." / br#"..."#) all count; anything else — a variable, a
+    format!() build, a concatenation — does not. The hash count of a
+    raw string is matched with a backreference, so r#"a"b"# counts but
+    r#"a"# + x does not.
+    """
+    s = arg.strip()
+    if re.fullmatch(r'b?"(?:\\.|[^"\\])*"', s):
+        return True
+    if re.fullmatch(r'(?:b?r)"[^"]*"', s):
+        return True
+    return re.fullmatch(r'(?:b?r)(#+)"(.*)"\1', s, re.S) is not None
 
 
 def _rs_extractor_param(part):
@@ -12230,7 +12251,7 @@ _REDOS_PY_FUNCS = r"\bre\.(compile|match|search|fullmatch|findall|sub)"
 
 
 def rule_REDOS002(ctx):
-    """new RegExp() constructed from user input (JS/TS); re.compile() etc. (Python); regexp.Compile/MustCompile (Go); preg_*() (PHP); Regexp.new/compile (Ruby)."""
+    """new RegExp() constructed from user input (JS/TS); re.compile() etc. (Python); regexp.Compile/MustCompile (Go); preg_*() (PHP); Regexp.new/compile (Ruby); Regex::new / RegexBuilder::new / RegexSet::new (Rust)."""
     out = []
     if ctx.lang == "py":
         for i, line in enumerate(ctx.lines, 1):
@@ -12421,6 +12442,56 @@ def rule_REDOS002(ctx):
                 "Regexp.compile().",
                 taint=_taint_note(taint_var, taint_src,
                                  f"Regexp.{m.group(1)}()")))
+        return out
+    if ctx.lang == "rs":
+        # Regex::new / RegexBuilder::new / RegexSet::new built from user
+        # input (issue #836): mirror the Go branch — a literal pattern
+        # is clean (including Rust raw strings), and regex::escape() is
+        # the safe idiom (the Rust analogue of re.escape() /
+        # regexp.QuoteMeta()). A format!() with a placeholder and a
+        # string concatenation count as dynamic, like the Python
+        # branch's f-string `{...}` check; _rs_rhs_built() recognises
+        # both.
+        for i, line in enumerate(ctx.lines, 1):
+            code = _code_line(line, "rs")
+            m = re.search(r"\b(Regex|RegexBuilder|RegexSet)::new\s*\(", code)
+            if not m:
+                continue
+            args = call_args(code, r"(?:Regex|RegexBuilder|RegexSet)::new",
+                             lang="rs")
+            if args is None:
+                continue
+            first = _first_arg(args)
+            if first is None:
+                continue
+            f = first.strip()
+            if not f:
+                continue
+            if re.search(r"\bregex::escape\s*\(", f):
+                continue  # regex::escape()-wrapped: the safe idiom
+            # A literal pattern is clean — strip a leading & first
+            # (Regex::new(&"...") takes a reference to the literal).
+            lit = f[1:].lstrip() if f.startswith("&") else f
+            if _rs_is_string_literal(lit):
+                continue
+            taint_var, taint_src = ctx.flow(f, i)
+            dynamic = (
+                taint_var is not None or taint_src is not None
+                or _rs_rhs_built(f)
+            )
+            if not dynamic:
+                continue
+            out.append(ctx.hit(
+                "REDOS002", "high", "RegExp built from user input", i,
+                "Building a regular expression out of request data hands the "
+                "attacker control of a program that runs against server-side "
+                "strings: a crafted pattern can cause catastrophic backtracking "
+                "(ReDoS) or match far more than intended.",
+                "Validate the input against an allowlist, or escape it with "
+                "regex::escape() before passing it to Regex::new() / "
+                "RegexBuilder::new() / RegexSet::new().",
+                taint=_taint_note(taint_var, taint_src,
+                                 f"{m.group(1)}::new()")))
         return out
     for i, line in enumerate(ctx.lines, 1):
         m = re.search(r"\bnew\s+RegExp\s*\(", line)
@@ -17870,7 +17941,7 @@ RULES = [
     ("CSRF002", ("rb",), rule_CSRF002),
     ("UPL001", ("js", "py", "php", "go", "rb", "cs"), rule_UPL001),
     ("REDOS001", ("js", "py", "go", "php", "rb", "rs"), rule_REDOS001),
-    ("REDOS002", ("js", "py", "go", "php", "rb"), rule_REDOS002),
+    ("REDOS002", ("js", "py", "go", "php", "rb", "rs"), rule_REDOS002),
     ("JWT002", ("js", "py", "php", "go", "rb", "rs", "cs"), rule_JWT002),
     ("TLS002", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_TLS002),
     ("CRY005", ("js", "py", "php", "go", "cs"), rule_CRY005),

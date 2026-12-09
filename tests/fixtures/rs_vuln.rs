@@ -325,3 +325,18 @@ fn cors_credentials_wildcard() {
         .allow_origin(Any) // CORS002
         .allow_credentials(true); // CORS002
 }
+
+// Issue #836: REDOS002 ported to Rust — Regex::new / RegexBuilder::new /
+// RegexSet::new built from user input.
+fn redos002_rust() {
+    use regex::{Regex, RegexBuilder, RegexSet};
+    let pat = std::env::args().nth(15).unwrap(); // tainted
+    let _re1 = Regex::new(pat).unwrap(); // REDOS002
+    let _re2 = Regex::new(&pat).unwrap(); // REDOS002
+    let _re3 = Regex::new(pat.as_str()).unwrap(); // REDOS002
+    let _re4 = RegexBuilder::new(&pat).build().unwrap(); // REDOS002
+    let _re5 = RegexSet::new(&[&pat]).unwrap(); // REDOS002
+    let _re6 = Regex::new(&format!("^{}$", pat)).unwrap(); // REDOS002
+    let _re7 = Regex::new(&std::env::args().nth(16).unwrap()).unwrap(); // REDOS002
+    let _re8 = Regex::new(&("prefix".to_string() + &pat)).unwrap(); // REDOS002
+}

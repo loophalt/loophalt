@@ -376,7 +376,7 @@ EXPECTED = {
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "DBG001", "CRLF001", "ZIP001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
-                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
+                   "PATH001", "PATH002", "REDOS001", "REDOS002", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
                    "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "TLS002"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
@@ -476,7 +476,7 @@ PINNED_MATRIX = {
     ("REDIR001", "js"), ("REDIR001", "php"), ("REDIR001", "py"), ("REDIR001", "rb"),
     ("REDIR002", "js"), ("REDOS001", "go"), ("REDOS001", "js"), ("REDOS001", "php"),
     ("REDOS001", "py"), ("REDOS001", "rb"), ("REDOS001", "rs"), ("REDOS002", "go"),
-    ("REDOS002", "js"), ("REDOS002", "php"), ("REDOS002", "py"), ("REDOS002", "rb"), ("SEC001", "cs"),
+    ("REDOS002", "js"), ("REDOS002", "php"), ("REDOS002", "py"), ("REDOS002", "rb"), ("REDOS002", "rs"), ("SEC001", "cs"),
     ("SEC001", "go"), ("SEC001", "js"), ("SEC001", "php"), ("SEC001", "py"),
     ("SEC001", "rb"), ("SEC001", "rs"), ("SEC002", "cs"), ("SEC002", "go"),
     ("SEC002", "js"), ("SEC002", "php"), ("SEC002", "py"), ("SEC002", "rb"),
@@ -1188,6 +1188,71 @@ class TestFixtures(unittest.TestCase):
                        if f["rule_id"] == "REDOS002"}
         self.assertEqual(redos_lines, {2, 3, 4, 5, 6},
                          "only user-built Regexp.new/compile calls fire")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "REDOS002"}, {"high"})
+
+    def test_rust_redos002(self):
+        """REDOS002 (issue #836): Regex::new / RegexBuilder::new /
+        RegexSet::new built from user input fires (direct source,
+        tainted variable, reference, .as_str(), format!() build,
+        concatenation, extractor parameter, and a tainted call-site
+        argument into a helper) and stays silent on a fixed literal
+        pattern (plain, raw, hashed-raw and byte-string), a
+        regex::escape()-wrapped value, an untainted variable, a
+        format!() with a literal template, a comment, and a sink
+        named inside a string. Fixture lines marked REDOS002 fire."""
+        code = (
+            "use regex::{Regex, RegexBuilder, RegexSet};\n"       # 1
+            "fn check(pat: &str, input: &str) -> bool {\n"         # 2
+            "    let re = Regex::new(pat).unwrap();\n"             # 3 REDOS002 high
+            "    re.is_match(input)\n"                             # 4
+            "}\n"                                                  # 5
+            "fn main() {\n"                                       # 6
+            "    let pat = std::env::args().nth(1).unwrap();\n"    # 7
+            "    let _re1 = Regex::new(pat).unwrap();\n"           # 8 REDOS002 high
+            "    let _re2 = Regex::new(&pat).unwrap();\n"          # 9 REDOS002 high
+            "    let _re3 = Regex::new(pat.as_str()).unwrap();\n"  # 10 REDOS002 high
+            "    let _re4 = RegexBuilder::new(&pat).build().unwrap();\n"  # 11 REDOS002 high
+            "    let _re5 = RegexSet::new(&[&pat]).unwrap();\n"    # 12 REDOS002 high
+            "    let _re6 = Regex::new(&format!(\"^{}$\", pat)).unwrap();\n"  # 13 REDOS002 high
+            "    let _re7 = Regex::new(&std::env::args().nth(2).unwrap()).unwrap();\n"  # 14 REDOS002 high
+            "    let _re8 = Regex::new(&(\"prefix\".to_string() + &pat)).unwrap();\n"  # 15 REDOS002 high
+            "    let _ok = check(&pat, \"x\");\n"                   # 16
+            "    let _lit = Regex::new(\"^abc$\").unwrap();\n"     # 17 silent (literal)
+            "    let _raw = Regex::new(r\"\\A\\d{3}-\\d{4}\\z\").unwrap();\n"  # 18 silent (raw literal)
+            "    let _hash = Regex::new(r#\"^a\"b$\"#).unwrap();\n"  # 19 silent (hashed raw)
+            "    let _byte = Regex::new(br\"^abc$\").unwrap();\n"   # 20 silent (byte raw)
+            "    let _esc = Regex::new(regex::escape(&pat)).unwrap();\n"  # 21 silent (escaped)
+            "    let clean = \"user.*\";\n"                         # 22
+            "    let _cl = Regex::new(clean).unwrap();\n"          # 23 silent (untainted)
+            "    let _fmt = Regex::new(&format!(\"^abc$\")).unwrap();\n"  # 24 silent (literal format)
+            "    let _set = RegexSet::new(&[\"a\", \"b\"]).unwrap();\n"  # 25 silent (literal set)
+            "    // let _c = Regex::new(&pat);\n"                  # 26 silent (comment)
+            "    let _s = \"Regex::new(&pat)\";\n"                   # 27 silent (in string)
+            "}\n"                                                  # 28
+            "async fn search(Query(params): Query<String>) {\n"    # 29
+            "    let _re = Regex::new(&params).unwrap();\n"        # 30 REDOS002 high
+            "}\n"                                                  # 31
+        )
+        findings = self._scan_source(code, ".rs")
+        redos_lines = {f["line"] for f in findings
+                       if f["rule_id"] == "REDOS002"}
+        self.assertEqual(redos_lines, {3, 8, 9, 10, 11, 12, 13, 14, 15, 30},
+                         "only user-built Regex::new/RegexBuilder::new/"
+                         "RegexSet::new calls fire")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "REDOS002"}, {"high"})
+        # Fixture lines marked REDOS002 fire on their own line.
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        hits = {f["line"] for f in findings if f["rule_id"] == "REDOS002"}
+        with open(os.path.join(FIX, "rs_vuln.rs"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// REDOS002" in line
+        }
+        self.assertTrue(expected_lines.issubset(hits),
+                        f"REDOS002 missing from fixture lines {sorted(expected_lines - hits)}")
         self.assertEqual({f["severity"] for f in findings
                           if f["rule_id"] == "REDOS002"}, {"high"})
 
@@ -11995,12 +12060,14 @@ class TestCache(unittest.TestCase):
         CORS002 was ported to Rust (issue #782), and to 72
         for concatenation and shell-quoting fixes (issues #724/#725), and to 73 when SEC007 was ported to Ruby (issue #719), and to 74 when
         XSS005 was ported to Python (issue #849), and to 75 when
-        TLS002 was ported to Rust (issue #841); the version-3
+        TLS002 was ported to Rust (issue #841), and to 76 when
+        REDOS002 was ported to Rust (issue #836); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 75,
-                         "CACHE_VERSION must be 75 after the TLS002 Rust port "
+        self.assertEqual(loophalt.CACHE_VERSION, 76,
+                         "CACHE_VERSION must be 76 after the REDOS002 Rust port "
+                         "(issue #836) landed on top of the TLS002 Rust port "
                          "(issue #841) landed on top of the XSS005 Python port "
                          "(issue #849) landed on top of the SEC007 Ruby port "
                          "(issue #719) landed on top of concatenation fixes "

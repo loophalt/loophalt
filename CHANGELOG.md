@@ -17,6 +17,20 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   covered by selftest; `scan --rules` lists TLS002 with
   `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 75.
 
+- **REDOS002 ported to Rust (fixes #836)** — `Regex::new` /
+  `RegexBuilder::new` / `RegexSet::new` now fire REDOS002 (high,
+  CWE-1333) when the pattern is built from user input — a tainted
+  variable (by value, by reference, or via `.as_str()`), a request
+  source used directly, a `format!()` build, string concatenation,
+  or an axum/actix extractor parameter. A fixed literal pattern
+  stays silent (plain, raw, hashed-raw and byte strings), as does
+  input wrapped in `regex::escape()` (the Rust analogue of
+  `re.escape()`), a `format!()` with a literal template, a sink
+  named only in a comment or a string, and a bare helper parameter
+  with no tainted call site. Rust fixtures extended and covered by
+  selftest; `scan --rules` lists REDOS002 with `rs`;
+  `CACHE_VERSION` 76.
+
 - **XSS005 ported to Python (fixes #849)** — `Markup(tainted)` /
   `markupsafe.Markup(...)` / `jinja2.Markup(...)` / `flask.Markup(...)`
   now fire XSS005 (high, CWE-79) when the argument is dynamic
