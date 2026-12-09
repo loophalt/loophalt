@@ -501,11 +501,11 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-log001"></a>LOG001 | medium | Sensitive data (passwords/tokens) written to logs — including C# `ILogger` / Serilog calls |
 | <a name="rule-log002"></a>LOG002 | medium | Log injection — user input concatenated or interpolated into a log message (CWE-117; C# `ILogger` / Serilog included) |
 | <a name="rule-ldap001"></a>LDAP001 | high | LDAP injection via unescaped input (JS, Python, PHP, Ruby, C#, Rust) |
-| <a name="rule-xpath001"></a>XPATH001 | high | XPath injection — user input concatenated into an XPath expression (Python lxml, JS `document.evaluate`, PHP `DOMXPath::query`, Ruby Nokogiri `.xpath`/`.search`/`.at_xpath`/`.at`) |
+| <a name="rule-xpath001"></a>XPATH001 | high | XPath injection — user input concatenated into an XPath expression (Python lxml, JS `document.evaluate`, PHP `DOMXPath::query`, Ruby Nokogiri `.xpath`/`.search`/`.at_xpath`/`.at`, C# `SelectSingleNode`/`XPathNavigator`, Rust sxd-xpath `evaluate_xpath`/`Factory::build`) |
 | <a name="rule-hdr001"></a>HDR001 | medium | Missing security headers (Express/Flask/Go net/http/PHP request handlers/ASP.NET Core minimal APIs/Rust axum and actix-web, app-level heuristic) |
 | <a name="rule-hdr002"></a>HDR002 | medium | Security header set with a weak value — HSTS max-age below one year or missing, CSP with 'unsafe-inline'/'unsafe-eval', X-Frame-Options other than DENY/SAMEORIGIN (Express/Flask/Go net/http, app-level heuristic) |
 | <a name="rule-ssti001"></a>SSTI001 | high | Server-side template injection — input used AS the template (EJS/Pug/Jinja2/Go templates/Twig/Ruby ERB/Rust Tera/Handlebars) |
-| <a name="rule-cookie001"></a>COOKIE001 | medium | Cookie set without HttpOnly, or HttpOnly/Secure explicitly disabled |
+| <a name="rule-cookie001"></a>COOKIE001 | medium | Cookie set without HttpOnly, or HttpOnly/Secure explicitly disabled (JS/Python/PHP/Rust, Rails `cookies[...]`) |
 | <a name="rule-rand004"></a>RAND004 | medium | `rand()`/`mt_rand()`/`uniqid()` for tokens/secrets (PHP) |
 | <a name="rule-rand005"></a>RAND005 | medium | `rand` for tokens/secrets (Ruby; `SecureRandom` aware) |
 | <a name="rule-tls003"></a>TLS003 | high | TLS validation off via `CERT_NONE`, unverified contexts, `VERIFYHOST=0`, `NODE_TLS_REJECT_UNAUTHORIZED=0`, Ruby `verify: false` / `ssl_verify_mode: VERIFY_NONE`, Rust `set_verify(SslVerifyMode::NONE)` / accept-all `verify_server_cert` |
@@ -514,7 +514,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-cors002"></a>CORS002 | high | CORS reflects any request Origin, or credentials combined with a wildcard origin |
 | <a name="rule-crlf001"></a>CRLF001 | medium | HTTP header injection — user-influenced value written into a response header |
 | <a name="rule-crlf002"></a>CRLF002 | high | PHP `mail()` header injection — user-controlled `$additional_headers` argument, or CR/LF concatenated into `$to`/`$subject` |
-| <a name="rule-cmp001"></a>CMP001 | medium | Secret/token compared with `==`/`===` instead of a constant-time compare |
+| <a name="rule-cmp001"></a>CMP001 | medium | Secret/token compared with `==`/`===` (C# also `.Equals()`) instead of a constant-time compare |
 | <a name="rule-redir002"></a>REDIR002 | medium | DOM open redirect — `location` assigned from user input (JS/TS) |
 | <a name="rule-xxe002"></a>XXE002 | high | XXE — libxmljs entity expansion enabled (`noent`/`dtdload`) |
 | <a name="rule-xss005"></a>XSS005 | high | `insertAdjacentHTML`, Vue `v-html`, Angular `bypassSecurityTrust*`, Go `template.HTML()` on dynamic values, Go `text/template` executed into an HTTP response, Python `Markup()` on dynamic values |

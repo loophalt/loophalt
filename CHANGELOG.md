@@ -16,7 +16,23 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   the assert message, and assert-shaped text in a comment or string
   stay silent. C# fixtures extended and covered by selftest;
   `scan --rules` lists ASSERT001 with `py,php,cs`;
-  `CACHE_VERSION` 76.
+  `CACHE_VERSION` 78.
+
+- **XPATH001 ported to Rust (fixes #837)** — sxd-xpath
+  `evaluate_xpath(doc, expr)` and `Factory` builds
+  (`Factory::build` / `Factory::new().build` / `.build` on a
+  `Factory::new()` variable) now fire XPATH001 (high, CWE-643) when
+  the XPath expression is built from user input — a tainted
+  variable, a `format!` that interpolates (including over a
+  variable template), a `+` concatenation, or a variable built
+  that way (including `push_str` / `+=` / `write!` builds) before
+  the sink. The file must use sxd-xpath / sxd-document first,
+  mirroring the Python branch's lxml gate. A literal expression, a
+  literal-only concatenation, a placeholder-free `format!`, a
+  match-allowlisted expression and one reassigned to a constant
+  stay silent. Rust fixtures extended and covered by selftest;
+  `scan --rules` lists XPATH001 with `js,py,php,rb,cs,rs`;
+  `CACHE_VERSION` 77.
 
 - **TLS002 ported to Rust (fixes #841)** — openssl
   `set_min_proto_version(Some(SslVersion::TLS1_0 | TLS1_1))` and
@@ -98,6 +114,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 - **CLEAR001 ported to C# (fixes #785)** — `FtpWebRequest.Create(...)`, `(FtpWebRequest)WebRequest.Create("ftp://...")` and `WebRequest.Create("ftp://...")` now fire CLEAR001 (medium, CWE-319): `FtpWebRequest` is .NET's built-in FTP client and sends credentials and data in cleartext. `WebRequest.Create("https://...")` stays silent. C# fixtures extended and covered by selftest; `scan --rules` lists CLEAR001 with `js,py,go,php,rb,cs`; `CACHE_VERSION` 59.
 - **SSH001 ported to Rust (fixes #784)** — `sess.handshake(&tcp)` (ssh2 crate `Session::handshake`) with no host-key verification in the same file now fires SSH001 (high, CWE-295): the ssh2 crate performs no host-key verification by default, so the handshake succeeds against any server. A file that verifies the key against known hosts (`session.knownhosts()` + `check` / `check_port`) or compares the `session.host_key()` fingerprint stays silent. Rust fixtures extended and covered by selftest; `scan --rules` lists SSH001 with `js,py,go,php,rb,rs`; `CACHE_VERSION` 60.
+- **CMP001 ported to C# (fixes #693)** — `token == expectedToken` and `apiKey.Equals(storedKey)` (including `string.Equals(a, b)` / `String.Equals(a, b, ...)`) now fire CMP001 (medium, CWE-208) when either operand name looks like a secret, matching the existing JS/Python/Go/PHP/Ruby branches. Literal comparisons (`== ""`, `== null`, `.Equals("")`) and `CryptographicOperations.FixedTimeEquals` stay silent. C# fixtures extended and covered by selftest; `scan --rules` lists CMP001 with `js,py,go,php,rb,cs`; `CACHE_VERSION` 77.
 
 - **TLS003 ported to Rust (fixes #702)** — openssl `SslConnectorBuilder::set_verify(SslVerifyMode::NONE)` and a rustls custom verifier whose `verify_server_cert` body is a lone `Ok(...)` now fire TLS003 (high, CWE-295). A builder that verifies with `SslVerifyMode::PEER` (or a default `TlsConnector`), and a verifier that does real work — returning `Err(...)` on failure, a check, or a second statement — stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists TLS003 with `js,py,php,rb,rs`; `CACHE_VERSION` 53.
 
@@ -969,6 +986,12 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   reassigned between guard and sink, and every tainted argument must
   be allowlisted. The allowlist patterns are precompiled literals,
   so the scanner no longer flags itself with REDOS002.
+
+- **COOKIE001 ported to Ruby** — flags Rails `cookies[...] = ...`
+  assignments (plain, `signed` and `encrypted` jars) set without
+  HttpOnly / Secure, or with either flag explicitly disabled
+  (fixes #209). A cookie with `httponly: true, secure: true,
+  same_site: :lax` stays clean.
 
 ## 1.4.0 — 2026-12-01
 

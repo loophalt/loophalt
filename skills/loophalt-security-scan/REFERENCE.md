@@ -98,7 +98,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | HDR001 | CWE-693 | js,py,go,php,cs,rs |
 | HDR002 | CWE-693 | js,py,go |
 | SSTI001 | CWE-1336 | js,py,go,php,rb,rs |
-| COOKIE001 | CWE-614 | js,py,php,rs |
+| COOKIE001 | CWE-614 | js,py,php,rb,rs |
 | RAND004 | CWE-338 | php |
 | RAND005 | CWE-338 | rb |
 | TLS003 | CWE-295 | js,py,php,rb,rs |
@@ -107,7 +107,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | CORS002 | CWE-942 | js,py,go,php,rb,rs |
 | CRLF001 | CWE-113 | js,py,php,rb,cs |
 | CRLF002 | CWE-113 | php |
-| CMP001 | CWE-208 | js,py,go,php,rb |
+| CMP001 | CWE-208 | js,py,go,php,rb,cs |
 | REDIR002 | CWE-601 | js |
 | XXE002 | CWE-611 | js |
 | XSS005 | CWE-79 | js,go,py |
@@ -148,5 +148,5 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | KUB002 | CWE-250 | yaml |
 | KUB003 | CWE-200 | yaml |
 | KUB004 | CWE-829 | yaml |
-| XPATH001 | CWE-643 | js,py,php,rb,cs |
+| XPATH001 | CWE-643 | js,py,php,rb,cs,rs |
 

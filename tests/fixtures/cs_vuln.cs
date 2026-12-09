@@ -328,4 +328,11 @@ public void Transfer(Account account, decimal amount)
     Debug.Assert(account.Owner == currentUser); // ASSERT001
     Trace.Assert(User.IsInRole("Admin")); // ASSERT001
     Debug.Assert(Request.Headers["X-Token"] == expectedToken); // ASSERT001
+
+public bool CheckToken(string providedToken, string storedToken, string apiKey, string storedKey)
+{
+    if (providedToken == storedToken) { return true; } // CMP001
+    if (apiKey.Equals(storedKey)) { return true; } // CMP001
+    if (string.Equals(providedToken, storedToken)) { return true; } // CMP001
+    return false;
 }

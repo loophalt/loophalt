@@ -325,3 +325,19 @@ fn cors_credentials_wildcard() {
         .allow_origin(Any) // CORS002
         .allow_credentials(true); // CORS002
 }
+
+// XPath injection via sxd-xpath (issue #837): expressions built from
+// user input reach evaluate_xpath / Factory builds.
+fn xpath_user_lookup(doc: &sxd_document::dom::Document, user: &str) {
+    let expr = format!("//user[name='{}']", user);
+    let _v = sxd_xpath::evaluate_xpath(doc, &expr).unwrap(); // XPATH001 (formatted var)
+    let _v2 = sxd_xpath::evaluate_xpath(doc, &format!("//user[name='{}']", user)).unwrap(); // XPATH001 (format!)
+    let name = std::env::args().nth(1).unwrap();
+    let _v3 = sxd_xpath::evaluate_xpath(doc, &name).unwrap(); // XPATH001 (tainted var)
+    let factory = sxd_xpath::Factory::new();
+    let _e = factory.build(&("//user[name='".to_string() + user + "']")).unwrap(); // XPATH001 (concat build)
+    let mut built = String::from("//user[name='");
+    built.push_str(user);
+    let _v4 = sxd_xpath::evaluate_xpath(doc, &built).unwrap(); // XPATH001 (push_str build)
+    let _ = (_v, _v2, _v3, _e, _v4);
+}

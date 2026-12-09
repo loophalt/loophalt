@@ -247,3 +247,22 @@ fn state_changing_routes_safe() {
         .same_site(SameSite::Strict).http_only(true).secure(true).finish();
     let _ = (_app, _actix_submit, _cookie);
 }
+
+// XPath with fixed expressions (issue #837): literal, literal-var,
+// placeholder-free format!, bound-variable and match-allowlisted
+// expressions stay silent, as does one reassigned to a constant.
+fn xpath_fixed_lookup(doc: &sxd_document::dom::Document, user: &str) {
+    let _v = sxd_xpath::evaluate_xpath(doc, "//user[active='true']").unwrap();
+    let expr = "//user[name='alice']";
+    let _v2 = sxd_xpath::evaluate_xpath(doc, expr).unwrap();
+    let _v3 = sxd_xpath::evaluate_xpath(doc, &format!("//user[active='true']")).unwrap();
+    let factory = sxd_xpath::Factory::new();
+    let _e = factory.build("//user[@id=$id]").unwrap();
+    let kind = std::env::args().nth(1).unwrap();
+    let allowed = match kind.as_str() { "admin" => "//admin", _ => "//user" };
+    let _v4 = sxd_xpath::evaluate_xpath(doc, allowed).unwrap();
+    let mut reassigned = format!("//user[name='{}']", user);
+    reassigned = "//user".to_string();
+    let _v5 = sxd_xpath::evaluate_xpath(doc, &reassigned).unwrap();
+    let _ = (_v, _v2, _v3, _e, _v4, _v5);
+}
