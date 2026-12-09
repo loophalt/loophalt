@@ -239,3 +239,14 @@ fn state_changing_routes_safe() {
         .same_site(SameSite::Strict).http_only(true).secure(true).finish();
     let _ = (_app, _actix_submit, _cookie);
 }
+
+// TLS002 clean (issue #841): TLS 1.2 / 1.3 pins stay silent, as does
+// a version pin named only in a comment.
+fn modern_tls_versions() {
+    let mut builder = SslConnector::builder(SslMethod::tls()).unwrap();
+    builder.set_min_proto_version(Some(SslVersion::TLS1_2)).unwrap();
+    builder.set_max_proto_version(Some(SslVersion::TLS1_3)).unwrap();
+    builder.set_min_proto_version(Some(SslVersion::TLS1_3)).unwrap();
+    let _ctx = builder.build();
+    // builder.set_min_proto_version(Some(SslVersion::TLS1_0)) is dangerous — see the docs.
+}

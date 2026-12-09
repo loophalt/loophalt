@@ -375,7 +375,7 @@ EXPECTED = {
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "DBG001", "CRLF001", "ZIP001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
-                   "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
+                   "SQLI007", "CMD007", "TLS001", "TLS002", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
                    "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
@@ -496,7 +496,7 @@ PINNED_MATRIX = {
     ("SSTI001", "py"), ("SSTI001", "rb"), ("SSTI001", "rs"), ("TF001", "tf"), ("TF002", "tf"), ("TF003", "tf"), ("TF004", "tf"),
     ("TIMEOUT001", "js"), ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TIMEOUT001", "rs"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"),
     ("TLS001", "rb"), ("TLS001", "rs"), ("TLS002", "cs"), ("TLS002", "go"), ("TLS002", "js"),
-    ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS003", "js"),
+    ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS002", "rs"), ("TLS003", "js"),
     ("TLS003", "php"), ("TLS003", "py"), ("TLS003", "rb"), ("TLS003", "rs"),
     ("TLS004", "go"),
     ("TLS005", "cs"), ("TMO001", "go"), ("UPL001", "cs"), ("UPL001", "go"), ("UPL001", "js"),
@@ -2005,6 +2005,8 @@ class TestFixtures(unittest.TestCase):
                      "MinVersion: tls.VersionTLS12"),
             "a.cs": ("ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls11;\n",
                      "SecurityProtocolType.Tls12"),
+            "a.rs": ("builder.set_min_proto_version(Some(SslVersion::TLS1_0)).unwrap();\n",
+                     "SslVersion::TLS1_2"),
             "a.py": ("import os\nos.chmod('f', 0o777)\n",
                      "os.chmod('f', 0o755)"),
         }
@@ -11951,12 +11953,14 @@ class TestCache(unittest.TestCase):
         DISP001 was ported to Go (issue #716), and to 70 when CSRF001 was ported to Rust (issue #773), and to 71 when
         CORS002 was ported to Rust (issue #782), and to 72
         for concatenation and shell-quoting fixes (issues #724/#725), and to 73 when SEC007 was ported to Ruby (issue #719), and to 74 when
-        XSS005 was ported to Python (issue #849); the version-3
+        XSS005 was ported to Python (issue #849), and to 75 when
+        TLS002 was ported to Rust (issue #841); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 74,
-                         "CACHE_VERSION must be 74 after the XSS005 Python port "
+        self.assertEqual(loophalt.CACHE_VERSION, 75,
+                         "CACHE_VERSION must be 75 after the TLS002 Rust port "
+                         "(issue #841) landed on top of the XSS005 Python port "
                          "(issue #849) landed on top of the SEC007 Ruby port "
                          "(issue #719) landed on top of concatenation fixes "
                          "(issues #724/#725) on top of the CORS002 Rust port "
@@ -13546,6 +13550,35 @@ class TestSSRFHttpClients(unittest.TestCase):
                        if f["rule_id"] == "TLS002")
         self.assertEqual(lines, [8, 9, 10, 12],
                          f"TLS002 must fire on the Tls/Tls10/Tls11 pins "
+                         f"only, got lines {lines}")
+
+    def test_tls002_rust_proto_versions(self):
+        """Issue #841: TLS002 ported to Rust — openssl
+        set_min/max_proto_version pins of SslVersion::TLS1_0 /
+        TLS1_1 (and bare TLS1, which is TLS 1.0) fire; TLS1_2 /
+        TLS1_3 stay silent."""
+        sample = (
+            "use openssl::ssl::{SslConnector, SslMethod, SslVersion};\n"
+            "\n"
+            "fn main() {\n"
+            "    let mut builder = SslConnector::builder(SslMethod::tls()).unwrap();\n"
+            "    builder.set_min_proto_version(Some(SslVersion::TLS1_0)).unwrap();\n"
+            "    builder.set_max_proto_version(Some(SslVersion::TLS1_1)).unwrap();\n"
+            "    builder.set_min_proto_version(Some(SslVersion::TLS1)).unwrap();\n"
+            "    builder.set_min_proto_version(Some(SslVersion::TLS1_2)).unwrap();\n"
+            "    builder.set_max_proto_version(Some(SslVersion::TLS1_3)).unwrap();\n"
+            "    let _ctx = builder.build();\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = os.path.join(tmpdir, "sample.rs")
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write(sample)
+            _, findings = scan(target)
+        lines = sorted(f["line"] for f in findings
+                       if f["rule_id"] == "TLS002")
+        self.assertEqual(lines, [5, 6, 7],
+                         f"TLS002 must fire on the TLS1_0/TLS1_1/TLS1 pins "
                          f"only, got lines {lines}")
 
 

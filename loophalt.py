@@ -230,6 +230,11 @@ CACHE_VERSION = 73
 # Markup() calls wrapping dynamic values are now reported and caches
 # need rescanning.
 CACHE_VERSION = 74
+# v75: TLS002 now checks Rust files (issue #841), so previously silent
+# openssl set_min/max_proto_version pins of SslVersion::TLS1_0 / TLS1_1
+# (and bare TLS1, which is TLS 1.0 in the openssl crate) are now
+# reported and caches need rescanning.
+CACHE_VERSION = 75
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -12683,6 +12688,12 @@ def rule_TLS002(ctx):
         # silent (a digit is a word char, so no boundary follows Tls).
         "cs": [r"SslProtocols\.Tls(?:10|11)?\b",
                r"SecurityProtocolType\.Tls(?:11)?\b"],
+        # Rust (issue #841): the openssl crate pins old versions via
+        # set_min/max_proto_version(Some(SslVersion::TLS1_0 |
+        # TLS1_1)); bare SslVersion::TLS1 is TLS 1.0 in the openssl
+        # crate. rustls cannot negotiate TLS 1.0/1.1 at all, so there
+        # is no rustls pattern. TLS1_2 / TLS1_3 stay silent.
+        "rs": [r"set_(?:min|max)_proto_version\s*\(\s*Some\s*\(\s*SslVersion::TLS1(?:_[01])?\b"],
     }
     return regex_rule(
         ctx, "TLS002", "medium", "Weak/outdated TLS version allowed", pats,
@@ -17862,7 +17873,7 @@ RULES = [
     ("REDOS001", ("js", "py", "go", "php", "rb", "rs"), rule_REDOS001),
     ("REDOS002", ("js", "py", "go", "php", "rb"), rule_REDOS002),
     ("JWT002", ("js", "py", "php", "go", "rb", "rs", "cs"), rule_JWT002),
-    ("TLS002", ("js", "py", "go", "php", "rb", "cs"), rule_TLS002),
+    ("TLS002", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_TLS002),
     ("CRY005", ("js", "py", "php", "go", "cs"), rule_CRY005),
     ("LOG001", ("js", "py", "go", "php", "rb", "cs"), rule_LOG001),
     ("LOG002", ("js", "py", "go", "php", "rb", "cs"), rule_LOG002),
@@ -20756,6 +20767,18 @@ def suggest_fix(finding, lines, lang=None):
                          "SecurityProtocolType.Tls12", new)
             new = re.sub(r"SecurityProtocolType\.Tls\b",
                          "SecurityProtocolType.Tls12", new)
+            if new != raw:
+                return raw, new, None
+            return None
+        if lang == "rs":
+            # Rust pins (issue #841): SslVersion::TLS1_0 / TLS1_1 (and
+            # bare TLS1, which is TLS 1.0 in the openssl crate) -> TLS1_2.
+            # The \b keeps a TLS1_2/TLS1_3 on the same line intact — an
+            # underscore is a word char, so "TLS1" never matches inside
+            # them.
+            new = raw
+            new = re.sub(r"SslVersion::TLS1_[01]\b", "SslVersion::TLS1_2", new)
+            new = re.sub(r"SslVersion::TLS1\b", "SslVersion::TLS1_2", new)
             if new != raw:
                 return raw, new, None
             return None

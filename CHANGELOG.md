@@ -6,6 +6,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **TLS002 ported to Rust (fixes #841)** — `set_min_proto_version(Some(SslVersion::TLS1_0 | TLS1_1))` / `set_max_proto_version(...)` (openssl crate) now fire TLS002 (medium, CWE-327), as does bare `SslVersion::TLS1`, which is TLS 1.0 in the openssl crate. `SslVersion::TLS1_2` / `TLS1_3` stay silent, and `--fix-dry` suggests the TLS 1.2 pin. rustls cannot negotiate TLS 1.0/1.1 at all, so there is no rustls pattern. Rust fixtures extended and covered by selftest; `scan --rules` lists TLS002 with `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 75.
+
 - **XSS005 ported to Python (fixes #849)** — `Markup(tainted)` /
   `markupsafe.Markup(...)` / `jinja2.Markup(...)` / `flask.Markup(...)`
   now fire XSS005 (high, CWE-79) when the argument is dynamic

@@ -317,3 +317,14 @@ fn cors_credentials_wildcard() {
         .allow_origin(Any) // CORS002
         .allow_credentials(true); // CORS002
 }
+
+// TLS002 (issue #841): openssl pins of TLS 1.0 / 1.1 via
+// set_min/max_proto_version — rustls cannot negotiate them, so only
+// the openssl setters fire. TLS 1.2+ stays silent.
+fn outdated_tls_versions() {
+    let mut builder = SslConnector::builder(SslMethod::tls()).unwrap();
+    builder.set_min_proto_version(Some(SslVersion::TLS1_0)).unwrap(); // TLS002
+    builder.set_max_proto_version(Some(SslVersion::TLS1_1)).unwrap(); // TLS002
+    builder.set_min_proto_version(Some(SslVersion::TLS1)).unwrap(); // TLS002 (TLS1 is TLS 1.0)
+    let _ctx = builder.build();
+}
