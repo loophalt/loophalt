@@ -221,11 +221,15 @@ VERSION = "1.4.0"
 # setups are now reported and caches need rescanning.
 # v72: concatenated literals no longer hide dynamic command/path/URL
 # input, and command rules retain local shell-quoting proofs (#724/#725).
-CACHE_VERSION = 72# v73: SEC007 now checks Ruby files (issue #719), so previously silent
+# v73: SEC007 now checks Ruby files (issue #719), so previously silent
 # Net::HTTP / URI.open / HTTParty / RestClient / Faraday calls whose URL
 # carries a credential query parameter are now reported and caches need
 # rescanning.
-CACHE_VERSION = 73
+# v74: CRLF001 now checks Rust files (issue #834), so previously silent
+# actix-web insert_header / axum HeaderMap insert calls carrying user
+# input into a response header are now reported and caches need
+# rescanning.
+CACHE_VERSION = 74
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -15200,6 +15204,115 @@ def _crlf001_cs(ctx, why, fix):
     return out
 
 
+# Rust (actix-web / axum): `.insert_header((name, value))` /
+# `.append_header(...)` take a (name, value) tuple, and axum writes go
+# through `headers.insert(name, HeaderValue::from_str(&value))` (or a
+# `headers_mut()` map). A bare `.insert(` on any other receiver is a
+# HashMap/Vec write, not a header, so the insert sink is gated on the
+# receiver shape or on the HeaderValue wrapper in the value.
+_CRLF001_RS_ACTIX = r"\.(?:insert_header|append_header)"
+_CRLF001_RS_INSERT = (r"(?:\bheaders(?:_mut\s*\(\s*\))?|\bheader_map|"
+                      r"headers_mut\s*\(\s*\))\s*\.\s*insert")
+_CRLF001_RS_ANY_INSERT = r"\.insert"
+
+
+def _crlf001_rs_value(args, actix):
+    """The header value expression of a Rust header-write call, or None."""
+    args = args.strip().rstrip(",").strip()
+    if actix:
+        if args.startswith("(") and args.endswith(")"):
+            parts = _split_top_level_args(args[1:-1])
+            if len(parts) >= 2:
+                return parts[1]
+            return parts[0] if parts else None
+        return args or None
+    parts = _split_top_level_args(args)
+    if len(parts) < 2:
+        return None
+    return parts[1]
+
+
+def _crlf001_rs_dynamic(ctx, value, i):
+    """(taint_var, taint_src) when a Rust header value is built from
+    input, else None.
+
+    A tainted variable / extractor value, a format! interpolation, a
+    concatenation, or a variable holding such a build counts as
+    dynamic; a static literal, a format! with no placeholder, and a
+    value with CR and LF stripped via replace stay silent.
+    """
+    value = value.strip().rstrip(";").strip()
+    # Unwrap HeaderValue::from_str(&v) / from_bytes / from_static.
+    inner = call_args(value, r"HeaderValue::from_(?:str|bytes|static)",
+                      lang="rs")
+    if inner is not None:
+        value = inner.strip()
+    if value.startswith("&"):
+        value = value[1:].strip()
+    if not value or is_single_string_literal(value):
+        return None  # fixed header value: safe
+    if ('.replace("\\r"' in value or ".replace('\\r'" in value) and \
+            ('.replace("\\n"' in value or ".replace('\\n'" in value):
+        return None  # CR and LF both stripped before the sink
+    if '.replace("\\r\\n"' in value:
+        return None
+    taint_var, taint_src = ctx.flow(value, i)
+    if taint_var or taint_src:
+        return taint_var, taint_src
+    if _rs_rhs_built(value):
+        return None, None
+    # A value held in a variable built by format!/concat before the sink.
+    names = set(re.findall(r"\b([A-Za-z_]\w*)\b",
+                           _rs_strip_strings(value)))
+    if names & ctx.formatted_asof(i):
+        return None, None
+    return None
+
+
+def _crlf001_rs(ctx, why, fix):
+    """Rust response-header writes (CRLF001, issue #834).
+
+    Actix-web sinks are `.insert_header((name, value))` and
+    `.append_header(...)`; axum sinks are `headers.insert(name, value)`
+    / `headers_mut().insert(...)`, plus any `.insert(name,
+    HeaderValue::from_str(&value))`. Calls may span lines, so
+    arguments are collected with _iter_call_args like the LDAP001
+    Rust branch; a sink named only in a comment or a string stays
+    silent.
+    """
+    out = []
+    sinks = ((_CRLF001_RS_ACTIX, True), (_CRLF001_RS_INSERT, False),
+             (_CRLF001_RS_ANY_INSERT, False))
+    for i, line in enumerate(ctx.lines, 1):
+        code = _code_line(line, "rs")
+        seen_values = set()
+        for pat, actix in sinks:
+            if not re.search(pat + r"\s*\(", code):
+                continue
+            keep = {k for k, m in enumerate(
+                re.finditer(pat + r"\s*\(", line))
+                if not _in_string(line, m.start(), "rs")}
+            for k, args in enumerate(_iter_call_args(ctx.lines, i, pat)):
+                if k not in keep:
+                    continue
+                if pat == _CRLF001_RS_ANY_INSERT and \
+                        "HeaderValue::" not in args:
+                    continue  # generic .insert: not a header write
+                value = _crlf001_rs_value(args, actix)
+                if value is None or value.strip() in seen_values:
+                    continue
+                seen_values.add(value.strip())
+                flow = _crlf001_rs_dynamic(ctx, value, i)
+                if flow is not None:
+                    taint_var, taint_src = flow
+                    out.append(ctx.hit(
+                        "CRLF001", "medium",
+                        "HTTP header injection (value from user input)", i,
+                        why, fix,
+                        taint=_taint_note(taint_var, taint_src, "header")))
+    return out
+
+
 def rule_CRLF001(ctx):
     """User-influenced value written into a response header."""
     out = []
@@ -15214,6 +15327,8 @@ def rule_CRLF001(ctx):
         return _crlf001_rb(ctx, why, fix)
     if ctx.lang == "cs":
         return _crlf001_cs(ctx, why, fix)
+    if ctx.lang == "rs":
+        return _crlf001_rs(ctx, why, fix)
     for i, line in enumerate(ctx.lines, 1):
         args = None
         if ctx.lang == "js":
@@ -17814,7 +17929,7 @@ RULES = [
     ("TLS004", ("go",), rule_TLS004),
     ("TLS005", ("cs",), rule_TLS005),
     ("CORS002", ("js", "py", "go", "php", "rb", "rs"), rule_CORS002),
-    ("CRLF001", ("js", "py", "php", "rb", "cs"), rule_CRLF001),
+    ("CRLF001", ("js", "py", "php", "rb", "cs", "rs"), rule_CRLF001),
     ("CRLF002", ("php",), rule_CRLF002),
     ("CMP001", ("js", "py", "go", "php", "rb"), rule_CMP001),
     ("REDIR002", ("js",), rule_REDIR002),

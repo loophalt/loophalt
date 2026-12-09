@@ -377,7 +377,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRLF001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -434,7 +434,7 @@ PINNED_MATRIX = {
     ("CORS002", "go"), ("CORS002", "js"), ("CORS002", "php"), ("CORS002", "py"),
     ("CORS002", "rb"), ("CORS002", "rs"),
     ("CRLF001", "js"), ("CRLF001", "php"), ("CRLF001", "py"), ("CRLF001", "rb"),
-    ("CRLF001", "cs"),
+    ("CRLF001", "cs"), ("CRLF001", "rs"),
     ("CRLF002", "php"),
     ("CRY001", "cs"), ("CRY001", "go"), ("CRY001", "js"), ("CRY001", "php"),
     ("CRY001", "py"), ("CRY001", "rb"), ("CRY001", "rs"), ("CRY002", "cs"),
@@ -11947,12 +11947,13 @@ class TestCache(unittest.TestCase):
         variables (issue #391), and to 68 when ZIP001 was ported to C# (issue #474), and to 69 when
         DISP001 was ported to Go (issue #716), and to 70 when CSRF001 was ported to Rust (issue #773), and to 71 when
         CORS002 was ported to Rust (issue #782), and to 72
-        for concatenation and shell-quoting fixes (issues #724/#725), and to 73 when SEC007 was ported to Ruby (issue #719); the version-3
+        for concatenation and shell-quoting fixes (issues #724/#725), and to 73 when SEC007 was ported to Ruby (issue #719), and to 74 when CRLF001 was ported to Rust (issue #834); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 73,
-                         "CACHE_VERSION must be 73 after the SEC007 Ruby port "
+        self.assertEqual(loophalt.CACHE_VERSION, 74,
+                         "CACHE_VERSION must be 74 after the CRLF001 Rust port "
+                         "(issue #834) landed on top of the SEC007 Ruby port "
                          "(issue #719) landed on top of concatenation fixes "
                          "(issues #724/#725) on top of the CORS002 Rust port "
                          "(issue #782) landed on top of the CSRF001 Rust port "
@@ -16357,6 +16358,74 @@ class TestCrlf001Cs(unittest.TestCase):
             '}\n'
         )
         self.assertEqual(self._scan_cs(clean), [])
+
+
+class TestCrlf001Rs(unittest.TestCase):
+    """Issue #834: CRLF001 Rust actix-web / axum header writes."""
+
+    def _scan_rs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".rs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "CRLF001"]
+        finally:
+            os.unlink(path)
+
+    def test_tainted_header_writes_flag_medium(self):
+        cases = [
+            # The issue's actix-web extractor snippet.
+            ("use actix_web::{web, HttpResponse};\n"
+             "fn h(q: web::Query<std::collections::HashMap<String, String>>) "
+             "-> HttpResponse {\n"
+             "    HttpResponse::Ok()\n"
+             '        .insert_header(("X-Next", '
+             'q.get("next").unwrap().as_str()))\n'
+             "        .finish()\n"
+             "}\n"),
+            ("fn h(headers: &mut HeaderMap) {\n"
+             "    let next = std::env::args().nth(1).unwrap();\n"
+             '    headers.insert("x-next", '
+             "HeaderValue::from_str(&next).unwrap());\n"
+             "}\n"),
+            ("fn h(name: &str) {\n"
+             '    let _r = HttpResponse::Ok().append_header('
+             '("X-User", format!("hi {}", name))).finish();\n'
+             "}\n"),
+            ("fn h(name: &str) {\n"
+             '    let built = format!("hi {}", name);\n'
+             '    let _r = HttpResponse::Ok().insert_header('
+             '("X-User", built.as_str())).finish();\n'
+             "}\n"),
+        ]
+        for src in cases:
+            hits = self._scan_rs(src)
+            self.assertEqual(len(hits), 1, f"expected 1 CRLF001 for:\n{src}")
+            self.assertEqual(hits[0].severity, "medium")
+
+    def test_literal_sanitised_and_generic_insert_stay_silent(self):
+        clean = (
+            "fn h(headers: &mut HeaderMap, "
+            "map: &mut std::collections::HashMap<String, String>) {\n"
+            '    headers.insert("x-static", '
+            'HeaderValue::from_static("fixed"));\n'
+            '    headers.insert("x-other", '
+            'HeaderValue::from_str("fixed").unwrap());\n'
+            '    let _r = HttpResponse::Ok().insert_header('
+            '("X-Static", "fixed")).finish();\n'
+            "    let next = std::env::args().nth(1).unwrap();\n"
+            '    let _c = HttpResponse::Ok().insert_header(("X-Next", '
+            'next.replace("\\r", "").replace("\\n", "").as_str()))'
+            ".finish();\n"
+            '    map.insert("k".to_string(), next);\n'
+            '    // resp.insert_header(("X-User", user_input))\n'
+            "}\n"
+        )
+        self.assertEqual(self._scan_rs(clean), [])
 
 
 class TestNosqlRust(unittest.TestCase):

@@ -6,6 +6,19 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **CRLF001 ported to Rust (fixes #834)** — actix-web
+  `.insert_header((name, value))` / `.append_header(...)` and axum
+  `headers.insert(name, HeaderValue::from_str(&value))` /
+  `headers_mut().insert(...)` now fire CRLF001 (medium, CWE-113) when
+  the value is user input: an extractor value
+  (`q.get("next")` from a `web::Query` parameter), a tainted
+  variable, a `format!` build, or a variable holding such a build.
+  A literal header value, `HeaderValue::from_static("...")`, a value
+  with CR/LF stripped via `replace`, a generic `HashMap` `.insert`,
+  and a sink named only in a comment or a string stay silent. Rust
+  fixtures extended and covered by selftest; `scan --rules` lists
+  CRLF001 with `js,py,php,rb,cs,rs`; `CACHE_VERSION` 74.
+
 - **SEC007 ported to Ruby (fixes #719)** — `Net::HTTP.*`, `URI.open`,
   `HTTParty.*`, `RestClient.*` and `Faraday.*` calls now fire SEC007
   (medium, CWE-598) when the URL carries a credential query parameter

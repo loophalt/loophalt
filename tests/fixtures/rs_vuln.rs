@@ -317,3 +317,21 @@ fn cors_credentials_wildcard() {
         .allow_origin(Any) // CORS002
         .allow_credentials(true); // CORS002
 }
+
+// CRLF001 (issue #834): user input written into a response header —
+// the issue's actix-web insert_header extractor case, an axum
+// HeaderMap insert via HeaderValue::from_str, and an append_header
+// format! build.
+fn header_from_query(q: web::Query<std::collections::HashMap<String, String>>) -> HttpResponse {
+    HttpResponse::Ok()
+        .insert_header(("X-Next", q.get("next").unwrap().as_str())) // CRLF001
+        .finish()
+}
+
+fn header_from_args(headers: &mut HeaderMap) {
+    let next = std::env::args().nth(1).unwrap();
+    headers.insert("x-next", HeaderValue::from_str(&next).unwrap()); // CRLF001
+    let _r = HttpResponse::Ok()
+        .append_header(("X-User", format!("hi {}", next))) // CRLF001
+        .finish();
+}
