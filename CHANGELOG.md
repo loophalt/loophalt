@@ -6,6 +6,19 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **CRY005 ported to Rust (fixes #835)** — a zero IV into CBC
+  (`GenericArray::from_slice(&[0u8; 16])`, `&[0; 16]`, `vec![0; 16]`,
+  `[0u8; 16]`, inline or held in a variable, including multi-line
+  `cbc::Encryptor` / `Decryptor::new` / `new_from_slices` and
+  `Cbc<...>::new` calls) and ECB mode (`ecb::Encryptor` /
+  `ecb::Decryptor`, `Ecb<...>::new`, or a one-argument
+  `Encryptor::new` in a file that uses `ecb`) now fire CRY005
+  (medium, CWE-327). A random IV (OsRng-filled or passed in), a
+  fixed non-zero IV, and GCM constructions stay silent, as does a
+  sink named only in a comment or a string. Rust fixtures extended
+  and covered by selftest; `scan --rules` lists CRY005 with
+  `js,py,php,go,cs,rs`; `CACHE_VERSION` 75.
+
 - **XSS005 ported to Python (fixes #849)** — `Markup(tainted)` /
   `markupsafe.Markup(...)` / `jinja2.Markup(...)` / `flask.Markup(...)`
   now fire XSS005 (high, CWE-79) when the argument is dynamic

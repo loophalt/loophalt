@@ -239,7 +239,7 @@ fn connect_unverified() {
 fn fixed_iv_cbc(key: &GenericArray<u8, U16>) {
     let _e1 = cbc::Encryptor::new(key, GenericArray::from_slice(b"1234567890123456")); // CRY004
     let _e2 = cbc::Decryptor::new(key, b"1234567890123456".into()); // CRY004
-    let _e3 = Encryptor::new(key, [0u8; 16].into()); // CRY004
+    let _e3 = Encryptor::new(key, [0u8; 16].into()); // CRY004 // CRY005
     let _e4 = cbc::Encryptor::new_from_slices(key, b"1234567890123456"); // CRY004
     let _e5 = Encryptor::new(key, [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8].into()); // CRY004
 }
@@ -316,4 +316,27 @@ fn cors_credentials_wildcard() {
     let _cors = CorsLayer::new()
         .allow_origin(Any) // CORS002
         .allow_credentials(true); // CORS002
+}
+
+// CRY005 (issue #835): zero IV into CBC, or ECB mode, in Rust crypto code.
+fn zero_iv_cbc(key: &GenericArray<u8, U16>) {
+    let iv = GenericArray::from_slice(&[0u8; 16]);
+    let _e1 = Encryptor::<Aes256>::new(&key.into(), iv); // CRY005
+    let _e2 = cbc::Encryptor::<Aes128>::new(key.into(), GenericArray::from_slice(&[0u8; 16])); // CRY005
+    let _e3 = cbc::Encryptor::<Aes128>::new(key.into(), vec![0; 16]); // CRY005
+    let _e4 = cbc::Decryptor::<Aes128>::new_from_slices(key.as_slice(), &[0; 16]); // CRY005
+    let _e5 = ecb::Encryptor::<Aes128>::new(&key.into()); // CRY005
+    let _e6 = Ecb::<Aes128, U16>::new(&key.into()); // CRY005
+    let _e7 = cbc::Encryptor::<Aes128>::new( // CRY005
+        key.into(),
+        GenericArray::from_slice(&[0u8; 16]),
+    );
+    let _ = (_e1, _e2, _e3, _e4, _e5, _e6, _e7);
+}
+
+// CRY005 (issue #835): a bare Encryptor::new with only a key is the
+// ecb crate's KeyInit shape when the file uses ecb.
+fn ecb_bare_encryptor(key: &GenericArray<u8, U16>) {
+    use ecb::Encryptor;
+    let _e = Encryptor::<Aes128>::new(&key.into()); // CRY005
 }

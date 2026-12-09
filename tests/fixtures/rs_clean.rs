@@ -239,3 +239,12 @@ fn state_changing_routes_safe() {
         .same_site(SameSite::Strict).http_only(true).secure(true).finish();
     let _ = (_app, _actix_submit, _cookie);
 }
+
+// CRY005 clean (issue #835): a random IV, a variable IV, and GCM stay silent.
+fn random_iv_cbc_safe(key: &GenericArray<u8, U16>, iv: &GenericArray<u8, U16>) {
+    let mut rng_iv = [0u8; 16];
+    OsRng.fill_bytes(&mut rng_iv);
+    let _ok1 = cbc::Encryptor::<Aes128>::new(key.into(), &rng_iv); // CRY005-safe: OsRng-filled IV
+    let _ok2 = cbc::Encryptor::<Aes128>::new(key.into(), iv); // CRY005-safe: variable IV
+    let _ok3 = Aes256Gcm::new(key.into()); // CRY005-safe: GCM, no CBC IV
+}
