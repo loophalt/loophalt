@@ -321,3 +321,11 @@ public void SetUserHeader(HttpRequest Request, HttpResponse Response)
     Response.Headers["X-User"] = headerUser; // CRLF001 (indexer)
     Response.Headers.Append("X-User", Request.Query["name"]); // CRLF001 (direct source)
 }
+
+// --- Issue #851: ASSERT001 Debug.Assert guarding auth (C#) ---
+public void Transfer(Account account, decimal amount)
+{
+    Debug.Assert(account.Owner == currentUser); // ASSERT001
+    Trace.Assert(User.IsInRole("Admin")); // ASSERT001
+    Debug.Assert(Request.Headers["X-Token"] == expectedToken); // ASSERT001
+}
