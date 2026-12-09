@@ -218,3 +218,15 @@ fn auth001_routes_safe() {
     let _ok7 = Router::new().route("/home", get(list_users));
     let _ = (_ok1, _ok2, _ok3, _ok4, _ok5, _ok6, _ok7);
 }
+
+// ERR001 clean (issue #776): the error is logged server-side and the
+// client only gets a generic message / correlation ID.
+fn err001_safe(err: anyhow::Error, correlation_id: &str) {
+    log::error!("{}", err.to_string());
+    eprintln!("{:?}", err);
+    let _a = HttpResponse::InternalServerError().body("internal error");
+    let _b = (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_string());
+    let _c = HttpResponse::InternalServerError()
+        .body(format!("internal error (ref {})", correlation_id));
+    let _ = (_a, _b, _c);
+}

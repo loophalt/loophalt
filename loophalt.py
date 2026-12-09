@@ -207,7 +207,10 @@ VERSION = "1.4.0"
 # shell-safe check now treats a later augmented assignment as
 # unknown — so previously flagged literal commands are now silent
 # and caches need rescanning.
-CACHE_VERSION = 67
+# v68: ERR001 now checks Rust files (issue #776), so previously silent
+# actix / axum error responses are now reported and caches need
+# rescanning.
+CACHE_VERSION = 68
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -9628,6 +9631,17 @@ def rule_ERR001(ctx):
            "correlation ID to the client.")
     if ctx.lang == "rb":
         return _err001_rb(ctx, why, fix)
+    # Rust (issue #776): an error value rendered into the response
+    # body -- actix .body(...) or an axum (500, body) tuple. The leak
+    # expression is an error-named value's Display/Debug rendering
+    # (err.to_string(), format!("{:?}", err), format!("{err:?}")); a
+    # generic literal, a correlation ID, or logging the error
+    # server-side has no such sink and stays silent.
+    rs_leak = (r"(?:\b(?:\w*err\w*|e|exception)\s*\.\s*to_string\s*\(\s*\)"
+               r"|\bformat!\s*\(\s*\"[^\"]*\{[^}]*\}[^\"]*\"\s*,\s*&?\s*"
+               r"(?:\w*err\w*|e|exception)\b"
+               r"|\bformat!\s*\(\s*\"[^\"]*\{(?:\w*err\w*|e|exception)"
+               r"(?::[^}]*)?\}[^\"]*\")")
     pats = {
         "js": [r"\.(send|json)\s*\([^)]*err\.stack",
                r"\.(send|json)\s*\([^)]*\.stack\b"],
@@ -9635,6 +9649,9 @@ def rule_ERR001(ctx):
         "go": [r"(?i)(http\.Error|WriteHeader)[^;\n]*err\.Error\(\)"],
         "php": [r"\b(die|echo|print)\s*\(\s*\$e->getMessage\s*\(\s*\)",
                 r"\becho\s+\$e->getMessage\s*\(\s*\)"],
+        "rs": [r"\.body\s*\(\s*&?\s*" + rs_leak,
+               r"\(\s*(?:\w+::)?INTERNAL_SERVER_ERROR\s*,\s*"
+               r"(?:Json\s*\(\s*)?&?\s*" + rs_leak],
     }
     return regex_rule(
         ctx, "ERR001", "medium", "Exception details leaked to client", pats,
@@ -16869,7 +16886,7 @@ RULES = [
     ("JWT001", ("js", "py", "php", "go", "rs", "cs"), rule_JWT001),
     ("TLS001", ("js", "py", "php", "rb", "rs"), rule_TLS001),
     ("DBG001", ("js", "py", "go", "php", "rb", "cs"), rule_DBG001),
-    ("ERR001", ("js", "py", "go", "php", "rb"), rule_ERR001),
+    ("ERR001", ("js", "py", "go", "php", "rb", "rs"), rule_ERR001),
     ("PROTO001", ("js",), rule_PROTO001),
     ("DESER001", ("js", "py", "php"), rule_DESER001),
     ("NOSQL001", ("js", "py", "php", "go", "cs", "rs"), rule_NOSQL001),

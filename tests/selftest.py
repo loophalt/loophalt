@@ -375,7 +375,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001", "AUTH001"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "ERR001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -450,7 +450,7 @@ PINNED_MATRIX = {
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
     ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
     ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("PLG001", "go"),
-    ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
+    ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"), ("ERR001", "rs"),
     ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
     ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("LIB001", "py"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
@@ -3584,6 +3584,76 @@ class TestFixtures(unittest.TestCase):
         self.assertEqual(
             {f["severity"] for f in findings
              if f["rule_id"] == "AUTH001"}, {"medium"})
+
+    def test_err001_rs(self):
+        """Issue #776: ERR001 Rust port -- an error value rendered
+        into the response body fires (medium): actix
+        ``HttpResponse::InternalServerError().body(err.to_string())``
+        / ``.body(format!("{:?}", err))`` (including a multi-line
+        builder chain) and axum ``(StatusCode::INTERNAL_SERVER_ERROR,
+        err.to_string())`` / ``format!("{:?}", e)`` tuples. Logging
+        the error server-side and returning a generic message or a
+        correlation ID stay silent."""
+        # (source, ERR001 hit lines; [] = silent)
+        cases = [
+            # the issue's shapes: actix body (Display + Debug) and
+            # axum 500 tuples (Display + Debug)
+            ("fn handler(err: anyhow::Error, e: std::io::Error) {\n"
+             "    let _a = HttpResponse::InternalServerError().body(err.to_string());\n"
+             "    let _b = HttpResponse::InternalServerError().body(format!(\"{:?}\", err));\n"
+             "    let _c = (StatusCode::INTERNAL_SERVER_ERROR, err.to_string());\n"
+             "    let _d = (StatusCode::INTERNAL_SERVER_ERROR, format!(\"{:?}\", e));\n"
+             "}\n",
+             [2, 3, 4, 5]),
+            # multi-line actix chain fires on the .body line; inline
+            # capture and a prefixed format! leak too
+            ("fn handler(err: anyhow::Error) {\n"
+             "    let _a = HttpResponse::InternalServerError()\n"
+             "        .body(err.to_string());\n"
+             "    let _b = HttpResponse::InternalServerError().body(format!(\"{err:?}\"));\n"
+             "    let _c = (StatusCode::INTERNAL_SERVER_ERROR, format!(\"failed: {}\", err));\n"
+             "}\n",
+             [3, 4, 5]),
+            # generic message / correlation ID and server-side
+            # logging of the same error stay silent
+            ("fn handler(err: anyhow::Error, correlation_id: &str) {\n"
+             "    log::error!(\"{}\", err.to_string());\n"
+             "    eprintln!(\"{:?}\", err);\n"
+             "    let _a = HttpResponse::InternalServerError().body(\"internal error\");\n"
+             "    let _b = (StatusCode::INTERNAL_SERVER_ERROR, \"internal error\".to_string());\n"
+             "    let _c = HttpResponse::InternalServerError()\n"
+             "        .body(format!(\"internal error (ref {})\", correlation_id));\n"
+             "}\n",
+             []),
+        ]
+        for source, want in cases:
+            findings = self._scan_source(source, ".rs")
+            hits = [f for f in findings if f["rule_id"] == "ERR001"]
+            got = [f["line"] for f in hits]
+            self.assertEqual(
+                got, want,
+                f"ERR001 hit lines {got}, want {want}:\n{source}")
+            for hit in hits:
+                self.assertEqual(hit["severity"], "medium")
+        # Fixture lines marked ERR001 must fire on their own line,
+        # and no other rs_vuln line may fire ERR001.
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        hits = {f["line"] for f in findings if f["rule_id"] == "ERR001"}
+        with open(os.path.join(FIX, "rs_vuln.rs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if line.rstrip().endswith("// ERR001")
+        }
+        self.assertEqual(
+            hits, expected_lines,
+            "ERR001 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - hits)}, "
+            f"extra {sorted(hits - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "ERR001"}, {"medium"})
 
     def test_zip001_go(self):
         """Issue #158: ZIP001 Go port — os.Create / os.OpenFile /
@@ -11348,13 +11418,16 @@ class TestCache(unittest.TestCase):
         DISP001 was ported to Python (issue #359), and to 66 when
         AUTH001 was ported to Rust (issue #775), and to 67 when
         CMD003 learned literal-assigned command
-        variables (issue #391); the version-3
+        variables (issue #391), and to 68 when
+        ERR001 was ported to Rust (issue #776); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 67,
-                         "CACHE_VERSION must be 67 after the CMD003 literal-assigned "
-                         "command variables fix (issue #391) landed on top of the "
+        self.assertEqual(loophalt.CACHE_VERSION, 68,
+                         "CACHE_VERSION must be 68 after the "
+                         "ERR001 Rust port (issue #776) landed on top of the "
+                         "CMD003 literal-assigned command variables fix "
+                         "(issue #391) landed on top of the "
                          "AUTH001 Rust port (issue #775) landed on top of the "
                          "DISP001 Python port (issue #359) landed on top of the "
                          "TIMEOUT001 JavaScript port (issue #302) landed on top of the "

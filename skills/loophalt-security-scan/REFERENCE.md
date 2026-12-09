@@ -77,7 +77,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | JWT001 | CWE-347 | js,py,php,go,rs,cs |
 | TLS001 | CWE-295 | js,py,php,rb,rs |
 | DBG001 | CWE-489 | js,py,go,php,rb,cs |
-| ERR001 | CWE-209 | js,py,go,php,rb |
+| ERR001 | CWE-209 | js,py,go,php,rb,rs |
 | PROTO001 | CWE-1321 | js |
 | DESER001 | CWE-502 | js,py,php |
 | NOSQL001 | CWE-943 | js,py,php,go,cs,rs |

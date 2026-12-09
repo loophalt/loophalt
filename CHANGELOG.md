@@ -6,6 +6,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **ERR001 ported to Rust (fixes #776)** — an error value rendered into the response body now fires ERR001 (medium, CWE-209): actix `HttpResponse::InternalServerError().body(err.to_string())` / `.body(format!("{:?}", err))` (including a multi-line builder chain) and axum `(StatusCode::INTERNAL_SERVER_ERROR, err.to_string())` / `(StatusCode::INTERNAL_SERVER_ERROR, format!("{:?}", e))`. Logging the error server-side (`log::error!("{}", err.to_string())`, `eprintln!("{:?}", err)`) and returning a generic message or correlation ID stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists ERR001 with `js,py,go,php,rb,rs`; `CACHE_VERSION` 67.
+
 - **AUTH001 ported to Rust (fixes #775)** — axum `Router::route` / `.route` and actix-web `web::scope` / `web::resource` routes under /admin (or similar) now fire AUTH001 (medium, CWE-306) when no auth middleware covers them: a route on a plain router, a multi-line chain, a nested router mounted under /admin via `.nest`, and an actix scope/resource all fire. The same route stays silent under an auth layer (chained after or before the route, on the method router, on the router variable, or as a trailing router layer), under an actix `.wrap`, and on a public path; a trailing comment naming auth is not middleware. Rust fixtures extended and covered by selftest; `scan --rules` lists AUTH001 with `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 66.
 
 - **DBG001 ported to C# (fixes #783)** — `app.UseDeveloperExceptionPage()`

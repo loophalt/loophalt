@@ -275,3 +275,15 @@ fn auth001_routes() {
     let _static = Router::route("/admin/users", get(list_users)); // AUTH001
     let _ = (_app, _app2, _nested, _actix, _res, _logs, _static);
 }
+
+// ERR001 (issue #776): error details rendered into the response body —
+// actix .body(...) and axum (500, body) tuples, Display and Debug.
+fn err001_leaks(err: anyhow::Error, e: std::io::Error) {
+    let _a = HttpResponse::InternalServerError().body(err.to_string()); // ERR001
+    let _b = HttpResponse::InternalServerError().body(format!("{:?}", err)); // ERR001
+    let _c = (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()); // ERR001
+    let _d = (StatusCode::INTERNAL_SERVER_ERROR, format!("{:?}", e)); // ERR001
+    let _f = HttpResponse::InternalServerError()
+        .body(err.to_string()); // ERR001
+    let _ = (_a, _b, _c, _d, _f);
+}
