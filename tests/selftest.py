@@ -369,8 +369,8 @@ EXPECTED = {
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005", "HDR002"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
-                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001"},
-    "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005"},
+    "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001", "XSS005"},
     "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001"},
@@ -502,7 +502,7 @@ PINNED_MATRIX = {
     ("TLS005", "cs"), ("TMO001", "go"), ("UPL001", "cs"), ("UPL001", "go"), ("UPL001", "js"),
     ("UPL001", "php"), ("UPL001", "py"), ("UPL001", "rb"), ("XPATH001", "js"), ("XPATH001", "php"),
     ("XPATH001", "py"), ("XPATH001", "rb"), ("XSS001", "js"), ("XSS002", "js"), ("XSS003", "js"),
-    ("XSS004", "php"), ("XSS005", "go"), ("XSS005", "js"), ("XSS005", "py"), ("XSS006", "py"),
+    ("XSS004", "php"), ("XSS005", "go"), ("XSS005", "js"), ("XSS005", "py"), ("XSS005", "rb"), ("XSS006", "py"),
     ("XSS007", "rb"), ("XSS008", "cs"), ("XXE001", "php"), ("XXE001", "py"), ("XXE002", "js"),
     ("ZIP001", "go"), ("ZIP001", "js"), ("ZIP001", "php"), ("ZIP001", "py"),
     ("ZIP001", "rb"), ("ZIP001", "cs"),
@@ -12051,12 +12051,15 @@ class TestCache(unittest.TestCase):
         XSS005 was ported to Python (issue #849), and to 75 when
         TLS002 was ported to Rust (issue #841), and to 76 when
         CMP001 was ported to C# (issue #693), and to 77 when
-        XPATH001 was ported to Rust (issue #837); the version-3
+        XPATH001 was ported to Rust (issue #837), and to 79 when
+        XSS005 was ported to Ruby (issue #847; 78 is claimed by the
+        SEC007 PHP port, #875); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 77,
-                         "CACHE_VERSION must be 77 after the XPATH001 Rust port "
+        self.assertEqual(loophalt.CACHE_VERSION, 79,
+                         "CACHE_VERSION must be 79 after the XSS005 Ruby port "
+                         "(issue #847) landed on top of the XPATH001 Rust port "
                          "(issue #837) landed on top of the CMP001 C# port "
                          "(issue #693) landed on top of the TLS002 Rust port "
                          "(issue #841) landed on top of the XSS005 Python port "
@@ -17513,6 +17516,88 @@ class TestXss005Python(unittest.TestCase):
                "def r(u):\n    # Markup(u)\n    return 'ok'\n")
         self.assertEqual(self._scan_py(src), [])
 
+
+
+class TestXss005Ruby(unittest.TestCase):
+    """Issue #847: XSS005 Ruby raw() / html_safe marking user input
+    as safe HTML."""
+
+    def _scan_rb(self, src, suffix=".rb"):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=suffix, mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "XSS005"]
+        finally:
+            os.unlink(path)
+
+    def test_dynamic_raw_and_html_safe_fire_high(self):
+        cases = [
+            "x = params[:bio]\nraw(x)\n",
+            "raw(params[:name])\n",
+            "x = params[:bio]\nraw x\n",
+            "x = params[:q]\ny = x.html_safe\n",
+            "params[:comment].html_safe\n",
+            'y = "<p>#{params[:q]}</p>".html_safe\n',
+            "def show\n"
+            "  @name = params[:name]\n"
+            '  render inline: "<h1><%= raw(@name) %></h1>"\n'
+            "end\n",
+        ]
+        for src in cases:
+            hits = self._scan_rb(src)
+            self.assertEqual(len(hits), 1,
+                             f"expected 1 XSS005 for:\n{src}")
+            self.assertEqual(hits[0].severity, "high")
+
+    def test_literal_escaped_and_sanitized_stay_silent(self):
+        clean = (
+            'raw("<b>hi</b>")\n'
+            '"<b>hi</b>".html_safe\n'
+            'raw("a" + "b")\n'
+            "raw(escape(params[:name]))\n"
+            "escape(params[:name]).html_safe\n"
+            "raw(sanitize(params[:bio]))\n"
+            "sanitize(params[:bio]).html_safe\n"
+            "# raw(params[:x])\n"
+            'example = "raw(params[:x])"\n'
+        )
+        self.assertEqual(self._scan_rb(clean), [])
+
+    def test_erb_dynamic_fires_and_clean_stays_silent(self):
+        vuln = ("<%= raw(params[:name]) %>\n"
+                "<%= params[:name].html_safe %>\n")
+        self.assertEqual(len(self._scan_rb(vuln, ".erb")), 2)
+        clean = ('<%= raw("<b>hi</b>") %>\n'
+                 '<%= raw(sanitize(params[:bio])) %>\n'
+                 "<%= params[:name] %>\n")
+        self.assertEqual(self._scan_rb(clean, ".erb"), [])
+
+    def test_ruby_fixture_lines(self):
+        """Every XSS005-marked line in ruby_vuln.rb fires XSS005, and
+        no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
+        hit_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "XSS005"}
+        with open(os.path.join(FIX, "ruby_vuln.rb"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "# XSS005" in line
+        }
+        self.assertEqual(
+            hit_lines, expected_lines,
+            "ruby_vuln.rb: XSS005 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - hit_lines)}, "
+            f"extra {sorted(hit_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "XSS005"}, {"high"})
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
