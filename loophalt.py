@@ -229,7 +229,10 @@ CACHE_VERSION = 73
 # v74: XSS005 now checks Python files (issue #849), so previously silent
 # Markup() calls wrapping dynamic values are now reported and caches
 # need rescanning.
-CACHE_VERSION = 74
+# v75: CRY005 now checks Rust files (issue #835), so previously silent
+# zero-IV CBC constructions and ECB mode in Rust crypto code are now
+# reported and caches need rescanning.
+CACHE_VERSION = 75
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -12757,10 +12760,108 @@ def _rule_CRY005_go(ctx):
     return findings
 
 
+# Rust: zero IV into CBC, or ECB mode. The `cbc` crate takes the IV as
+# the second constructor argument — `Encryptor` / `Decryptor::new`
+# (or `new_from_slices`, optionally `cbc::`-qualified and with a
+# turbofish), or the `Cbc<A, Bs>` type's `::new`. A zero IV may be
+# inline (`GenericArray::from_slice(&[0u8; 16])`, `&[0; 16]`,
+# `vec![0; 16]`, `[0u8; 16]` — all contain a `[0...; N]` repeat) or
+# held in a variable bound to one of those shapes; the call may span
+# lines, so arguments are collected with _iter_call_args like LDAP001
+# does. A variable later filled from a RNG (`OsRng.fill_bytes(&mut
+# iv)`) stays silent, as does a random IV and any GCM construction.
+# ECB is the `ecb` crate's `Encryptor` / `Decryptor` (or `Ecb<...>`),
+# which takes only a key — a one-argument `Encryptor::new` in a file
+# that uses `ecb` is ECB too.
+_CRY005_RS_ZERO_IV = re.compile(r"\[\s*0(?:u8)?\s*;\s*\d+\s*\]")
+_CRY005_RS_CBC_NEW = (
+    r"(?:cbc::)?(?:(?:Encryptor|Decryptor)(?:::<[^>]*>)?"
+    r"|Cbc\s*(?:::<[^>]*>|<[^>]*>))\s*::\s*(?:new|new_from_slices)")
+_CRY005_RS_ECB = re.compile(
+    r"(?:\becb\s*::\s*(?:Encryptor|Decryptor)\b"
+    r"|\bEcb\s*(?:::<|<))[^;]*::\s*new\b")
+_CRY005_RS_LET = re.compile(
+    r"^\s*let\s+(?:mut\s+)?([A-Za-z_]\w*)\b(?:\s*:[^=]+)?\s*=\s*(.+)$")
+
+
+def _rule_CRY005_rs(ctx):
+    """Rust: zero IV into CBC, or ECB mode (issue #835)."""
+    why = ("ECB encrypts identical plaintext blocks identically (the famous "
+           "ECB penguin), and a zero or fixed IV destroys CBC/GCM "
+           "confidentiality the same way a hardcoded one does.")
+    fix = ("Generate a fresh random IV per message with OsRng "
+           "(rand::rngs::OsRng), or use AES-GCM (aes-gcm crate) which "
+           "handles nonces for you. Never encrypt with ECB mode.")
+    zero_iv_vars = set()
+    filled_vars = set()
+    for line in ctx.lines:
+        code = _code_line(line, "rs")
+        m = _CRY005_RS_LET.match(code)
+        if m and _CRY005_RS_ZERO_IV.search(m.group(2)):
+            zero_iv_vars.add(m.group(1))
+        if "fill" in code:
+            for name in re.findall(r"&mut\s+([A-Za-z_]\w*)", code):
+                filled_vars.add(name)
+    # A zero IV passed through another binding (`let iv2 = iv;`) is
+    # still a zero IV; one propagation pass covers the usual shape.
+    for line in ctx.lines:
+        code = _code_line(line, "rs")
+        m = _CRY005_RS_LET.match(code)
+        if m and m.group(2).strip().rstrip(";").strip() in zero_iv_vars:
+            zero_iv_vars.add(m.group(1))
+    unsafe_iv = zero_iv_vars - filled_vars
+    uses_ecb = any(re.search(r"\becb\b", _code_line(l, "rs"))
+                   for l in ctx.lines)
+    findings = []
+    for i, line in enumerate(ctx.lines, 1):
+        code = _code_line(line, "rs")
+        if _CRY005_RS_ECB.search(code):
+            findings.append(ctx.hit(
+                "CRY005", "medium", "ECB mode or zero/static IV", i,
+                why, fix))
+            continue
+        if not re.search(_CRY005_RS_CBC_NEW + r"\s*\(", code):
+            continue  # no CBC sink on this line, or only in a comment
+        # _iter_call_args yields one arg string per sink call on the
+        # raw line, in order — keep only the ones outside a string
+        # literal, so a sink named in a string stays silent.
+        keep = {k for k, m in enumerate(
+            re.finditer(_CRY005_RS_CBC_NEW + r"\s*\(", line))
+            if not _in_string(line, m.start(), "rs")}
+        for k, args in enumerate(
+                _iter_call_args(ctx.lines, i, _CRY005_RS_CBC_NEW)):
+            if k not in keep:
+                continue
+            parts = _split_top_level_args(args)
+            if len(parts) < 2:
+                # A one-argument Encryptor/Decryptor::new is ECB's
+                # KeyInit shape, not CBC's — but only when the file
+                # actually uses the ecb crate.
+                if len(parts) == 1 and uses_ecb:
+                    findings.append(ctx.hit(
+                        "CRY005", "medium", "ECB mode or zero/static IV",
+                        i, why, fix))
+                continue
+            iv_arg = _strip_strings(parts[1])
+            if _CRY005_RS_ZERO_IV.search(iv_arg):
+                findings.append(ctx.hit(
+                    "CRY005", "medium", "ECB mode or zero/static IV", i,
+                    why, fix))
+                continue
+            names = re.findall(r"\b([A-Za-z_]\w*)\b", iv_arg)
+            if any(n in unsafe_iv for n in names):
+                findings.append(ctx.hit(
+                    "CRY005", "medium", "ECB mode or zero/static IV", i,
+                    why, fix))
+    return findings
+
+
 def rule_CRY005(ctx):
     """ECB mode, or a zero/derived-static IV feeding a cipher."""
     if ctx.lang == "go":
         return _rule_CRY005_go(ctx)
+    if ctx.lang == "rs":
+        return _rule_CRY005_rs(ctx)
     pats = {
         "js": [r"(?i)createCipheriv\s*\(\s*['\"][^'\"]*-ecb['\"]",
                r"createCipheriv\s*\([^;)]*Buffer\.alloc\s*\(",
@@ -17863,7 +17964,7 @@ RULES = [
     ("REDOS002", ("js", "py", "go", "php", "rb"), rule_REDOS002),
     ("JWT002", ("js", "py", "php", "go", "rb", "rs", "cs"), rule_JWT002),
     ("TLS002", ("js", "py", "go", "php", "rb", "cs"), rule_TLS002),
-    ("CRY005", ("js", "py", "php", "go", "cs"), rule_CRY005),
+    ("CRY005", ("js", "py", "php", "go", "cs", "rs"), rule_CRY005),
     ("LOG001", ("js", "py", "go", "php", "rb", "cs"), rule_LOG001),
     ("LOG002", ("js", "py", "go", "php", "rb", "cs"), rule_LOG002),
     ("LDAP001", ("js", "py", "php", "rb", "cs", "rs"), rule_LDAP001),

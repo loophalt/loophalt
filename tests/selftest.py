@@ -377,7 +377,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -444,7 +444,7 @@ PINNED_MATRIX = {
     ("CRY004", "cs"), ("CRY004", "js"), ("CRY004", "php"), ("CRY004", "py"), ("CRY004", "rb"),
     ("CRY004", "rs"),
     ("CRY005", "cs"), ("CRY005", "go"),
-    ("CRY005", "js"), ("CRY005", "php"), ("CRY005", "py"), ("CRY006", "cs"),
+    ("CRY005", "js"), ("CRY005", "php"), ("CRY005", "py"), ("CRY005", "rs"), ("CRY006", "cs"),
     ("CRY006", "go"), ("CRY006", "js"), ("CRY006", "php"), ("CRY006", "py"),
     ("CRY006", "rb"), ("CRY006", "rs"), ("CRY007", "cs"), ("CRY007", "go"), ("CRY007", "js"),
     ("CRY007", "php"), ("CRY007", "py"), ("CRY007", "rs"), ("CSRF001", "go"), ("CSRF001", "js"),
@@ -11951,12 +11951,14 @@ class TestCache(unittest.TestCase):
         DISP001 was ported to Go (issue #716), and to 70 when CSRF001 was ported to Rust (issue #773), and to 71 when
         CORS002 was ported to Rust (issue #782), and to 72
         for concatenation and shell-quoting fixes (issues #724/#725), and to 73 when SEC007 was ported to Ruby (issue #719), and to 74 when
-        XSS005 was ported to Python (issue #849); the version-3
+        XSS005 was ported to Python (issue #849), and to 75 when
+        CRY005 was ported to Rust (issue #835); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 74,
-                         "CACHE_VERSION must be 74 after the XSS005 Python port "
+        self.assertEqual(loophalt.CACHE_VERSION, 75,
+                         "CACHE_VERSION must be 75 after the CRY005 Rust port "
+                         "(issue #835) landed on top of the XSS005 Python port "
                          "(issue #849) landed on top of the SEC007 Ruby port "
                          "(issue #719) landed on top of concatenation fixes "
                          "(issues #724/#725) on top of the CORS002 Rust port "
@@ -13930,6 +13932,111 @@ class TestCry004Rust(unittest.TestCase):
         )
         lines, _ = self._cry004_lines(src)
         self.assertEqual(lines, [])
+
+
+class TestCry005Rust(unittest.TestCase):
+    """Issue #835: CRY005 ported to Rust — a zero IV into CBC, or ECB
+    mode, in Rust crypto code."""
+
+    def _cry005_lines(self, src):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "cipher.rs")
+            with open(path, "w") as fh:
+                fh.write(src)
+            _, findings = scan(path)
+        return sorted(f["line"] for f in findings
+                      if f["rule_id"] == "CRY005"), findings
+
+    def test_issue_snippet_fires(self):
+        # The issue's own snippet: a zero IV held in a variable, then
+        # passed to cbc::Encryptor::new.
+        src = (
+            "use aes::Aes256;\n"
+            "use cbc::{Encryptor, cipher::{KeyIvInit, BlockEncryptMut}};\n"
+            "fn f(key: &[u8; 32]) {\n"
+            "    let iv = GenericArray::from_slice(&[0u8; 16]);\n"
+            "    let enc = Encryptor::<Aes256>::new(&key.into(), iv);\n"
+            "}\n"
+        )
+        lines, _ = self._cry005_lines(src)
+        self.assertEqual(lines, [5])
+
+    def test_zero_iv_shapes_flagged(self):
+        src = (
+            "fn f(key: &[u8; 32]) {\n"
+            "    let _e1 = cbc::Encryptor::<Aes128>::new(key.into(), GenericArray::from_slice(&[0u8; 16]));\n"
+            "    let _e2 = cbc::Encryptor::<Aes128>::new(key.into(), vec![0; 16]);\n"
+            "    let _e3 = Encryptor::new(key.into(), [0u8; 16].into());\n"
+            "    let _e4 = cbc::Decryptor::<Aes128>::new_from_slices(key.as_slice(), &[0; 16]);\n"
+            "    let _e5 = Cbc::<Aes128, U16>::new(&key.into(), &[0u8; 16]);\n"
+            "    let _e6 = cbc::Encryptor::<Aes128>::new(\n"
+            "        key.into(),\n"
+            "        GenericArray::from_slice(&[0u8; 16]),\n"
+            "    );\n"
+            "}\n"
+        )
+        lines, _ = self._cry005_lines(src)
+        self.assertEqual(lines, [2, 3, 4, 5, 6, 7])
+
+    def test_ecb_mode_flagged(self):
+        src = (
+            "use ecb::Encryptor;\n"
+            "fn f(key: &[u8; 16]) {\n"
+            "    let _e1 = ecb::Encryptor::<Aes128>::new(&key.into());\n"
+            "    let _e2 = Ecb::<Aes128, U16>::new(&key.into());\n"
+            "    let _e3 = Encryptor::<Aes128>::new(&key.into());\n"
+            "}\n"
+        )
+        lines, _ = self._cry005_lines(src)
+        self.assertEqual(lines, [3, 4, 5])
+
+    def test_random_and_gcm_stay_clean(self):
+        src = (
+            "use aes_gcm::{Aes256Gcm, KeyInit};\n"
+            "use rand::rngs::OsRng;\n"
+            "fn f(key: &[u8; 32], iv: &[u8; 16], nonce: &[u8; 12]) {\n"
+            "    let mut rng_iv = [0u8; 16];\n"
+            "    OsRng.fill_bytes(&mut rng_iv);\n"
+            "    let _ok1 = cbc::Encryptor::<Aes128>::new(key.into(), &rng_iv);\n"
+            "    let _ok2 = cbc::Encryptor::<Aes128>::new(key.into(), iv);\n"
+            "    let _ok3 = Aes256Gcm::new(key.into());\n"
+            "    let _ok4 = cbc::Encryptor::<Aes128>::new(key.into(), GenericArray::from_slice(b\"1234567890123456\"));\n"
+            "}\n"
+        )
+        lines, _ = self._cry005_lines(src)
+        self.assertEqual(lines, [])
+
+    def test_sink_in_comment_or_string_silent(self):
+        src = (
+            "fn f(key: &[u8; 32]) {\n"
+            "    // let enc = cbc::Encryptor::<Aes128>::new(key.into(), GenericArray::from_slice(&[0u8; 16]));\n"
+            "    let note = \"cbc::Encryptor::<Aes128>::new(key.into(), GenericArray::from_slice(&[0u8; 16]))\";\n"
+            "}\n"
+        )
+        lines, _ = self._cry005_lines(src)
+        self.assertEqual(lines, [])
+
+    def test_rs_cry005_fixture_lines(self):
+        """Issue #835: every CRY005-marked line in rs_vuln.rs fires
+        CRY005, and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        cry_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "CRY005"}
+        with open(os.path.join(FIX, "rs_vuln.rs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if line.rstrip().endswith("// CRY005")
+        }
+        self.assertEqual(
+            cry_lines, expected_lines,
+            "CRY005 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - cry_lines)}, "
+            f"extra {sorted(cry_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "CRY005"}, {"medium"})
 
 
 class TestDbg001Ruby(unittest.TestCase):
