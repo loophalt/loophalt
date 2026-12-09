@@ -377,7 +377,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "TLS002", "XPATH001"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "TLS002", "XPATH001", "CRY005"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -443,7 +443,7 @@ PINNED_MATRIX = {
     ("CRY003", "js"), ("CRY003", "php"), ("CRY003", "py"), ("CRY004", "go"),
     ("CRY004", "cs"), ("CRY004", "js"), ("CRY004", "php"), ("CRY004", "py"), ("CRY004", "rb"),
     ("CRY004", "rs"),
-    ("CRY005", "cs"), ("CRY005", "go"),
+    ("CRY005", "cs"), ("CRY005", "go"), ("CRY005", "rs"),
     ("CRY005", "js"), ("CRY005", "php"), ("CRY005", "py"), ("CRY006", "cs"),
     ("CRY006", "go"), ("CRY006", "js"), ("CRY006", "php"), ("CRY006", "py"),
     ("CRY006", "rb"), ("CRY006", "rs"), ("CRY007", "cs"), ("CRY007", "go"), ("CRY007", "js"),
@@ -12051,12 +12051,14 @@ class TestCache(unittest.TestCase):
         XSS005 was ported to Python (issue #849), and to 75 when
         TLS002 was ported to Rust (issue #841), and to 76 when
         CMP001 was ported to C# (issue #693), and to 77 when
-        XPATH001 was ported to Rust (issue #837); the version-3
+        XPATH001 was ported to Rust (issue #837), and to 80 when
+        CRY005 was ported to Rust (issue #835); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 77,
-                         "CACHE_VERSION must be 77 after the XPATH001 Rust port "
+        self.assertEqual(loophalt.CACHE_VERSION, 80,
+                         "CACHE_VERSION must be 80 after the CRY005 Rust port "
+                         "(issue #835) landed on top of the XPATH001 Rust port "
                          "(issue #837) landed on top of the CMP001 C# port "
                          "(issue #693) landed on top of the TLS002 Rust port "
                          "(issue #841) landed on top of the XSS005 Python port "
@@ -14594,6 +14596,59 @@ class TestCWE(unittest.TestCase):
                          "CBC call above a GCM call must stay CWE-329")
         self.assertEqual(by_line[2], "CWE-323",
                          "GCM call must be CWE-323")
+
+    def test_cry005_rust_zero_iv_ecb(self):
+        """CRY005 (issue #835): Rust zero IV into cbc, or ECB mode.
+
+        A zero IV held in a variable (from_slice over a zero repeat,
+        vec![0; N], or a plain [0u8; N] repeat), inlined into the
+        cbc constructor, or an ecb mode construction fires; a random
+        IV from OsRng, a zero array filled from OsRng before use, and
+        AES-GCM stay silent. An inline zero repeat is also CRY004's
+        case (a fixed array is reported by both rules, as in the
+        Python branches)."""
+        code = (
+            "use aes::Aes128;\n"                                              # 1
+            "use cbc::{Encryptor, Decryptor};\n"                               # 2
+            "use ecb;\n"                                                      # 3
+            "fn enc(key: &GenericArray<u8, U16>) {\n"                         # 4
+            "    let iv = GenericArray::from_slice(&[0u8; 16]);\n"           # 5 CRY005
+            "    let _e1 = cbc::Encryptor::<Aes128>::new(key, iv);\n"         # 6 CRY005
+            "    let _e2 = cbc::Encryptor::<Aes128>::new(key, GenericArray::from_slice(&[0u8; 16]));\n"  # 7 CRY005
+            "    let iv2 = vec![0u8; 16];\n"                                  # 8 CRY005
+            "    let _e3 = cbc::Decryptor::<Aes128>::new_from_slices(key, &iv2);\n"  # 9 CRY005
+            "    let _e4 = ecb::Encryptor::<Aes128>::new(key);\n"             # 10 CRY005
+            "    let _e5 = Ecb::<Aes128, _>::new(key);\n"                     # 11 CRY005
+            "    let mut rng_iv = [0u8; 16];\n"                              # 12 silent
+            "    OsRng.fill_bytes(&mut rng_iv);\n"                           # 13 silent
+            "    let _ok1 = cbc::Encryptor::<Aes128>::new(key, rng_iv.into());\n"  # 14 silent
+            "    let _ok2 = Aes256Gcm::new(key);\n"                           # 15 silent (GCM)
+            "}\n"                                                            # 16
+        )
+        findings = self._scan_source(code, ".rs")
+        by_rule = {}
+        for f in findings:
+            by_rule.setdefault(f["rule_id"], []).append(f["line"])
+        self.assertEqual(sorted(by_rule.get("CRY005", [])),
+                         [5, 6, 7, 8, 9, 10, 11])
+        flagged = {line for lines in by_rule.values() for line in lines}
+        self.assertFalse(flagged & {1, 2, 3, 4, 12, 13, 14, 15, 16},
+                         f"clean lines flagged: {by_rule}")
+        # Fixture lines marked CRY005 must fire on their own line.
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        hits = {f["line"] for f in findings if f["rule_id"] == "CRY005"}
+        with open(os.path.join(FIX, "rs_vuln.rs"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if line.rstrip().endswith("// CRY005")
+        }
+        self.assertEqual(hits, expected_lines,
+                         f"CRY005 fixture lines mismatch: "
+                         f"missing {sorted(expected_lines - hits)}, "
+                         f"extra {sorted(hits - expected_lines)}")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "CRY005"}, {"medium"})
 
     def test_sarif_includes_per_finding_override_cwes(self):
         """Follow-up bot review on PR #112: SARIF must not crash

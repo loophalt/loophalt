@@ -266,3 +266,15 @@ fn xpath_fixed_lookup(doc: &sxd_document::dom::Document, user: &str) {
     let _v5 = sxd_xpath::evaluate_xpath(doc, &reassigned).unwrap();
     let _ = (_v, _v2, _v3, _e, _v4, _v5);
 }
+
+// CRY005 clean (issue #835): a random IV from OsRng and AES-GCM stay
+// silent, as does a zero array filled from OsRng before use.
+fn strong_ciphers_cry005(key: &GenericArray<u8, U16>) {
+    let mut iv = [0u8; 16];
+    OsRng.fill_bytes(&mut iv);
+    let _ok1 = cbc::Encryptor::<Aes128>::new(key, iv.into()); // CRY005-safe: RNG-filled IV
+    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+    let _ok2 = Aes256Gcm::new(key); // CRY005-safe: GCM, no IV reuse
+    let _ = (nonce, _ok1, _ok2);
+}
+}

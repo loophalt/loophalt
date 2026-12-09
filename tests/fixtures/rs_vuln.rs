@@ -341,3 +341,19 @@ fn xpath_user_lookup(doc: &sxd_document::dom::Document, user: &str) {
     let _v4 = sxd_xpath::evaluate_xpath(doc, &built).unwrap(); // XPATH001 (push_str build)
     let _ = (_v, _v2, _v3, _e, _v4);
 }
+
+// CRY005 (issue #835): zero IV and ECB mode in the RustCrypto crates —
+// a zero IV held in a variable, inlined via from_slice, or built with
+// vec!, plus ecb mode constructions. A random IV and GCM stay silent
+// (see rs_clean.rs).
+fn weak_ciphers_cry005(key: &GenericArray<u8, U16>) {
+    let iv = GenericArray::from_slice(&[0u8; 16]); // CRY005
+    let _e1 = cbc::Encryptor::<Aes128>::new(key, iv); // CRY005
+    let _e2 = cbc::Encryptor::<Aes128>::new(key, GenericArray::from_slice(&[0u8; 16])); // CRY005
+    let iv2 = vec![0u8; 16]; // CRY005
+    let _e3 = cbc::Decryptor::<Aes128>::new_from_slices(key, &iv2); // CRY005
+    let _e4 = ecb::Encryptor::<Aes128>::new(key); // CRY005
+    let _e5 = Ecb::<Aes128, _>::new(key); // CRY005
+    let _ = (_e1, _e2, _e3, _e4, _e5);
+}
+}

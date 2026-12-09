@@ -32,6 +32,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   `--fix-dry` suggests the TLS 1.2 pin. Rust fixtures extended and
   covered by selftest; `scan --rules` lists TLS002 with
   `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 75.
+- **CRY005 ported to Rust (fixes #835)** — a zero IV feeding a `cbc`
+  cipher now fires CRY005 (medium, CWE-327): `GenericArray::from_slice(&[0u8; N])`
+  / `vec![0; N]` / `[0u8; N]` held in a variable and passed to
+  `Encryptor` / `Decryptor::new` / `new_from_slices`, or inlined into
+  the constructor call, as does `ecb` mode (`ecb::Encryptor` /
+  `Ecb::<...>::new`). A random IV from `OsRng`, a zero array filled
+  from `OsRng` before use, and AES-GCM stay silent. Rust fixtures
+  extended and covered by selftest; `scan --rules` lists CRY005 with
+  `js,py,php,go,cs,rs`; `CACHE_VERSION` 80.
 
 - **XSS005 ported to Python (fixes #849)** — `Markup(tainted)` /
   `markupsafe.Markup(...)` / `jinja2.Markup(...)` / `flask.Markup(...)`

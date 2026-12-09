@@ -242,6 +242,10 @@ CACHE_VERSION = 76
 # sxd-xpath evaluate_xpath / Factory builds over user-built expressions
 # are now reported and caches need rescanning.
 CACHE_VERSION = 77
+# v80: CRY005 now checks Rust files (issue #835), so previously silent
+# zero-IV cbc constructions and ecb mode use are now reported and
+# caches need rescanning.
+CACHE_VERSION = 80
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -12775,10 +12779,84 @@ def _rule_CRY005_go(ctx):
     return findings
 
 
+# Rust zero-IV shapes: a zero array assigned to a variable (from_slice
+# over a zero repeat, vec![0; N], or a plain [0u8; N] repeat), later
+# filled from OsRng, and the cbc call sites that consume an IV.
+_CRY005_RS_ZERO_IV_ASSIGN = re.compile(
+    r"^\s*let\s+(?:mut\s+)?([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*"
+    r"(?:GenericArray::from_slice\s*\(\s*&\[0u8?\s*;\s*\d+\s*\]"
+    r"|vec!\s*\[\s*0u8?\s*;\s*\d+\s*\]"
+    r"|\[\s*0u8?\s*;\s*\d+\s*\])")
+_CRY005_RS_RAND_FILL = re.compile(
+    r"(?:OsRng|rand::thread_rng\(\)|thread_rng\(\))"
+    r"\s*\.fill(?:_bytes)?\s*\(\s*&mut\s+([A-Za-z_]\w*)")
+_CRY005_RS_ECB = re.compile(
+    r"(?:\becb::(?:Encryptor|Decryptor)\b|\bEcb\b)"
+    r"(?:::<[^>]*>)?::new(?:_from_slices)?\s*\(")
+_CRY005_RS_CBC_CALL = re.compile(
+    r"(?:cbc::)?(?:Encryptor|Decryptor|Cbc)"
+    r"(?:::<[^>]*>)?::new(?:_from_slices)?\s*\(")
+_CRY005_RS_INLINE_ZERO_IV = re.compile(
+    r"GenericArray::from_slice\s*\(\s*&\[0u8?\s*;\s*\d+\s*\]"
+    r"|&\[0u8?\s*;\s*\d+\s*\]"
+    r"|vec!\s*\[\s*0u8?\s*;\s*\d+\s*\]")
+_CRY005_RS_IV_ARG = re.compile(
+    r"(?:cbc::)?(?:Encryptor|Decryptor|Cbc)"
+    r"(?:::<[^>]*>)?::new(?:_from_slices)?\s*\([^,]+,\s*&?([A-Za-z_]\w*)")
+
+
+def _rule_CRY005_rs(ctx):
+    """Rust: zero IV into cbc, or ECB mode (ecb crate)."""
+    why = ("ECB encrypts identical plaintext blocks identically (the famous "
+           "ECB penguin), and a zero or fixed IV destroys CBC/GCM "
+           "confidentiality the same way a hardcoded one does.")
+    fix = ("Generate a fresh random IV per message with OsRng "
+           "(rand::rngs::OsRng), or use AES-GCM (aes_gcm crate) which "
+           "handles nonces for you. Never encrypt with ECB.")
+    zero_iv_vars = set()
+    filled_vars = set()
+    for line in ctx.lines:
+        m = _CRY005_RS_ZERO_IV_ASSIGN.search(line)
+        if m:
+            zero_iv_vars.add(m.group(1))
+        m = _CRY005_RS_RAND_FILL.search(line)
+        if m:
+            filled_vars.add(m.group(1))
+    unsafe_iv = zero_iv_vars - filled_vars
+    findings = []
+    for i, line in enumerate(ctx.lines, 1):
+        if _CRY005_RS_ECB.search(line):
+            findings.append(ctx.hit(
+                "CRY005", "medium", "ECB mode or zero/static IV", i, why, fix))
+            continue
+        m = _CRY005_RS_ZERO_IV_ASSIGN.search(line)
+        if m and m.group(1) in unsafe_iv:
+            findings.append(ctx.hit(
+                "CRY005", "medium", "ECB mode or zero/static IV", i, why, fix))
+            continue
+        if not _CRY005_RS_CBC_CALL.search(line):
+            continue
+        # The call may span lines; check this line and the next.
+        window = line
+        if i < len(ctx.lines):
+            window += "\n" + ctx.lines[i]
+        if _CRY005_RS_INLINE_ZERO_IV.search(window):
+            findings.append(ctx.hit(
+                "CRY005", "medium", "ECB mode or zero/static IV", i, why, fix))
+            continue
+        m = _CRY005_RS_IV_ARG.search(window)
+        if m and m.group(1) in unsafe_iv:
+            findings.append(ctx.hit(
+                "CRY005", "medium", "ECB mode or zero/static IV", i, why, fix))
+    return findings
+
+
 def rule_CRY005(ctx):
     """ECB mode, or a zero/derived-static IV feeding a cipher."""
     if ctx.lang == "go":
         return _rule_CRY005_go(ctx)
+    if ctx.lang == "rs":
+        return _rule_CRY005_rs(ctx)
     pats = {
         "js": [r"(?i)createCipheriv\s*\(\s*['\"][^'\"]*-ecb['\"]",
                r"createCipheriv\s*\([^;)]*Buffer\.alloc\s*\(",
@@ -18156,7 +18234,7 @@ RULES = [
     ("REDOS002", ("js", "py", "go", "php", "rb"), rule_REDOS002),
     ("JWT002", ("js", "py", "php", "go", "rb", "rs", "cs"), rule_JWT002),
     ("TLS002", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_TLS002),
-    ("CRY005", ("js", "py", "php", "go", "cs"), rule_CRY005),
+    ("CRY005", ("js", "py", "php", "go", "cs", "rs"), rule_CRY005),
     ("LOG001", ("js", "py", "go", "php", "rb", "cs"), rule_LOG001),
     ("LOG002", ("js", "py", "go", "php", "rb", "cs"), rule_LOG002),
     ("LDAP001", ("js", "py", "php", "rb", "cs", "rs"), rule_LDAP001),
