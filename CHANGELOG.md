@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **XSS005 ported to Ruby (fixes #847)** — `raw(tainted)` /
+  `tainted.html_safe` in `.rb` and ERB templates (including ERB
+  inside a `render inline:` string) now fire XSS005 (high, CWE-79)
+  when the value is dynamic. A literal string marked safe, a value
+  escaped first (`escape(...)`), a value sanitized first
+  (`sanitize(...)`), and a sink named only in a comment or a plain
+  string stay silent. Ruby fixtures extended and covered by
+  selftest; `scan --rules` lists XSS005 with `js,go,py,rb`;
+  `CACHE_VERSION` 76.
+
+
 - **TLS002 ported to Rust (fixes #841)** — openssl
   `set_min_proto_version(Some(SslVersion::TLS1_0 | TLS1_1))` and
   `set_max_proto_version(...)` with the same versions now fire TLS002

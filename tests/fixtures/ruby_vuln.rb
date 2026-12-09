@@ -303,17 +303,17 @@ results = doc.xpath( # XPATH001 (multi-line call)
 
 # Rails output escaping bypassed with raw() / html_safe (XSS007).
 bio = params[:bio] # tainted
-raw(params[:name]) # XSS007 (direct source)
-raw(bio) # XSS007 (tainted var)
-raw("Hello " + params[:name]) # XSS007 (concatenation)
-raw("Hello #{params[:name]}") # XSS007 (interpolation)
-params[:name].html_safe # XSS007 (direct source)
-bio.html_safe # XSS007 (tainted var)
-"Hello #{params[:name]}".html_safe # XSS007 (interpolation)
+raw(params[:name]) # XSS007 (direct source) # XSS005
+raw(bio) # XSS007 (tainted var) # XSS005
+raw("Hello " + params[:name]) # XSS007 (concatenation) # XSS005
+raw("Hello #{params[:name]}") # XSS007 (interpolation) # XSS005
+params[:name].html_safe # XSS007 (direct source) # XSS005
+bio.html_safe # XSS007 (tainted var) # XSS005
+"Hello #{params[:name]}".html_safe # XSS007 (interpolation) # XSS005
 # --- Issue #372: positive fixtures for rules that never fired on any fixture ---
 # Rails output escaping bypassed (XSS007).
-render html: user.bio.html_safe # XSS007
-raw_bio = raw(user.bio) # XSS007
+render html: user.bio.html_safe # XSS007 # XSS005
+raw_bio = raw(user.bio) # XSS007 # XSS005
 
 # --- Issue #296: UPL001 ported to Ruby ---
 # Upload saved with no type check (UPL001).
@@ -440,3 +440,10 @@ RestClient.get(
   "https://api.example.com/data?password=<redacted>") # SEC007 (URL on next line)
 @sec007_url = "https://api.example.com/data?token=#{params[:token]}"
 Net::HTTP.get(URI(@sec007_url)) # SEC007 (instance-variable URL)
+
+# Rails escaping bypass via raw() / html_safe on user input (XSS005 port).
+xss005_bio = params[:bio] # tainted
+raw(xss005_bio) # XSS005 (tainted var) # XSS007
+raw(params[:name]) # XSS005 (direct source) # XSS007
+params[:comment].html_safe # XSS005 (direct source) # XSS007
+"<p>#{params[:name]}</p>".html_safe # XSS005 (interpolation) # XSS007
