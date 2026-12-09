@@ -89,6 +89,14 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/; // REDOS001-safe
 
 console.log('server started'); // LOG001-safe: no sensitive values
 
+// Issue #572: LOG002-safe log shapes — %-args and sanitised.
+function logLoginSafe(req) {
+  const loginName = req.query.username; // tainted
+  console.log('Login attempt for user: %s', loginName); // LOG002-safe: %-args
+  const loginSafe = loginName.replace(/\n/g, '');
+  console.log('Login attempt for user: ' + loginSafe); // LOG002-safe: sanitised
+}
+
 // Static code construction — plain literals, must NOT flag (EVAL002/XSS002-safe)
 const staticFn = new Function('return 1 + 1');
 document.write('<p>hello</p>');
@@ -121,9 +129,9 @@ koaApp.use(async (ctx) => {
   // variable fires SSRF001 only when the variable is tainted, so these
   // two lines are the regression guard for the boundary fix)
   const lookalike = ctx.query$custom;
-  const res1 = await fetch(lookalike); // NOT a source: $ continues the name
+  const res1 = await fetch(lookalike, { signal: AbortSignal.timeout(5000) }); // NOT a source: $ continues the name
   const mine = myctx.query.id;
-  const res2 = await fetch(mine); // NOT a source: myctx is not ctx
+  const res2 = await fetch(mine, { signal: AbortSignal.timeout(5000) }); // NOT a source: myctx is not ctx
   const header = ctx.get("x-safe");
   document.getElementById('safe').textContent = header; // textContent: safe
 });
@@ -149,8 +157,8 @@ function parseOrThrow(raw) {
     throw new Error("bad input: " + e.message); // safe: rethrown
   }
 }
-fetch("/api/sync").catch((err) => console.error(err)); // safe: logged
-fetch("/api/ping").catch(reportError); // safe: handled by a function
+fetch("/api/sync", { signal: AbortSignal.timeout(5000) }).catch((err) => console.error(err)); // safe: logged
+fetch("/api/ping", { signal: AbortSignal.timeout(5000) }).catch(reportError); // safe: handled by a function
 
 // PR #315 review: a string built in one function must not taint a
 // same-named constant query in another function (SQLI001 stays silent).
@@ -171,9 +179,9 @@ const cfgDyn = import('./config.js'); // EVAL008-safe: literal module name
 
 // --- Issue #571: SEC007 safe counterparts (must stay silent) ---
 const authHeaders = { Authorization: "Bearer " + authToken };
-fetch("https://api.example.com/v1/items", { headers: authHeaders }); // SEC007-safe: credential in header, not URL
-fetch("https://api.example.com/v1/items?page=2"); // SEC007-safe: non-sensitive query param
-fetch("https://api.example.com/v1/items", { method: "POST", body: JSON.stringify({ password: pw }) }); // SEC007-safe: credential in POST body
+fetch("https://api.example.com/v1/items", { headers: authHeaders, signal: AbortSignal.timeout(5000) }); // SEC007-safe: credential in header, not URL
+fetch("https://api.example.com/v1/items?page=2", { signal: AbortSignal.timeout(5000) }); // SEC007-safe: non-sensitive query param
+fetch("https://api.example.com/v1/items", { method: "POST", body: JSON.stringify({ password: pw }), signal: AbortSignal.timeout(5000) }); // SEC007-safe: credential in POST body
 // --- Issue #222: sanitized values stay clean ---
 app.get('/safe-derived', (req, res) => {
   const u = req.query.f;
@@ -181,3 +189,8 @@ app.get('/safe-derived', (req, res) => {
   fs.readFile(p); // clean: sanitize() may validate
   res.send('ok');
 });
+// --- Issue #302: fetch/axios calls WITH a timeout stay silent ---
+const axios = require('axios');
+fetch("/api/health", { signal: AbortSignal.timeout(5000) }); // safe: timeout signal set
+axios.get("/api/health", { timeout: 5000 }); // safe: timeout set
+axios.post("/api/health", { item: "x" }, { timeout: 5000 }); // safe: timeout set

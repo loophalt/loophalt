@@ -1,0 +1,15 @@
+import os, sys, shlex, requests
+user = sys.argv[1]
+safe = shlex.quote(user)
+os.system("ls " + user + " -l")
+os.system("ls " + user)
+os.system(user + " -l")
+os.system("ls " + safe + user)
+open("/tmp/" + user + ".txt").read()
+open("/tmp/" + user).read()
+open(user + ".txt").read()
+requests.get("http://internal/" + user + "/data")
+requests.get("http://internal/" + user)
+requests.get(user + "/data")
+open("/tmp/" + safe + ".txt").read()
+requests.get("http://internal/" + safe + "/data")

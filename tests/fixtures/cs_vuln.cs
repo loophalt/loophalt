@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.DirectoryServices;
 using System.IdentityModel.Tokens.Jwt;
 using System.IO;
+using System.IO.Compression;
 using Microsoft.IdentityModel.Tokens;
 using System.Net;
 using System.Net.Http;
@@ -67,6 +68,12 @@ public class Vulnerable
         handler.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator; // TLS005
         handler.ServerCertificateCustomValidationCallback = (sender, cert, chain, errors) => errors == SslPolicyErrors.None; // safe: validates
 
+        // TLS002 (issue #701): pinning TLS 1.0/1.1 in .NET
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls11; // TLS002
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls | SecurityProtocolType.Tls11; // TLS002
+        var tlsOptions = new SslClientAuthenticationOptions { EnabledSslProtocols = SslProtocols.Tls }; // TLS002
+        handler.SslProtocols = SslProtocols.Tls10; // TLS002
+
         var token = Request.Headers["Authorization"]; // tainted
         var jwtHandler = new JwtSecurityTokenHandler();
         var jwt = new JwtSecurityToken(token); // JWT001 (parse-only, no verification)
@@ -82,7 +89,6 @@ public class Vulnerable
         var des = DES.Create(); // CRY003
         var tripleDes = TripleDES.Create(); // CRY003
         var sha = SHA256.Create().ComputeHash(Encoding.UTF8.GetBytes("static-pepper")); // safe: SHA-256 of a static string, not a password
-
         // NOSQL001 (issue #473): MongoDB.Driver queries built from user input
         var client = new MongoClient("mongodb://localhost");
         var users = client.GetDatabase("app").GetCollection<User>("users");
@@ -91,6 +97,11 @@ public class Vulnerable
         // LOG001 (issue #590): ILogger / Serilog calls writing secrets to logs
         _logger.LogInformation("User login with password {Password}", password); // LOG001
         Log.Warning("Auth token {Token} rejected", token); // LOG001 (Serilog)
+        // LOG002 (issue #703): user input built into the log message
+        var logUser = Request.Query["username"]; // tainted
+        _logger.LogInformation($"User login: {logUser}"); // LOG002 (interpolated)
+        _logger.LogWarning("User login: " + logUser); // LOG002 (concatenated)
+        Log.Information($"Login failed for {logUser}"); // LOG002 (Serilog interpolated)
         var safeUser = users.Find(Builders<User>.Filter.Eq(u => u.Id, "507f1f77bcf86cd799439011")).FirstOrDefault(); // safe: literal filter
         // LDAP injection (issue #569): DirectorySearcher filter built from user input
         var ldapUid = Request.Query["uid"]; // tainted
@@ -101,6 +112,17 @@ public class Vulnerable
         var privateKey = "-----BEGIN PRIVATE KEY-----"; // SEC003
         var awsAccessKey = "AKIAIOSFODNN7EXAMPLE"; // SEC004
         var apiToken = "Zx9kQ2mV7pL4tR8wB3nF6yH1cJ5dG0sA"; // SEC005
+
+        var uploadPath = Request.Query["archive"]; // tainted
+        var destDir = "/tmp/unpacked";
+        ZipFile.ExtractToDirectory(uploadPath, destDir); // ZIP001
+        using (var archive = ZipFile.OpenRead(uploadPath))
+        {
+            foreach (var entry in archive.Entries)
+            {
+                entry.ExtractToFile(Path.Combine(destDir, entry.FullName)); // ZIP001
+            }
+        }
     }
 
     // SSRF001 (issue #476): HttpClient calls with a user-controlled URL
@@ -194,6 +216,14 @@ public void WeakAes()
     aes.Mode = CipherMode.ECB;
     aes.IV = new byte[16];
 }
+// CRY004: fixed IV bytes assigned to a symmetric cipher
+public void FixedIv()
+{
+    using var aes = Aes.Create();
+    aes.IV = Encoding.UTF8.GetBytes("0123456789abcdef"); // CRY004
+    aes.IV = Convert.FromBase64String("AAECAwQFBgcICQoLDA0ODw=="); // CRY004
+    aes.IV = new byte[16] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 }; // CRY004
+}
 // SQLI006 (issue #481): EF Core's raw-SQL escape hatch with interpolation
 public List<User> WeakEfCore(AppDbContext db, string name)
 {
@@ -230,6 +260,9 @@ public class BindAllInterfaces
         builder.WebHost.ConfigureKestrel(o => o.Listen(IPAddress.Any, 5000)); // BIND001
         var listener = new TcpListener(IPAddress.Any, 8080); // BIND001
         var endpoint = new IPEndPoint(IPAddress.Any, 8080); // BIND001
+        var listenerParse = new TcpListener(IPAddress.Parse("0.0.0.0"), 8080); // BIND001 (issue #770)
+        var endpointIpv6 = new IPEndPoint(IPAddress.IPv6Any, 8080); // BIND001 (issue #770)
+        builder.WebHost.ConfigureKestrel(o => o.Listen(IPAddress.IPv6Any, 5000)); // BIND001 (issue #770)
     }
 }
 
@@ -261,4 +294,30 @@ public XmlDocument ParseUnsafeXml(string userXml)
     var doc = new XmlDocument();
     doc.LoadXml(userXml); // XXE001
     return doc;
+}
+
+// --- Issue #785: CLEAR001 cleartext FTP via FtpWebRequest ---
+public void DownloadFtpFile()
+{
+    var ftpRequest = (FtpWebRequest)WebRequest.Create("ftp://example.com/file.txt"); // CLEAR001
+    ftpRequest.Method = WebRequestMethods.Ftp.DownloadFile;
+    var ftpRequest2 = FtpWebRequest.Create(new Uri("ftp://example.com/file.txt")); // CLEAR001
+    var ftpRequest3 = WebRequest.Create("ftp://example.com/file.txt"); // CLEAR001
+}
+
+// --- Issue #783: DBG001 developer exception page wired unconditionally ---
+public void ConfigureDebugPage(WebApplication app)
+{
+    app.UseDeveloperExceptionPage(); // DBG001
+}
+
+// --- Issue #777: CRLF001 user input written into response headers (C#) ---
+public void SetUserHeader(HttpRequest Request, HttpResponse Response)
+{
+    var headerUser = Request.Query["name"]; // tainted
+    Response.Headers.Add("X-User", headerUser); // CRLF001
+    Response.Headers.Add("X-User", $"Hello {headerUser}"); // CRLF001 (interpolated)
+    Response.Headers.Add("X-User", "Hello " + headerUser); // CRLF001 (concatenated)
+    Response.Headers["X-User"] = headerUser; // CRLF001 (indexer)
+    Response.Headers.Append("X-User", Request.Query["name"]); // CRLF001 (direct source)
 }

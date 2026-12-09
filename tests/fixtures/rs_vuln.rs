@@ -185,3 +185,135 @@ fn hash_password_weak(password: &str) -> String {
 fn hash_password_low_cost(password: &str) -> String {
     bcrypt::hash(password, 8).unwrap() // CRY007
 }
+
+// SSTI001 (issue #706): user input rendered AS a template (Tera / Handlebars).
+fn render_user_template() {
+    use tera::Tera;
+    use handlebars::Handlebars;
+    let tpl = std::env::args().nth(13).unwrap(); // tainted
+    let context = Context::new();
+    let data = serde_json::json!({});
+    let mut tera = Tera::default();
+    let _a = Tera::one_off(&tpl, &context, true).unwrap(); // SSTI001 (tainted var)
+    let _b = tera.render_str(&tpl, &context).unwrap(); // SSTI001 (tainted var)
+    let hb = Handlebars::new();
+    let _c = hb.render_template(&tpl, &data).unwrap(); // SSTI001 (tainted var)
+    let _d = Handlebars::render_template(&tpl, &data).unwrap(); // SSTI001 (tainted var)
+    let _e = Tera::one_off(&format!("Hello {}", tpl), &context, true).unwrap(); // SSTI001 (format!)
+    let built = format!("Hello {}", tpl); // formatted
+    let _f = tera.render_str(&built, &context).unwrap(); // SSTI001 (formatted var)
+    let _g = Tera::one_off(built.as_str(), &context, true).unwrap(); // SSTI001 (as_str view of formatted var)
+    let _h = Tera::one_off(&std::env::args().nth(14).unwrap(), &context, true).unwrap(); // SSTI001 (direct source)
+    let _i = tera.render_str(&(tpl.to_string() + "!"), &context).unwrap(); // SSTI001 (concat)
+    let _j = tera.render_str( // SSTI001 (multiline call)
+        &tpl,
+        &context,
+    ).unwrap();
+}
+
+// TLS003 (issue #702): certificate verification disabled (openssl / rustls).
+fn insecure_tls() {
+    let mut builder = SslConnector::builder(SslMethod::tls()).unwrap();
+    builder.set_verify(SslVerifyMode::NONE); // TLS003
+    let _ctx = builder.build();
+}
+
+struct AcceptAllVerifier;
+
+impl ServerCertVerifier for AcceptAllVerifier {
+    fn verify_server_cert(&self, _end_entity: &CertificateDer<'_>, _intermediates: &[CertificateDer<'_>], _server_name: &ServerName<'_>, _ocsp_response: &[u8], _now: UnixTime) -> Result<ServerCertVerified, rustls::Error> { // TLS003 (accept-all body)
+        Ok(ServerCertVerified::assertion())
+    }
+}
+
+// SSH001 (issue #784): ssh2 handshake with no host-key verification.
+fn connect_unverified() {
+    let tcp = std::net::TcpStream::connect("example.com:22").unwrap();
+    let mut sess = ssh2::Session::new().unwrap();
+    sess.handshake(&tcp).unwrap(); // SSH001
+    let mut channel = sess.channel_session().unwrap();
+    channel.exec("id").unwrap();
+}
+
+// CRY004 (issue #698): hardcoded IV in cbc::Encryptor / Decryptor.
+fn fixed_iv_cbc(key: &GenericArray<u8, U16>) {
+    let _e1 = cbc::Encryptor::new(key, GenericArray::from_slice(b"1234567890123456")); // CRY004
+    let _e2 = cbc::Decryptor::new(key, b"1234567890123456".into()); // CRY004
+    let _e3 = Encryptor::new(key, [0u8; 16].into()); // CRY004
+    let _e4 = cbc::Encryptor::new_from_slices(key, b"1234567890123456"); // CRY004
+    let _e5 = Encryptor::new(key, [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8].into()); // CRY004
+}
+
+// LDAP injection (issue #707): ldap3 filter built from user input — the
+// issue's format! case (multi-line call) and a filter held in a
+// variable, resolved via its `let` binding, via search_ext.
+async fn ldap_lookup(conn: &mut LdapConn) {
+    let username = std::env::args().nth(1).unwrap();
+    let (rs, _res) = conn.search("dc=example,dc=com", Scope::Subtree, // LDAP001
+        &format!("(uid={})", username), vec!["cn"]).await.unwrap();
+    let filter = format!("(uid={})", username);
+    let (_rs2, _res2) = conn.search_ext("dc=example,dc=com", Scope::Subtree, // LDAP001
+        &filter, vec!["cn"]).await.unwrap();
+    let _ = (rs, _res, _rs2, _res2);
+}
+
+// AUTH001 (issue #775): axum / actix-web routes under /admin with no
+// auth middleware fire — the issue's Router::route case, a chained
+// .route, a nested router mounted under /admin, an actix scope and a
+// web::resource. A multi-line chain fires on its unprotected route
+// only; a trailing comment naming auth is not middleware.
+fn auth001_routes() {
+    let _app = Router::new().route("/admin/users", get(list_users)); // AUTH001
+    let _app2 = Router::new()
+        .route("/admin/users", get(list_users)) // AUTH001
+        .route("/admin/audit", get(audit).layer(AuthLayer));
+    let admin_routes = Router::new().route("/users", get(list_users)); // AUTH001
+    let _nested = Router::new().nest("/admin", admin_routes);
+    let _actix = web::scope("/admin").route("/users", web::get().to(list_users)); // AUTH001
+    let _res = web::resource("/admin/reports").route(web::get().to(list_users)); // AUTH001
+    let _logs = Router::new().route("/admin/logs", get(list_users)); // AUTH001
+    let _static = Router::route("/admin/users", get(list_users)); // AUTH001
+    let _ = (_app, _app2, _nested, _actix, _res, _logs, _static);
+}
+
+// State-changing axum / actix-web routes with no token defence
+// (issue #773): a POST route, a PUT route, a bare-handler route and
+// an actix web::post route — the rule fires once, at the first
+// registration. A multi-line route whose arguments span lines fires
+// on its opening line.
+async fn submit_form() {}
+async fn update_form() {}
+async fn remove_form() {}
+fn state_changing_routes() {
+    let _app = Router::new().route("/submit", post(submit_form));
+    let _app2 = Router::new().route("/update", put(update_form));
+    let _app3 = Router::new().route("/remove", delete(remove_form));
+    let _app4 = Router::new().route("/legacy", submit_form);
+    let _actix_submit = App::new().route("/submit", web::post().to(submit_form));
+    let _multi = Router::new().route(
+        "/multi",
+        post(submit_form),
+    );
+    let _ = (_app, _app2, _app3, _app4, _actix_submit, _multi);
+}
+
+// Issue #782: CORS002 ported to Rust — tower-http layer reflects any
+// Origin, and a permissive layer / credentials combined with a
+// wildcard origin.
+fn cors_reflect_any_origin() {
+    let _cors = CorsLayer::new().allow_origin(Any); // CORS002
+}
+
+fn cors_permissive_layer() {
+    let _cors = CorsLayer::permissive(); // CORS002
+}
+
+fn cors_mirror_origin() {
+    let _cors = CorsLayer::new().allow_origin(AllowOrigin::mirror()); // CORS002
+}
+
+fn cors_credentials_wildcard() {
+    let _cors = CorsLayer::new()
+        .allow_origin(Any) // CORS002
+        .allow_credentials(true); // CORS002
+}

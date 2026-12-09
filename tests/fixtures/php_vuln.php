@@ -71,6 +71,11 @@ curl_setopt($ch, CURLOPT_SSLVERSION, 'TLSv1.0'); // TLS002
 $password = $_POST['password'];
 error_log("login attempt: " . $password); // LOG001
 
+// Issue #572: LOG002 log injection via unsanitised user input.
+$username = $_POST['username']; // tainted
+error_log("Login attempt for user: " . $username); // LOG002 (concatenation)
+error_log("Login attempt for user: $username"); // LOG002 (interpolation)
+
 $username = $_GET['username'];
 error_log("Login attempt for user: " . $username); // LOG002
 

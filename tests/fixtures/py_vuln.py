@@ -146,6 +146,13 @@ def log_attempt(token):
     app.logger.info("login token: " + token)  # LOG001
 
 
+# --- Issue #572: LOG002 log injection via unsanitised user input ---
+def log_login_attempt(request):
+    username = request.form["username"]  # tainted
+    logging.info("Login attempt for user: " + username)  # LOG002 (concatenation)
+    logging.info(f"Login attempt for user: {username}")  # LOG002 (f-string)
+
+
 def log_user_input(request):
     username = request.form["username"]  # tainted
     app.logger.info("Login attempt for user: " + username)  # LOG002
@@ -419,3 +426,57 @@ req_args = request.args
 aliased = req_args.get("x")
 open(aliased)  # PATH001
 
+
+# --- Issue #723: LIB001 — native library loaded from a user-controlled path ---
+import ctypes
+
+ctypes.CDLL(request.args.get("lib"))  # LIB001
+user_lib = request.form["lib"]  # tainted
+ctypes.cdll.LoadLibrary(user_lib)  # LIB001
+# --- Issue #359: DISP001 ported to Python (getattr / setattr on user input) ---
+import operator
+
+
+@app.route('/dispatch')
+def dispatch(request):
+    method = request.args.get("method")  # tainted
+    result = getattr(obj, method)()  # DISP001 (tainted var)
+    return result
+
+
+@app.route('/set-attr')
+def set_attr(request):
+    setattr(obj, request.args.get("attr"), value)  # DISP001 (direct source)
+    return "ok"
+
+
+def dispatch_dynamic(request):
+    method = request.args.get("method")  # tainted
+    result = getattr(obj, "run_" + method)()  # DISP001 (concatenated)
+    fn = getattr(obj, f"do_{method}")  # DISP001 (interpolated)
+    return result, fn
+
+
+def dispatch_dunder(request):
+    method = request.args.get("method")  # tainted
+    obj.__getattribute__(method)  # DISP001
+    obj.__setattr__(method, 1)  # DISP001
+    get = operator.attrgetter(method)  # DISP001
+    return get
+
+
+def render_markup_formatted(user_input):
+    return Markup("<b>{}</b>").format(user_input)  # XSS005 (formatted user data)
+
+
+def render_markup_concat(request):
+    name = request.args.get("name")  # tainted
+    return Markup("<h1>" + name + "</h1>")  # XSS005 (dynamic concatenation)
+
+
+def render_markup_fstring(request):
+    return Markup(f"<p>{request.args.get('q')}</p>")  # XSS005 (f-string)
+
+
+def render_markup_direct(user_input):
+    return markupsafe.Markup(user_input)  # XSS005 (tainted argument)

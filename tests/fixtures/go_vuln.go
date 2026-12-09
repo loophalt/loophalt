@@ -14,6 +14,7 @@ import (
 	"crypto/sha512"
 	"crypto/tls"
 	"database/sql"
+	"encoding/json"
 	_ "expvar"
 	"fmt"
 	"html/template"
@@ -26,6 +27,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"plugin"
+	"reflect"
 	"regexp"
 	texttemplate "text/template"
 
@@ -133,6 +136,12 @@ func searchUsers(w http.ResponseWriter, r *http.Request) {
 
 func logToken(token string) {
 	log.Printf("user token: %s", token) // LOG001
+}
+
+// Issue #572: LOG002 log injection via unsanitised user input.
+func logLogin(w http.ResponseWriter, r *http.Request) {
+	username := r.FormValue("username") // tainted
+	log.Println("Login attempt for user: " + username) // LOG002
 }
 
 func logUserInput(r *http.Request) {
@@ -421,4 +430,80 @@ func sec007Go(key string) {
 	req2, _ := http.NewRequest("GET", "https://api.example.com/data", nil)
 	req2.URL.RawQuery = "api_key=" + key
 	client.Do(req2) // SEC007 (RawQuery assigned after construction)
+
+// --- Issue #714: MASS001 Go port — request body bound into a DB model ---
+var gormDB *gorm.DB
+
+func massGoCreateUser(c *gin.Context) {
+	var user User
+	if err := c.ShouldBindJSON(&user); err != nil { // MASS001: body into model
+		return
+	}
+	gormDB.Create(&user) // GORM save: the bound model is persisted
+}
+
+func massGoBindAccount(c *gin.Context) {
+	var account Account
+	c.Bind(&account) // MASS001
+	gormDB.Save(&account)
+}
+
+func massGoShouldBind(c *gin.Context) {
+	var profile Profile
+	c.ShouldBind(&profile) // MASS001
+	gormDB.Save(&profile)
+}
+
+func massGoDecode(r *http.Request) {
+	var user User
+	if err := json.NewDecoder(r.Body).Decode(&user); err != nil { // MASS001
+		return
+	}
+	gormDB.Create(&user)
+}
+
+func massGoDecoderVar(r *http.Request) {
+	dec := json.NewDecoder(r.Body)
+	var user User
+	dec.Decode(&user) // MASS001
+	gormDB.Save(&user)
+}
+
+func massGoUnmarshal(r *http.Request) {
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	var user User
+	json.Unmarshal(body, &user) // MASS001
+	gormDB.Create(&user)
+}
+// --- Issue #722: PLG001 — native plugin loaded from a user-controlled path ---
+func loadPluginFromArgs() {
+	name := os.Args[1]
+	p, err := plugin.Open(name) // PLG001
+	if err != nil {
+		return
+	}
+	_ = p
+}
+
+func loadPluginConcat() {
+	p, _ := plugin.Open("/opt/plugins/" + os.Args[2]) // PLG001
+	_ = p
+}
+
+// --- Issue #716: DISP001 Go port — reflect MethodByName on user input ---
+type dispSvc struct{}
+
+func (dispSvc) Save()   {}
+func (dispSvc) Delete() {}
+
+func dispHandler(w http.ResponseWriter, r *http.Request) {
+	action := r.FormValue("action")
+	v := reflect.ValueOf(dispSvc{})
+	v.MethodByName(action).Call(nil)                  // DISP001
+	v.MethodByName(r.FormValue("op")).Call(nil)       // DISP001
+	v.MethodByName("Do" + action).Call(nil)           // DISP001
+	name := fmt.Sprintf("Run%s", action)
+	v.MethodByName(name).Call(nil)                    // DISP001
+	m, _ := reflect.TypeOf(dispSvc{}).MethodByName(action) // DISP001
+	_ = m
 }
