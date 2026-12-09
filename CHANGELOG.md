@@ -6,6 +6,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **ASSERT001 ported to C# (fixes #851)** — `Debug.Assert(...)` /
+  `Trace.Assert(...)` now fire ASSERT001 (medium, CWE-617) when the
+  condition mentions request / user / auth / token / permission /
+  role / session values: `Debug.Assert` is stripped from Release
+  builds (and `Trace.Assert` when TRACE is undefined), so a check
+  guarding user input, auth or permissions silently disappears in
+  production. A pure internal invariant, a keyword appearing only in
+  the assert message, and assert-shaped text in a comment or string
+  stay silent. C# fixtures extended and covered by selftest;
+  `scan --rules` lists ASSERT001 with `py,php,cs`;
+  `CACHE_VERSION` 75.
+
 - **XSS005 ported to Python (fixes #849)** — `Markup(tainted)` /
   `markupsafe.Markup(...)` / `jinja2.Markup(...)` / `flask.Markup(...)`
   now fire XSS005 (high, CWE-79) when the argument is dynamic
