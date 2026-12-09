@@ -377,7 +377,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "TLS002"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -496,7 +496,7 @@ PINNED_MATRIX = {
     ("SSTI001", "py"), ("SSTI001", "rb"), ("SSTI001", "rs"), ("TF001", "tf"), ("TF002", "tf"), ("TF003", "tf"), ("TF004", "tf"),
     ("TIMEOUT001", "js"), ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TIMEOUT001", "rs"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"),
     ("TLS001", "rb"), ("TLS001", "rs"), ("TLS002", "cs"), ("TLS002", "go"), ("TLS002", "js"),
-    ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS003", "js"),
+    ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS002", "rs"), ("TLS003", "js"),
     ("TLS003", "php"), ("TLS003", "py"), ("TLS003", "rb"), ("TLS003", "rs"),
     ("TLS004", "go"),
     ("TLS005", "cs"), ("TMO001", "go"), ("UPL001", "cs"), ("UPL001", "go"), ("UPL001", "js"),
@@ -984,6 +984,49 @@ class TestFixtures(unittest.TestCase):
                         f"TLS003 missing from fixture lines {sorted(vuln_lines - hits)}")
         self.assertEqual({f["severity"] for f in findings
                           if f["rule_id"] == "TLS003"}, {"high"})
+
+    def test_tls002_rust_version_pins(self):
+        """Issue #841: TLS002 ported to Rust — openssl
+        set_min/max_proto_version(Some(SslVersion::TLS1_0 | TLS1_1))
+        fires, including a fully-qualified SslVersion path; TLS1_2 /
+        TLS1_3 pins and a bare version mention outside a setter stay
+        silent (rustls cannot negotiate TLS 1.0/1.1 at all, so there
+        is no rustls pattern)."""
+        code = (
+            "use openssl::ssl::{SslConnector, SslMethod, SslVersion};\n"  # 1
+            "fn main() {\n"                                                 # 2
+            "    let mut builder = SslConnector::builder(SslMethod::tls()).unwrap();\n"  # 3
+            "    builder.set_min_proto_version(Some(SslVersion::TLS1_0)).unwrap();\n"  # 4 TLS002
+            "    builder.set_max_proto_version(Some(SslVersion::TLS1_1)).unwrap();\n"  # 5 TLS002
+            "    builder.set_min_proto_version(Some(SslVersion::TLS1_1)).unwrap();\n"  # 6 TLS002
+            "    builder.set_min_proto_version(Some(openssl::ssl::SslVersion::TLS1_0)).unwrap();\n"  # 7 TLS002
+            "    builder.set_min_proto_version(Some(SslVersion::TLS1_2)).unwrap();\n"  # 8 silent
+            "    builder.set_max_proto_version(Some(SslVersion::TLS1_3)).unwrap();\n"  # 9 silent
+            "    let old = SslVersion::TLS1_0;\n"                           # 10 silent (no setter)
+            "    let _ctx = builder.build();\n"                             # 11
+            "}\n"                                                           # 12
+        )
+        findings = self._scan_source(code, ".rs")
+        by_rule = {}
+        for f in findings:
+            by_rule.setdefault(f["rule_id"], []).append(f["line"])
+        self.assertEqual(sorted(by_rule.get("TLS002", [])), [4, 5, 6, 7])
+        flagged = {line for lines in by_rule.values() for line in lines}
+        self.assertFalse(flagged & {1, 2, 3, 8, 9, 10, 11, 12},
+                         f"clean lines flagged: {by_rule}")
+        # Fixture lines marked TLS002 must fire on their own lines.
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        hits = {f["line"] for f in findings if f["rule_id"] == "TLS002"}
+        with open(os.path.join(FIX, "rs_vuln.rs"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if line.rstrip().endswith("// TLS002")
+        }
+        self.assertTrue(expected_lines.issubset(hits),
+                        f"TLS002 missing from fixture lines {sorted(expected_lines - hits)}")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "TLS002"}, {"medium"})
 
     def test_ruby_path001(self):
         """PATH001 (issue #206): Ruby file sinks fire on a tainted path
@@ -3368,7 +3411,7 @@ class TestFixtures(unittest.TestCase):
         # the first new registration, and never on rs_clean.rs.
         _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
         hits = [f for f in findings if f["rule_id"] == "CSRF001"]
-        self.assertEqual([f["line"] for f in hits], [288],
+        self.assertEqual([f["line"] for f in hits], [296],
                          "CSRF001 must fire exactly once on rs_vuln.rs")
         _code, findings = scan(os.path.join(FIX, "rs_clean.rs"))
         self.assertEqual([f for f in findings if f["rule_id"] == "CSRF001"],
@@ -11988,13 +12031,15 @@ class TestCache(unittest.TestCase):
         CORS002 was ported to Rust (issue #782), and to 72
         for concatenation and shell-quoting fixes (issues #724/#725), and to 73 when SEC007 was ported to Ruby (issue #719), and to 74 when
         XSS005 was ported to Python (issue #849), and to 75 when
+        TLS002 was ported to Rust (issue #841), and to 76 when
         ASSERT001 was ported to C# (issue #851); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 75,
-                         "CACHE_VERSION must be 75 after the ASSERT001 C# port "
-                         "(issue #851) landed on top of the XSS005 Python port "
+        self.assertEqual(loophalt.CACHE_VERSION, 76,
+                         "CACHE_VERSION must be 76 after the ASSERT001 C# port "
+                         "(issue #851) landed on top of the TLS002 Rust port "
+                         "(issue #841) landed on top of the XSS005 Python port "
                          "(issue #849) landed on top of the SEC007 Ruby port "
                          "(issue #719) landed on top of concatenation fixes "
                          "(issues #724/#725) on top of the CORS002 Rust port "
@@ -13585,7 +13630,6 @@ class TestSSRFHttpClients(unittest.TestCase):
         self.assertEqual(lines, [8, 9, 10, 12],
                          f"TLS002 must fire on the Tls/Tls10/Tls11 pins "
                          f"only, got lines {lines}")
-
 
 
 class TestRuleExceptionDiagnostics(unittest.TestCase):

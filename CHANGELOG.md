@@ -16,7 +16,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   the assert message, and assert-shaped text in a comment or string
   stay silent. C# fixtures extended and covered by selftest;
   `scan --rules` lists ASSERT001 with `py,php,cs`;
-  `CACHE_VERSION` 75.
+  `CACHE_VERSION` 76.
+
+- **TLS002 ported to Rust (fixes #841)** — openssl
+  `set_min_proto_version(Some(SslVersion::TLS1_0 | TLS1_1))` and
+  `set_max_proto_version(...)` with the same versions now fire TLS002
+  (medium, CWE-327), including a fully-qualified
+  `openssl::ssl::SslVersion::...` path. TLS 1.2/1.3 pins and a bare
+  version mention outside a setter stay silent; rustls cannot
+  negotiate TLS 1.0/1.1 at all, so there is no rustls pattern to add.
+  `--fix-dry` suggests the TLS 1.2 pin. Rust fixtures extended and
+  covered by selftest; `scan --rules` lists TLS002 with
+  `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 75.
 
 - **XSS005 ported to Python (fixes #849)** — `Markup(tainted)` /
   `markupsafe.Markup(...)` / `jinja2.Markup(...)` / `flask.Markup(...)`

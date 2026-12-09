@@ -218,6 +218,14 @@ fn insecure_tls() {
     let _ctx = builder.build();
 }
 
+// TLS002 (issue #841): outdated TLS versions pinned via openssl.
+fn old_tls() {
+    let mut builder = SslConnector::builder(SslMethod::tls()).unwrap();
+    builder.set_min_proto_version(Some(SslVersion::TLS1_0)).unwrap(); // TLS002
+    builder.set_max_proto_version(Some(SslVersion::TLS1_1)).unwrap(); // TLS002
+    let _ctx = builder.build();
+}
+
 struct AcceptAllVerifier;
 
 impl ServerCertVerifier for AcceptAllVerifier {

@@ -156,6 +156,14 @@ fn verified_tls() {
     let _connector = TlsConnector::new().unwrap(); // default verification
 }
 
+// TLS002 clean (issue #841): TLS 1.2+ pins stay silent.
+fn modern_tls() {
+    let mut builder = SslConnector::builder(SslMethod::tls()).unwrap();
+    builder.set_min_proto_version(Some(SslVersion::TLS1_2)).unwrap();
+    builder.set_max_proto_version(Some(SslVersion::TLS1_3)).unwrap();
+    let _ctx = builder.build();
+}
+
 struct PinningVerifier;
 
 impl ServerCertVerifier for PinningVerifier {
