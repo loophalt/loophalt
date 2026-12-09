@@ -207,7 +207,11 @@ VERSION = "1.4.0"
 # shell-safe check now treats a later augmented assignment as
 # unknown — so previously flagged literal commands are now silent
 # and caches need rescanning.
-CACHE_VERSION = 67
+# v68: CORS002 now checks C# files (issue #781), so previously silent
+# ASP.NET Core AllowAnyOrigin()/AllowCredentials() policies and
+# SetIsOriginAllowed(_ => true) predicates are now reported and caches
+# need rescanning.
+CACHE_VERSION = 68
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -14002,6 +14006,13 @@ _CORS_REFLECT = {
     "rb": r"Access-Control-Allow-Origin['\"]?\s*\]?\s*[,=:]\s*[^;\n]*"
           r"(request\.headers\[['\"]Origin['\"]\]|"
           r"(?:request\.)?env\[['\"]HTTP_ORIGIN['\"]\])",
+    # ASP.NET Core: a SetIsOriginAllowed predicate that accepts every
+    # origin unconditionally reflects any request Origin back.
+    "cs": r"\.\s*SetIsOriginAllowed\s*\(\s*(?:"
+          r"\(?\s*[A-Za-z_]\w*\s*\)?\s*=>\s*"
+          r"(?:true\s*\)|\{\s*return\s+true\s*;\s*\}\s*\))"
+          r"|delegate\s*(?:\([^)]*\))?\s*"
+          r"\{\s*return\s+true\s*;\s*\}\s*\))",
 }
 
 _CORS_CRED = {
@@ -14012,6 +14023,7 @@ _CORS_CRED = {
     "php": r"(?i)Access-Control-Allow-Credentials['\"]?\s*:\s*true",
     "rb": r"(?i)(Access-Control-Allow-Credentials['\"]?\s*\]?\s*=\s*"
           r"['\"]true['\"]|credentials\s*:\s*true)",
+    "cs": r"\.\s*AllowCredentials\s*\(\s*\)",
 }
 
 _CORS_WILD = {
@@ -14024,6 +14036,7 @@ _CORS_WILD = {
     "php": r"Access-Control-Allow-Origin:\s*\*",
     "rb": r"(Access-Control-Allow-Origin['\"]?\s*\]?\s*[,=:]\s*['\"]\*['\"]|"
           r"origins\s+['\"]\*['\"])",
+    "cs": r"\.\s*AllowAnyOrigin\s*\(\s*\)",
 }
 
 _CORS002_WHY = ("Reflecting any Origin — or combining credentials with "
@@ -14036,8 +14049,308 @@ _CORS002_FIX = ("Allowlist exact trusted origins and echo back only "
                 "never combine credentials with '*'.")
 
 
+def _cors002_cs_code(text):
+    """C# text with comments and literal contents blanked out.
+
+    Same length as the input (newlines preserved), so offsets and line
+    numbers stay aligned. A sink named only in a comment or a string
+    (``// policy.AllowAnyOrigin().AllowCredentials()``) is inert text
+    and must not fire; blanking literals also keeps braces and
+    parentheses inside them from skewing the policy-scope checks.
+    Handles ``//`` and ``/* */`` comments, regular / interpolated /
+    verbatim strings, C# 11 raw strings and char literals.
+    """
+    out = list(text)
+    i, n = 0, len(text)
+
+    def blank(a, b):
+        for t in range(a, min(b, n)):
+            if out[t] != "\n":
+                out[t] = " "
+
+    while i < n:
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            blank(i, j)
+            i = j
+            continue
+        if text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            blank(i, j)
+            i = j
+            continue
+        j = i
+        while j < n and text[j] in "$@":
+            j += 1
+        if j < n and text[j] == '"' and (
+                text[i:j] in ("", "$", "@", "$@", "@$")
+                or set(text[i:j]) == {"$"}):
+            k = j
+            while k < n and text[k] == '"':
+                k += 1
+            if k - j >= 3:  # raw string: closes with as many quotes
+                closer = '"' * (k - j)
+                e = text.find(closer, k)
+                e = n if e < 0 else e + len(closer)
+                blank(i, e)
+                i = e
+                continue
+            verbatim = "@" in text[i:j]
+            e = j + 1
+            while e < n:
+                c = text[e]
+                if verbatim:
+                    if c == '"':
+                        if e + 1 < n and text[e + 1] == '"':
+                            e += 2
+                            continue
+                        e += 1
+                        break
+                    e += 1
+                    continue
+                if c == "\\":
+                    e += 2
+                    continue
+                if c == '"':
+                    e += 1
+                    break
+                if c == "\n":
+                    break
+                e += 1
+            blank(i, e)
+            i = e
+            continue
+        if text[i] == "'":
+            m = re.match(r"'(?:\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}"
+                         r"|x[0-9a-fA-F]{1,4}|[^\n])|[^'\\\n])'",
+                         text[i:])
+            if m:
+                blank(i, i + m.end())
+                i += m.end()
+                continue
+        i += 1
+    return "".join(out)
+
+
+def _cors002_cs_chain(text, start, end):
+    """True if text[start:end] is only fluent-chain continuation.
+
+    Between ``.AllowAnyOrigin()`` and ``.AllowCredentials()`` on the
+    same builder there is nothing (``().Allow``) or further chained
+    calls (``().AllowAnyMethod().Allow``); a comma, semicolon or a
+    fresh receiver means a different expression — possibly a
+    different policy's builder in the same statement.
+    """
+    if not text[start:end].strip():
+        return True
+    pos = start
+    while pos < end and text[pos:end].strip():
+        m = re.match(r"\s*\.\s*[A-Za-z_]\w*\s*\(", text[pos:end])
+        if not m:
+            return False
+        pos += m.end()
+        depth = 1
+        while pos < end and depth:
+            if text[pos] == "(":
+                depth += 1
+            elif text[pos] == ")":
+                depth -= 1
+            pos += 1
+        if depth:
+            return False
+    return True
+
+
+def _cors002_cs_receiver(text, pos):
+    """Receiver chain ending at the dot at pos, e.g. ``policy`` in
+    ``policy.AllowAnyOrigin()``; None for a chained call result."""
+    m = re.search(r"([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*$",
+                  text[:pos])
+    return re.sub(r"\s+", "", m.group(1)) if m else None
+
+
+def _cors002_cs_assigned(text, pos):
+    """Variable assigned in the statement holding the call at pos.
+
+    ``var builder = new CorsPolicyBuilder().AllowAnyOrigin();``
+    assigns ``builder``, so a later ``builder.AllowCredentials()``
+    configures the same policy.
+    """
+    start = max(text.rfind(";", 0, pos), text.rfind("{", 0, pos),
+                text.rfind("}", 0, pos)) + 1
+    assigns = list(re.finditer(r"([A-Za-z_]\w*)\s*=(?![=>])",
+                               text[start:pos]))
+    return assigns[-1].group(1) if assigns else None
+
+
+def _cors002_cs_reassigned(text, var, start, end):
+    """True if var is rebound to a new builder between the calls.
+
+    ``policy = policy.AllowAnyMethod();`` keeps the same builder and
+    does not break the pairing; ``policy = new CorsPolicyBuilder();``
+    starts a fresh policy, so an earlier ``AllowAnyOrigin()`` no
+    longer combines with a later ``AllowCredentials()``.
+    """
+    for m in re.finditer(r"(?<![\w])" + re.escape(var)
+                         + r"\s*=(?![=>])", text[start:end]):
+        rhs = text[start + m.end():end].lstrip()
+        if not re.match(re.escape(var) + r"\b", rhs):
+            return True
+    return False
+
+
+def _cors002_cs(ctx):
+    """C# CORS002: ASP.NET Core CORS policy misconfiguration.
+
+    Two findings, mirroring the other languages: (1) a
+    ``SetIsOriginAllowed(_ => true)`` predicate (any parameter name,
+    parenthesised, block-bodied or delegate form) reflects every
+    request Origin; (2) ``AllowAnyOrigin()`` combined with
+    ``AllowCredentials()`` on the same policy — chained in one
+    expression, as separate statements on the same builder variable,
+    or via a variable assigned from the chained call. The pairing is
+    policy-scoped: a wildcard policy and a separate credentialed
+    allowlist policy in the same file (the usual AddPolicy shape,
+    often reusing the parameter name ``policy``) must not combine,
+    and ``AllowAnyOrigin()`` without credentials or
+    ``WithOrigins("https://app.example.com").AllowCredentials()``
+    stay silent.
+    """
+    code = _cors002_cs_code("\n".join(ctx.lines))
+    line_starts = [0]
+    for m in re.finditer("\n", code):
+        line_starts.append(m.end())
+
+    def line_of(pos):
+        lo, hi = 0, len(line_starts)
+        while lo + 1 < hi:
+            mid = (lo + hi) // 2
+            if line_starts[mid] <= pos:
+                lo = mid
+            else:
+                hi = mid
+        return lo + 1
+
+    out = []
+    hit_lines = set()
+    for m in re.finditer(_CORS_REFLECT["cs"], code):
+        line = line_of(m.start())
+        if line not in hit_lines:
+            hit_lines.add(line)
+            out.append(ctx.hit(
+                "CORS002", "high",
+                "CORS: request Origin reflected to any site", line,
+                _CORS002_WHY, _CORS002_FIX))
+
+    # Policy-call spans: each AddPolicy / AddDefaultPolicy / UseCors
+    # lambda configures one policy, so calls in different spans are
+    # different policies even when the parameter name is reused.
+    spans = []
+    for m in re.finditer(
+            r"\.\s*(?:AddPolicy|AddDefaultPolicy|UseCors)\s*\(", code):
+        depth = 0
+        end = len(code)
+        for j in range(m.end() - 1, len(code)):
+            if code[j] == "(":
+                depth += 1
+            elif code[j] == ")":
+                depth -= 1
+                if depth == 0:
+                    end = j + 1
+                    break
+        spans.append((m.start(), end))
+
+    def innermost_span(pos):
+        inside = [s for s in spans if s[0] <= pos < s[1]]
+        return min(inside, key=lambda s: s[1] - s[0]) if inside else None
+
+    def occurrences(pattern):
+        found = []
+        for m in re.finditer(pattern, code):
+            found.append({
+                "start": m.start(), "end": m.end(),
+                "line": line_of(m.start()),
+                "receiver": _cors002_cs_receiver(code, m.start()),
+                "assigned": _cors002_cs_assigned(code, m.start()),
+                "span": innermost_span(m.start()),
+            })
+        return found
+
+    wilds = occurrences(_CORS_WILD["cs"])
+    creds = occurrences(_CORS_CRED["cs"])
+    if not wilds or not creds:
+        return out
+
+    # Brace-block stack at each call, for same-builder pairing
+    # outside a policy lambda: calls in different methods (or sibling
+    # blocks) reusing a variable name are not the same policy.
+    stacks = {}
+    wanted = sorted({o["start"] for o in wilds + creds})
+    stack = []
+    idx = 0
+    for i, ch in enumerate(code):
+        while idx < len(wanted) and wanted[idx] == i:
+            stacks[i] = tuple(stack)
+            idx += 1
+        if ch == "{":
+            stack.append(i)
+        elif ch == "}" and stack:
+            stack.pop()
+    while idx < len(wanted):
+        stacks[wanted[idx]] = tuple(stack)
+        idx += 1
+    for occ in wilds + creds:
+        occ["stack"] = stacks[occ["start"]]
+
+    def same_policy(wild, cred):
+        first, second = (wild, cred) if wild["start"] < cred["start"] \
+            else (cred, wild)
+        if _cors002_cs_chain(code, first["end"], second["start"]):
+            return True
+        if wild["span"] and cred["span"] \
+                and wild["span"] != cred["span"]:
+            return False
+        var = None
+        if wild["receiver"] and wild["receiver"] == cred["receiver"]:
+            var = wild["receiver"].rsplit(".", 1)[-1]
+        elif wild["assigned"] and cred["receiver"] and (
+                cred["receiver"] == wild["assigned"]
+                or cred["receiver"].rsplit(".", 1)[-1]
+                == wild["assigned"]):
+            var = wild["assigned"]
+        elif cred["assigned"] and wild["receiver"] and (
+                wild["receiver"] == cred["assigned"]
+                or wild["receiver"].rsplit(".", 1)[-1]
+                == cred["assigned"]):
+            var = cred["assigned"]
+        if var is None:
+            return False
+        if not (wild["span"] and cred["span"]):
+            a, b = wild["stack"], cred["stack"]
+            if a[:len(b)] != b and b[:len(a)] != a:
+                return False
+        return not _cors002_cs_reassigned(
+            code, var, first["end"], second["start"])
+
+    for cred in creds:
+        if cred["line"] in hit_lines:
+            continue
+        if any(same_policy(wild, cred) for wild in wilds):
+            hit_lines.add(cred["line"])
+            out.append(ctx.hit(
+                "CORS002", "high",
+                "CORS: credentials allowed with wildcard origin",
+                cred["line"], _CORS002_WHY, _CORS002_FIX))
+    out.sort(key=lambda finding: finding.line)
+    return out
+
+
 def rule_CORS002(ctx):
     """CORS that reflects any Origin, or credentials + wildcard origin."""
+    if ctx.lang == "cs":
+        return _cors002_cs(ctx)
     out = []
     reflect = re.compile(_CORS_REFLECT[ctx.lang])
     hit_lines = set()
@@ -16896,7 +17209,7 @@ RULES = [
     ("TLS003", ("js", "py", "php", "rb", "rs"), rule_TLS003),
     ("TLS004", ("go",), rule_TLS004),
     ("TLS005", ("cs",), rule_TLS005),
-    ("CORS002", ("js", "py", "go", "php", "rb"), rule_CORS002),
+    ("CORS002", ("js", "py", "go", "php", "rb", "cs"), rule_CORS002),
     ("CRLF001", ("js", "py", "php", "rb", "cs"), rule_CRLF001),
     ("CRLF002", ("php",), rule_CRLF002),
     ("CMP001", ("js", "py", "go", "php", "rb"), rule_CMP001),

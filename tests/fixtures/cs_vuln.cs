@@ -310,3 +310,22 @@ public void SetUserHeader(HttpRequest Request, HttpResponse Response)
     Response.Headers["X-User"] = headerUser; // CRLF001 (indexer)
     Response.Headers.Append("X-User", Request.Query["name"]); // CRLF001 (direct source)
 }
+
+// --- Issue #781: CORS002 ASP.NET Core CORS policies (C#) ---
+public void ConfigureCors(WebApplicationBuilder builder)
+{
+    builder.Services.AddCors(options =>
+    {
+        options.AddPolicy("AllowAll", policy =>
+            policy.AllowAnyOrigin().AllowCredentials()); // CORS002 (credentials + wildcard)
+        options.AddPolicy("ReflectAny", policy =>
+            policy.SetIsOriginAllowed(_ => true)); // CORS002 (reflected Origin)
+        options.AddPolicy("ReflectNamed", policy =>
+            policy.SetIsOriginAllowed(origin => true)); // CORS002 (reflected Origin)
+        options.AddPolicy("Separate", policy =>
+        {
+            policy.AllowAnyOrigin();
+            policy.AllowCredentials(); // CORS002 (separate statements, same policy)
+        });
+    });
+}

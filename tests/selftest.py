@@ -371,7 +371,7 @@ EXPECTED = {
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "DBG001", "CRLF001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "DBG001", "CRLF001", "CORS002"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
@@ -429,7 +429,7 @@ PINNED_MATRIX = {
     ("CORS001", "go"), ("CORS001", "js"), ("CORS001", "php"), ("CORS001", "py"),
     ("CORS001", "rs"),
     ("CORS002", "go"), ("CORS002", "js"), ("CORS002", "php"), ("CORS002", "py"),
-    ("CORS002", "rb"),
+    ("CORS002", "rb"), ("CORS002", "cs"),
     ("CRLF001", "js"), ("CRLF001", "php"), ("CRLF001", "py"), ("CRLF001", "rb"),
     ("CRLF001", "cs"),
     ("CRLF002", "php"),
@@ -11348,13 +11348,16 @@ class TestCache(unittest.TestCase):
         DISP001 was ported to Python (issue #359), and to 66 when
         AUTH001 was ported to Rust (issue #775), and to 67 when
         CMD003 learned literal-assigned command
-        variables (issue #391); the version-3
+        variables (issue #391), and to 68 when
+        CORS002 was ported to C# (issue #781); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 67,
-                         "CACHE_VERSION must be 67 after the CMD003 literal-assigned "
-                         "command variables fix (issue #391) landed on top of the "
+        self.assertEqual(loophalt.CACHE_VERSION, 68,
+                         "CACHE_VERSION must be 68 after the "
+                         "CORS002 C# port (issue #781) landed on top of the "
+                         "CMD003 literal-assigned command variables fix "
+                         "(issue #391) landed on top of the "
                          "AUTH001 Rust port (issue #775) landed on top of the "
                          "DISP001 Python port (issue #359) landed on top of the "
                          "TIMEOUT001 JavaScript port (issue #302) landed on top of the "
@@ -13387,6 +13390,130 @@ class TestDbg001CSharp(unittest.TestCase):
         src = ("// app.UseDeveloperExceptionPage();\n"
                "var example = \"app.UseDeveloperExceptionPage()\";\n")
         self.assertEqual(self._dbg001_lines(src), [])
+
+
+class TestCors002CSharp(unittest.TestCase):
+    """Issue #781: CORS002 ported to C# — ASP.NET Core policies that
+    reflect any Origin or combine credentials with a wildcard."""
+
+    def _cors002_lines(self, src, name="Program.cs"):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, name)
+            with open(path, "w") as fh:
+                fh.write(src)
+            _, findings = scan(path)
+        return sorted(f["line"] for f in findings
+                      if f["rule_id"] == "CORS002")
+
+    def test_fixture_lines(self):
+        """Every CORS002-marked line in cs_vuln.cs fires CORS002, and
+        no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "cs_vuln.cs"))
+        hit_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "CORS002"}
+        with open(os.path.join(FIX, "cs_vuln.cs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// CORS002" in line
+        }
+        self.assertEqual(
+            hit_lines, expected_lines,
+            "cs_vuln.cs: CORS002 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - hit_lines)}, "
+            f"extra {sorted(hit_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "CORS002"}, {"high"})
+
+    def test_wildcard_with_credentials_and_reflect_flagged(self):
+        src = ("builder.Services.AddCors(options =>\n"
+               "{\n"
+               "    options.AddPolicy(\"AllowAll\", policy =>\n"
+               "        policy.AllowAnyOrigin().AllowCredentials());\n"
+               "    options.AddPolicy(\"ReflectAny\", policy =>\n"
+               "        policy.SetIsOriginAllowed(_ => true));\n"
+               "    options.AddPolicy(\"ReflectNamed\", policy =>\n"
+               "        policy.SetIsOriginAllowed(origin => true));\n"
+               "});\n")
+        self.assertEqual(self._cors002_lines(src), [4, 6, 8])
+
+    def test_multiline_chain_and_separate_statements_flagged(self):
+        multiline = ("options.AddPolicy(\"AllowAll\", policy =>\n"
+                     "{\n"
+                     "    policy.AllowAnyOrigin()\n"
+                     "          .AllowAnyMethod()\n"
+                     "          .AllowCredentials();\n"
+                     "});\n")
+        self.assertEqual(self._cors002_lines(multiline), [5])
+        separate = ("options.AddDefaultPolicy(policy =>\n"
+                    "{\n"
+                    "    policy.AllowAnyOrigin();\n"
+                    "    policy.AllowCredentials();\n"
+                    "});\n")
+        self.assertEqual(self._cors002_lines(separate), [4])
+        builder_var = ("var policy = new CorsPolicyBuilder();\n"
+                       "policy.AllowCredentials();\n"
+                       "policy.AllowAnyOrigin();\n"
+                       "options.AddPolicy(\"AllowAll\", policy.Build());\n")
+        self.assertEqual(self._cors002_lines(builder_var), [2])
+        assigned = ("var policy = new CorsPolicyBuilder()"
+                    ".AllowAnyOrigin();\n"
+                    "policy.AllowCredentials();\n")
+        self.assertEqual(self._cors002_lines(assigned), [2])
+        use_cors = ("app.UseCors(policy => policy.AllowAnyOrigin()"
+                    ".AllowCredentials());\n")
+        self.assertEqual(self._cors002_lines(use_cors), [1])
+
+    def test_reflect_predicate_variants_flagged(self):
+        src = ("policy.SetIsOriginAllowed((origin) => true);\n"
+               "policy.SetIsOriginAllowed(_ => { return true; });\n"
+               "policy.SetIsOriginAllowed(delegate { return true; });\n"
+               "policy.SetIsOriginAllowed(\n"
+               "    origin => true);\n")
+        self.assertEqual(self._cors002_lines(src), [1, 2, 3, 4])
+
+    def test_reflect_and_wildcard_credentials_dedupe_one_line(self):
+        src = ("policy.SetIsOriginAllowed(_ => true)"
+               ".AllowAnyOrigin().AllowCredentials();\n")
+        self.assertEqual(self._cors002_lines(src), [1])
+
+    def test_allowlist_and_wildcard_without_credentials_clean(self):
+        src = ("builder.Services.AddCors(options =>\n"
+               "{\n"
+               "    options.AddPolicy(\"AllowApp\", policy =>\n"
+               "        policy.WithOrigins(\"https://app.example.com\")"
+               ".AllowCredentials());\n"
+               "    options.AddPolicy(\"Public\", policy =>\n"
+               "        policy.AllowAnyOrigin());\n"
+               "    options.AddPolicy(\"Checked\", policy =>\n"
+               "        policy.SetIsOriginAllowed(origin =>\n"
+               "            origin == \"https://app.example.com\"));\n"
+               "});\n")
+        self.assertEqual(self._cors002_lines(src), [],
+                         "explicit allowlist with credentials, a "
+                         "separate wildcard policy without credentials "
+                         "and a checked predicate must stay silent")
+
+    def test_checked_predicates_and_rebound_builder_clean(self):
+        src = ("policy.SetIsOriginAllowed(origin => "
+               "allowed.Contains(origin));\n"
+               "policy.SetIsOriginAllowed(origin => true && "
+               "origin.StartsWith(\"https://\"));\n"
+               "policy.AllowAnyOrigin();\n"
+               "policy = new CorsPolicyBuilder();\n"
+               "policy.WithOrigins(\"https://app.example.com\")"
+               ".AllowCredentials();\n")
+        self.assertEqual(self._cors002_lines(src), [])
+
+    def test_commented_and_quoted_calls_stay_clean(self):
+        src = ("// policy.AllowAnyOrigin().AllowCredentials();\n"
+               "// policy.SetIsOriginAllowed(_ => true);\n"
+               "var example = \"policy.AllowAnyOrigin()"
+               ".AllowCredentials()\";\n"
+               "/* policy.SetIsOriginAllowed(_ => true); */\n")
+        self.assertEqual(self._cors002_lines(src), [])
 
 
 class TestCWE(unittest.TestCase):

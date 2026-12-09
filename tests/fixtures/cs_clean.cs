@@ -301,3 +301,20 @@ public void SetStaticHeader(HttpResponse Response)
     Response.Headers.Append("X-Static", "fixed-value"); // CRLF001-safe: literal
     // Response.Headers.Add("X-User", userInput); // CRLF001-safe: commented out
 }
+
+// --- Issue #781: CORS002-safe ASP.NET Core CORS policies (C#) ---
+public void ConfigureCors(WebApplicationBuilder builder)
+{
+    builder.Services.AddCors(options =>
+    {
+        // Explicit allowlist with credentials stays silent, and the
+        // wildcard policy below is a separate policy without
+        // credentials — the two must not combine into a finding.
+        options.AddPolicy("AllowApp", policy =>
+            policy.WithOrigins("https://app.example.com").AllowCredentials()); // CORS002-safe: explicit allowlist
+        options.AddPolicy("Public", policy =>
+            policy.AllowAnyOrigin()); // CORS002-safe: wildcard without credentials
+        options.AddPolicy("Checked", policy =>
+            policy.SetIsOriginAllowed(origin => origin == "https://app.example.com")); // CORS002-safe: checked predicate
+    });
+}
