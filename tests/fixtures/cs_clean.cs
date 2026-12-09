@@ -333,4 +333,13 @@ public bool CheckTokenSafe(string providedToken, string storedToken, string apiK
     if (name == "admin") { return false; } // CMP001-safe: non-secret comparison
     if (apiKey.Equals("")) { return false; } // CMP001-safe: literal
     return false;
+
+// --- Issue #839: PERM001-safe narrow ACLs ---
+public void GrantServiceAccount(string path)
+{
+    var named = new FileSystemAccessRule("CONTOSO\\svc-app", FileSystemRights.FullControl, AccessControlType.Allow); // PERM001-safe: named account
+    var readOnly = new FileSystemAccessRule("Everyone", FileSystemRights.Read, AccessControlType.Allow); // PERM001-safe: read-only
+    var denied = new FileSystemAccessRule("Everyone", FileSystemRights.FullControl, AccessControlType.Deny); // PERM001-safe: deny rule
+    // var commented = new FileSystemAccessRule("Everyone", FileSystemRights.FullControl, AccessControlType.Allow); // PERM001-safe: commented out
+    var quoted = "new FileSystemAccessRule(\"Everyone\", FileSystemRights.FullControl, AccessControlType.Allow)"; // PERM001-safe: string literal
 }

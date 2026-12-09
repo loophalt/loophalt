@@ -242,10 +242,13 @@ CACHE_VERSION = 76
 # sxd-xpath evaluate_xpath / Factory builds over user-built expressions
 # are now reported and caches need rescanning.
 CACHE_VERSION = 77
-# v78: ASSERT001 now checks C# files (issue #851), so previously silent
+# v78: PERM001 now checks C# files (issue #839), so previously silent
+# FileSystemAccessRule grants of FullControl/Modify/Write to Everyone
+# are now reported and caches need rescanning.
+# v79: ASSERT001 now checks C# files (issue #851), so previously silent
 # Debug.Assert / Trace.Assert calls guarding user input, auth or
 # permissions are now reported and caches need rescanning.
-CACHE_VERSION = 78
+CACHE_VERSION = 79
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -16728,6 +16731,46 @@ def rule_SEC007(ctx):
 
 def rule_PERM001(ctx):
     """World-writable file permissions (0777 / 0666)."""
+    if ctx.lang == "cs":
+        # C# (issue #839): no chmod, but an ACL granting Everyone /
+        # World / BUILTIN\Users FullControl (or Modify / Write) with
+        # AccessControlType.Allow is the same world-writable hole.
+        # A named service account, Read-only access, a Deny rule, and
+        # a sink named only in a comment or a string stay silent.
+        out = []
+        code_lines = [_code_line(line, "cs") for line in ctx.lines]
+        for i, line in enumerate(code_lines, 1):
+            if "FileSystemAccessRule" not in _strip_strings(line):
+                continue
+            for args in _iter_call_args(
+                    code_lines, i, r"\bFileSystemAccessRule"):
+                parts = _split_top_level_args(args)
+                if len(parts) < 3:
+                    continue
+                identity, rights, access = parts[0], parts[1], parts[-1]
+                world = re.search(
+                    r'"(?:Everyone|World|BUILTIN\\\\Users|'
+                    r'NT AUTHORITY\\\\Everyone)"'
+                    r"|WellKnownSidType\.(?:WorldSid|BuiltinUsersSid)",
+                    identity)
+                broad = re.search(
+                    r"FileSystemRights\.(?:FullControl|Modify|Write)\b",
+                    rights)
+                if (world and broad
+                        and "AccessControlType.Allow" in access):
+                    out.append(ctx.hit(
+                        "PERM001", "medium",
+                        "World-writable ACL (Everyone granted "
+                        "FullControl/Modify/Write)", i,
+                        "An ACL granting Everyone full control lets ANY "
+                        "local user or process read, modify or execute "
+                        "the file — the C# equivalent of chmod 0777, "
+                        "including other tenants on a shared host.",
+                        "Grant the least privilege that works: a named "
+                        "service account with Read (or the narrowest "
+                        "rights needed), never Everyone FullControl."))
+                    break
+        return out
     pats = {
         "py": [r"\bos\.chmod\s*\([^)]*0o?(?:777|666)\b",
                r"\bchmod\s*\([^)]*0o?(?:777|666)\b"],
@@ -18220,7 +18263,7 @@ RULES = [
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
     ("SEC007", ("py", "js", "rb"), rule_SEC007),
-    ("PERM001", ("js", "py", "go", "php", "rb", "rs"), rule_PERM001),
+    ("PERM001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb", "rs"), rule_SSH001),
     ("TIMEOUT001", ("py", "rb", "js", "rs", "cs"), rule_TIMEOUT001),

@@ -335,4 +335,14 @@ public bool CheckToken(string providedToken, string storedToken, string apiKey, 
     if (apiKey.Equals(storedKey)) { return true; } // CMP001
     if (string.Equals(providedToken, storedToken)) { return true; } // CMP001
     return false;
+
+// --- Issue #839: PERM001 Everyone granted FullControl via ACL ---
+public void GrantEveryone(string path)
+{
+    var rule = new FileSystemAccessRule("Everyone", FileSystemRights.FullControl, AccessControlType.Allow); // PERM001
+    var usersRule = new FileSystemAccessRule("BUILTIN\\Users", FileSystemRights.Modify, AccessControlType.Allow); // PERM001
+    var worldRule = new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.WorldSid, null), FileSystemRights.Write, AccessControlType.Allow); // PERM001
+    var security = new FileSecurity();
+    security.AddAccessRule(rule);
+    File.SetAccessControl(path, security);
 }

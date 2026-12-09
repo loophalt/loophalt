@@ -373,7 +373,7 @@ EXPECTED = {
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "ASSERT001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "ASSERT001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
@@ -470,7 +470,7 @@ PINNED_MATRIX = {
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
     ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
-    ("PATH002", "py"), ("PATH002", "rs"), ("PATH003", "py"), ("PERM001", "rs"),
+    ("PATH002", "py"), ("PATH002", "rs"), ("PATH003", "py"), ("PERM001", "rs"), ("PERM001", "cs"),
     ("PPROF001", "go"), ("PROTO001", "js"), ("RAND001", "js"), ("RAND002", "py"),
     ("RAND003", "go"), ("RAND004", "php"), ("RAND005", "rb"), ("REDIR001", "go"),
     ("REDIR001", "js"), ("REDIR001", "php"), ("REDIR001", "py"), ("REDIR001", "rb"),
@@ -12088,13 +12088,15 @@ class TestCache(unittest.TestCase):
         TLS002 was ported to Rust (issue #841), and to 76 when
         CMP001 was ported to C# (issue #693), and to 77 when
         XPATH001 was ported to Rust (issue #837), and to 78 when
+        PERM001 was ported to C# (issue #839), and to 79 when
         ASSERT001 was ported to C# (issue #851); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 78,
-                         "CACHE_VERSION must be 78 after the ASSERT001 C# port "
-                         "(issue #851) landed on top of the XPATH001 Rust port "
+        self.assertEqual(loophalt.CACHE_VERSION, 79,
+                         "CACHE_VERSION must be 79 after the ASSERT001 C# port "
+                         "(issue #851) landed on top of the PERM001 C# "
+                         "port (issue #839) landed on top of the XPATH001 Rust port "
                          "(issue #837) landed on top of the CMP001 C# port "
                          "(issue #693) landed on top of the TLS002 Rust port "
                          "(issue #841) landed on top of the XSS005 Python port "
@@ -17551,6 +17553,57 @@ class TestXss005Python(unittest.TestCase):
                "def r(u):\n    # Markup(u)\n    return 'ok'\n")
         self.assertEqual(self._scan_py(src), [])
 
+
+
+class TestPerm001Cs(unittest.TestCase):
+    """Issue #839: PERM001 C# FileSystemAccessRule Everyone ACL grants."""
+
+    def _scan_cs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "PERM001"]
+        finally:
+            os.unlink(path)
+
+    def test_everyone_broad_allow_flagged(self):
+        cases = [
+            'var r = new FileSystemAccessRule("Everyone", '
+            'FileSystemRights.FullControl, AccessControlType.Allow);\n',
+            'var r = new FileSystemAccessRule("BUILTIN\\\\Users", '
+            'FileSystemRights.Modify, AccessControlType.Allow);\n',
+            'var r = new FileSystemAccessRule('
+            'new SecurityIdentifier(WellKnownSidType.WorldSid, null), '
+            'FileSystemRights.Write, AccessControlType.Allow);\n',
+            'var r = new FileSystemAccessRule(\n'
+            '    "Everyone", FileSystemRights.FullControl,\n'
+            '    InheritanceFlags.None, PropagationFlags.None,\n'
+            '    AccessControlType.Allow);\n',
+        ]
+        for src in cases:
+            hits = self._scan_cs(src)
+            self.assertEqual(len(hits), 1, f"expected 1 PERM001 for:\n{src}")
+            self.assertEqual(hits[0].severity, "medium")
+
+    def test_named_readonly_deny_comment_string_silent(self):
+        clean = (
+            'var a = new FileSystemAccessRule("CONTOSO\\\\svc-app", '
+            'FileSystemRights.FullControl, AccessControlType.Allow);\n'
+            'var b = new FileSystemAccessRule("Everyone", '
+            'FileSystemRights.Read, AccessControlType.Allow);\n'
+            'var c = new FileSystemAccessRule("Everyone", '
+            'FileSystemRights.FullControl, AccessControlType.Deny);\n'
+            '// var d = new FileSystemAccessRule("Everyone", '
+            'FileSystemRights.FullControl, AccessControlType.Allow);\n'
+            'var e = "new FileSystemAccessRule(\\"Everyone\\", '
+            'FileSystemRights.FullControl, AccessControlType.Allow)";\n'
+        )
+        self.assertEqual(self._scan_cs(clean), [])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
