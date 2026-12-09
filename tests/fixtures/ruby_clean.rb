@@ -343,3 +343,10 @@ end
 session_id = cookies.encrypted[:token]
 cookies.delete(:session)
 
+# Literal strings marked safe and escape()-wrapped values stay silent (XSS005).
+raw("<b>hi</b>") # safe: literal string marked safe
+"<b>hi</b>".html_safe # safe: literal string marked safe
+raw(escape(params[:name])) # safe: escaped first
+escape(params[:name]).html_safe # safe: escaped first
+# raw(params[:x]) in a comment must stay silent
+example = "raw(params[:x])" # safe: sink named inside a string

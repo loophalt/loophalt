@@ -246,6 +246,10 @@ CACHE_VERSION = 77
 # FileSystemAccessRule grants of FullControl/Modify/Write to Everyone
 # are now reported and caches need rescanning.
 CACHE_VERSION = 78
+# v79: XSS005 now checks Ruby files (issue #847), so previously silent
+# raw() / .html_safe calls on dynamic values are now reported and
+# caches need rescanning.
+CACHE_VERSION = 79
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -15787,7 +15791,8 @@ def rule_XSS005(ctx):
     """insertAdjacentHTML, Vue v-html, Angular bypassSecurityTrust* (js);
     template.HTML() on dynamic values, and text/template executed into
     an http.ResponseWriter (go); Markup() marking dynamic values as
-    trusted HTML (py)."""
+    trusted HTML (py); raw() / .html_safe marking dynamic values as
+    trusted HTML (rb)."""
     out = []
     if ctx.lang == "py":
         py_why = ("Markup() marks a string as trusted HTML, switching "
@@ -15846,6 +15851,79 @@ def rule_XSS005(ctx):
                     "(escaping bypass)", i, py_why, py_fix,
                     taint=_taint_note(taint_var, taint_src,
                                       "Markup.format")))
+        return out
+    if ctx.lang == "rb":
+        rb_why = ("raw() and .html_safe mark a string as trusted HTML, "
+                  "switching off Rails' automatic escaping. Anything "
+                  "user-controlled flowing into it is stored/reflected "
+                  "XSS \u2014 the same hole as template.HTML() in Go "
+                  "(XSS005) through a Rails door.")
+        rb_fix = ("Render the value as plain data and let Rails escape "
+                  "it; only mark strings you fully control as safe, "
+                  "or sanitize() / escape() the value first.")
+
+        def _rb_safe(expr):
+            e = expr.strip()
+            if _xss007_safe(e):
+                return True
+            return re.match(r"(?:\w+\.)?sanitize\s*\(", e) is not None
+
+        def _rb_fire(i, expr, sink):
+            taint_var, taint_src = ctx.flow(expr, i)
+            out.append(ctx.hit(
+                "XSS005", "high",
+                f"Dynamic content via {sink} (escaping bypass)", i,
+                rb_why, rb_fix,
+                taint=_taint_note(taint_var, taint_src, sink)))
+
+        # Masked lines keep executable interpolation visible but blank
+        # plain string contents, so a sink named inside a string
+        # literal stays silent (ERB segments are handled below).
+        masked_lines = [_rb_mask_string_contents(_code_line(l, "rb"))
+                        for l in ctx.lines]
+        for i, line in enumerate(ctx.lines, 1):
+            code = _code_line(line, "rb")
+            fired = False
+            for _m, args in _rb_call_args(ctx, i, r"\braw",
+                                          masked_lines):
+                first = _first_arg(args).strip()
+                if not first or _rb_safe(first):
+                    continue
+                _rb_fire(i, first, "raw()")
+                fired = True
+                break
+            if not fired:
+                for m in re.finditer(r"\.html_safe\b", code):
+                    recv = _xss007_receiver(code[:m.start()])
+                    if not recv or _rb_safe(recv):
+                        continue
+                    _rb_fire(i, recv, "html_safe")
+                    fired = True
+                    break
+            if fired:
+                continue
+            # ERB inside a Ruby string (render inline: "<%= raw(x) %>"):
+            # the code line masks string contents, so check each ERB
+            # output segment in the original line on its own.
+            for seg in re.findall(r"<%[-=]?\s*(.*?)\s*-?%>", line):
+                seg = seg.strip()
+                if not seg or seg.startswith("#"):
+                    continue
+                hit = None
+                mraw = re.search(r"\braw\s*(?:\((.*)\))?$", seg)
+                if mraw and (mraw.group(1) is not None
+                             or seg.startswith("raw ")):
+                    expr = _first_arg(mraw.group(1) or seg[3:]).strip()
+                    if expr and not _rb_safe(expr):
+                        hit = (expr, "raw()")
+                if hit is None and ".html_safe" in seg:
+                    recv = _xss007_receiver(
+                        seg[:seg.index(".html_safe")])
+                    if recv and not _rb_safe(recv):
+                        hit = (recv, "html_safe")
+                if hit is not None:
+                    _rb_fire(i, hit[0], hit[1])
+                    break
         return out
     if ctx.lang == "go":
         go_why = ("template.HTML marks a string as trusted HTML, "
@@ -18219,7 +18297,7 @@ RULES = [
     ("CMP001", ("js", "py", "go", "php", "rb", "cs"), rule_CMP001),
     ("REDIR002", ("js",), rule_REDIR002),
     ("XXE002", ("js",), rule_XXE002),
-    ("XSS005", ("js", "go", "py"), rule_XSS005),
+    ("XSS005", ("js", "go", "py", "rb"), rule_XSS005),
     ("DESER002", ("js", "py"), rule_DESER002),
     ("XSS006", ("py",), rule_XSS006),
     ("DESER003", ("rb",), rule_DESER003),
