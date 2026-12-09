@@ -245,10 +245,13 @@ CACHE_VERSION = 77
 # v78: PERM001 now checks C# files (issue #839), so previously silent
 # FileSystemAccessRule grants of FullControl/Modify/Write to Everyone
 # are now reported and caches need rescanning.
-# v79: ASSERT001 now checks C# files (issue #851), so previously silent
+CACHE_VERSION = 78
+# v79: SES001 flags session_id() with user-controlled input (issue #720),
+# so previously silent session-fixation calls are now reported.
+# v80: ASSERT001 now checks C# files (issue #851), so previously silent
 # Debug.Assert / Trace.Assert calls guarding user input, auth or
 # permissions are now reported and caches need rescanning.
-CACHE_VERSION = 79
+CACHE_VERSION = 80
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -14916,6 +14919,81 @@ def rule_COOKIE001(ctx):
 
 
 # ---------------------------------------------------------------------------
+# SES — PHP session fixation (issue #720)
+# ---------------------------------------------------------------------------
+
+_SES001_WHY = ("Calling session_id() with an attacker-controlled value "
+               "before session_start() forces that session ID on the "
+               "current session — an attacker who can set the victim's "
+               "session ID (e.g. via a link carrying ?PHPSESSID=...) and "
+               "then gets the victim to log in owns the victim's "
+               "authenticated session (CWE-384).")
+_SES001_FIX = ("Never accept a client-supplied session ID: enable "
+               "session.use_strict_mode=1 so uninitialised IDs are "
+               "rejected, and call session_regenerate_id(true) after "
+               "login to rotate the ID.")
+
+_SES001_SINK = re.compile(r"(?<![\w$>:])session_id\s*\(")
+
+
+def rule_SES001(ctx):
+    """PHP session fixation: session_id() with user-controlled input.
+
+    Flags session_id(<tainted>) — a superglobal, or a variable assigned
+    from one, passed as the session ID — at medium (CWE-384). A literal
+    argument, a bare session_id() getter call, and session_regenerate_id()
+    stay silent, as does a variable of unknown origin with no taint
+    visible in this file (a v1 precision choice: it may be
+    server-generated, so it is not flagged without evidence).
+    Method/static calls ($obj->session_id(), Foo::session_id()) and
+    variable-function calls ($session_id(...)) are not the global
+    function and stay silent, as are sinks named only in a comment or
+    a string.
+    """
+    if ctx.lang != "php":
+        return []
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        # Comment stripping comes first, so a sink named only in a
+        # comment stays silent.
+        code = _strip_line_comment(line, ("//", "#"))
+        matches = list(_SES001_SINK.finditer(code))
+        if not matches:
+            continue
+        # _iter_call_args yields one argument string per session_id(
+        # match on the raw line, in order — including matches inside
+        # strings — so only process the yields of matches that are
+        # real code.
+        real_idx = [j for j, m in enumerate(matches)
+                    if not _in_string(code, m.start(), "php")]
+        if not real_idx:
+            continue
+        yields = list(_iter_call_args(ctx.lines, i,
+                                      r"(?<![\w$>:])session_id"))
+        for j in real_idx:
+            if j >= len(yields):
+                continue
+            first = _first_arg(yields[j]).strip()
+            if not first:
+                continue  # getter form: session_id() returns the ID
+            if _is_constant_payload(first):
+                continue  # fixed server-side ID: not attacker-controlled
+            # Taint as of this call only: assignments after it, and
+            # reassignments to trusted data before it, do not count.
+            tainted_here = _php_tainted_asof(ctx.lines, i)
+            taint_var, taint_src = _flow_in(first, tainted_here,
+                                            ctx.lang)
+            if not (taint_var or taint_src):
+                continue
+            out.append(ctx.hit(
+                "SES001", "medium",
+                "session_id() with user-controlled session ID", i,
+                _SES001_WHY, _SES001_FIX,
+                taint=_taint_note(taint_var, taint_src, "session_id")))
+    return out
+
+
+# ---------------------------------------------------------------------------
 # RAND004 — weak randomness (PHP)
 # ---------------------------------------------------------------------------
 
@@ -18156,7 +18234,7 @@ def rule_EXTRACT001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 120 rules
+# Rule registry — 124 rules
 
 # ---------------------------------------------------------------------------
 
@@ -18293,6 +18371,7 @@ RULES = [
     ("KUB003", ("yaml",), rule_KUB003),
     ("KUB004", ("yaml",), rule_KUB004),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
+    ("SES001", ("php",), rule_SES001),
 
 ]
 
@@ -18409,6 +18488,8 @@ RULE_CWE = {
     "CRLF001": "CWE-113",
     "CRLF002": "CWE-113",
     "CMP001": "CWE-208",
+    # Session fixation (CWE-384).
+    "SES001": "CWE-384",
 }
 
 # Short names for the CWEs used above (MITRE titles, shortened).
@@ -18460,6 +18541,7 @@ _CWE_NAMES = {
     "CWE-347": "Improper Verification of Cryptographic Signature",
     "CWE-352": "Cross-Site Request Forgery (CSRF)",
     "CWE-377": "Insecure Temporary File",
+    "CWE-384": "Session Fixation",
     "CWE-434": "Unrestricted Upload of File with Dangerous Type",
     "CWE-470": "Use of Externally-Controlled Input to Select Classes "
                "or Code ('Unsafe Reflection')",
@@ -18800,7 +18882,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 120 rules, fired or not) stays fast. Returns {} when the file
+    all 124 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META

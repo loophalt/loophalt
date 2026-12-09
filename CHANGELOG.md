@@ -26,7 +26,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   access, a Deny rule, and a sink named only in a comment or a
   string stay silent. C# fixtures extended and covered by selftest;
   `scan --rules` lists PERM001 with `js,py,go,php,rb,rs,cs`;
-  `CACHE_VERSION` 78.
+  `CACHE_VERSION` 80.
 
 - **XPATH001 ported to Rust (fixes #837)** — sxd-xpath
   `evaluate_xpath(doc, expr)` and `Factory` builds
@@ -54,6 +54,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   `--fix-dry` suggests the TLS 1.2 pin. Rust fixtures extended and
   covered by selftest; `scan --rules` lists TLS002 with
   `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 75.
+
+- **SES001: PHP session fixation via session_id() with user-controlled input (fixes #720)** — `session_id($_GET['PHPSESSID'])`, a tainted variable, or a concatenated superglobal now fires SES001 (medium, CWE-384). A literal argument, the bare `session_id()` getter, and `session_regenerate_id(true)` stay silent, as do method/static calls and sinks named only in a comment or a string. PHP fixtures extended and covered by selftest; `scan --rules` lists SES001 with `php`; `CACHE_VERSION` 79.
 
 - **XSS005 ported to Python (fixes #849)** — `Markup(tainted)` /
   `markupsafe.Markup(...)` / `jinja2.Markup(...)` / `flask.Markup(...)`

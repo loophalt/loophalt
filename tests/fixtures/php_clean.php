@@ -163,3 +163,8 @@ $multiLineHash = password_hash(
 $u = $_GET['f'];
 $p = sanitize($u);
 file_get_contents($p); // clean: sanitize() may validate
+
+// --- Issue #720: session_id() safe forms stay clean (SES001-safe) ---
+session_id('fixed-server-side-id'); // SES001-safe: literal session ID
+$current = session_id(); // SES001-safe: getter form, no argument
+session_regenerate_id(true); // SES001-safe: rotation is the fix, not the hole

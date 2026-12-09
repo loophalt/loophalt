@@ -355,7 +355,7 @@ EXPECTED = {
                      "REDOS001", "REDOS002", "TLS002", "CRY005", "LOG001", "LOG002", "LDAP001",
                      "RAND004", "JWT001", "JWT002", "NOSQL001", "ERR001", "CORS001", "DBG001",
                      "CRY003", "CRY004", "SEC003", "SEC004", "PATH002", "XPATH001", "CRY006",
-                     "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001"},
+                     "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001", "SES001"},
     "mail_php.php": {"CRLF002"},
     "mixed_vuln.py": {"SEC003", "SEC004", "SEC005", "PATH002", "CORS001",
                       "DBG001", "HDR002"},
@@ -488,6 +488,7 @@ PINNED_MATRIX = {
     ("SEC006", "cs"), ("SEC006", "go"), ("SEC006", "js"), ("SEC006", "php"),
     ("SEC006", "py"), ("SEC006", "rb"), ("SEC006", "rs"),
     ("SEC007", "js"), ("SEC007", "py"), ("SEC007", "rb"),
+    ("SES001", "php"),
     ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
     ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSH001", "py"),
     ("SSH001", "rs"),
@@ -1480,8 +1481,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 123, "SARIF should list all 123 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 123,
+        self.assertEqual(len(rules), 124, "SARIF should list all 124 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 124,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -1784,7 +1785,7 @@ class TestFixtures(unittest.TestCase):
         validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 120 rules with full        descriptions and help links (issue #7), and the empty document
+        """A clean scan (0 results) still lists all 124 rules with full        descriptions and help links (issue #7), and the empty document
         validates — zero results is a valid SARIF document, not a
         defect (Sourcery follow-up to PRs #65/#67)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
@@ -1792,7 +1793,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 123)
+        self.assertEqual(len(rules), 124)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -2201,7 +2202,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("123 rules total", proc.stdout)
+        self.assertIn("124 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2542,8 +2543,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 123,
-                         "--rules should list 123 rule IDs")
+        self.assertEqual(len(ids), 124,
+                         "--rules should list 124 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -12089,13 +12090,15 @@ class TestCache(unittest.TestCase):
         CMP001 was ported to C# (issue #693), and to 77 when
         XPATH001 was ported to Rust (issue #837), and to 78 when
         PERM001 was ported to C# (issue #839), and to 79 when
+        SES001 was added for PHP session fixation (issue #720), and to 80 when
         ASSERT001 was ported to C# (issue #851); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 79,
-                         "CACHE_VERSION must be 79 after the ASSERT001 C# port "
-                         "(issue #851) landed on top of the PERM001 C# "
+        self.assertEqual(loophalt.CACHE_VERSION, 80,
+                         "CACHE_VERSION must be 80 after the ASSERT001 C# port "
+                         "(issue #851) landed on top of the SES001 addition "
+                         "(issue #720) landed on top of the PERM001 C# "
                          "port (issue #839) landed on top of the XPATH001 Rust port "
                          "(issue #837) landed on top of the CMP001 C# port "
                          "(issue #693) landed on top of the TLS002 Rust port "
@@ -12111,8 +12114,8 @@ class TestCache(unittest.TestCase):
                          "landed on top of the AUTH001 Rust port (issue #775) "
                          "landed on top of the DISP001 Python port (issue #359) "
                          "landed on top of the TIMEOUT001 JavaScript port "
-                         "(issue #302) landed on top of the DBG001 C# port "
-                         "(issue #783) landed on top of the "
+                         "(issue #302) landed on top of the DBG001 C# "
+                         "port (issue #783) landed on top of the "
                          "SEC001/SEC002 suffixed-name fix (issue #769) "
                          "landed on top of the LOG002 C# "
                          "port (issue #703) landed on top of the SSH001 Rust "
@@ -17605,6 +17608,68 @@ class TestPerm001Cs(unittest.TestCase):
         )
         self.assertEqual(self._scan_cs(clean), [])
 
+
+class TestIssue720Ses001(unittest.TestCase):
+    """SES001: PHP session fixation via session_id() with user input."""
+
+    @staticmethod
+    def _scan_php(code):
+        with tempfile.NamedTemporaryFile(suffix=".php", mode="w",
+                                         delete=False) as tmp:
+            tmp.write(code)
+            path = tmp.name
+        try:
+            _code, findings = scan(path)
+        finally:
+            os.unlink(path)
+        return findings
+
+    def _ses001(self, code):
+        return [f for f in self._scan_php(code) if f["rule_id"] == "SES001"]
+
+    def test_tainted_session_id_calls_fire(self):
+        # Issue #720: a direct superglobal, a tainted variable, a
+        # concatenated superglobal, and a multi-line call must fire.
+        code = (
+            '<?php\n'
+            "session_id($_GET['PHPSESSID']);\n"
+            "session_start();\n"
+            "$sid = $_REQUEST['sid'];\n"
+            "session_id($sid);\n"
+            "session_id('sess-' . $_COOKIE['id']);\n"
+            "session_id(\n"
+            "    $_POST['sid']\n"
+            ");\n"
+        )
+        hits = self._ses001(code)
+        self.assertEqual({f["line"] for f in hits}, {2, 5, 6, 7},
+                         "tainted session_id() calls should fire")
+        self.assertEqual({f["severity"] for f in hits}, {"medium"})
+
+    def test_safe_forms_stay_silent(self):
+        # Issue #720: a literal argument, the bare getter call,
+        # session_regenerate_id (the fix, not the hole), a reassignment
+        # to trusted data, a source assigned after the call, method /
+        # static / variable-function calls, and sinks named only in a
+        # comment or a string must stay silent.
+        code = (
+            '<?php\n'
+            "session_id('fixed-server-side-id');\n"
+            "$current = session_id();\n"
+            "session_regenerate_id(true);\n"
+            "$sid = $_GET['x'];\n"
+            "$sid = 'fixed';\n"
+            "session_id($sid);\n"
+            "session_id($later);\n"
+            "$later = $_GET['x'];\n"
+            "$obj->session_id($_GET['x']);\n"
+            "Foo::session_id($_GET['x']);\n"
+            "$session_id($_GET['x']);\n"
+            "// session_id($_GET['x']);\n"
+            '$note = "session_id($_GET[\'x\'])";\n'
+        )
+        self.assertEqual(self._ses001(code), [],
+                         "safe session_id() forms should stay silent")
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 
