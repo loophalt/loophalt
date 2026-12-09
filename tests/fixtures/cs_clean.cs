@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.DirectoryServices;
 using System.IdentityModel.Tokens.Jwt;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -39,6 +40,11 @@ public class Clean
         var handler = new HttpClientHandler();
         handler.ServerCertificateCustomValidationCallback = (sender, cert, chain, errors) => errors == SslPolicyErrors.None;
 
+        // TLS002-safe (issue #701): TLS 1.2/1.3 only
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls13; // TLS002-safe
+        var tlsOptions = new SslClientAuthenticationOptions { EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13 }; // TLS002-safe
+        handler.SslProtocols = SslProtocols.Tls12; // TLS002-safe
+
         var token = Request.Headers["Authorization"];
         var validationParameters = new TokenValidationParameters
         {
@@ -62,7 +68,6 @@ public class Clean
         var first = args[0];
         Console.WriteLine(input);
         Console.WriteLine(first);
-
         // NOSQL001 clean (issue #473): literal filter only, no user input
         var client = new MongoClient("mongodb://localhost");
         var users = client.GetDatabase("app").GetCollection<User>("users");
@@ -72,11 +77,30 @@ public class Clean
         // LOG001 clean (issue #590): non-sensitive values stay silent
         _logger.LogInformation("User {User} logged in", username);
         Log.Information("Request completed in {Elapsed} ms", elapsed);
+        // LOG002 clean (issue #703): structured template parameter,
+        // newline-stripped value and a bare variable stay silent
+        var logName = Request.Query["username"];
+        _logger.LogInformation("User login: {Username}", logName);
+        _logger.LogInformation("User login: " + logName.Replace("\n", "").Replace("\r", ""));
+        _logger.LogInformation(logName);
 
         // LDAP001 clean (issue #569): a static filter stays silent
         using var searcher = new DirectorySearcher(entry);
         searcher.Filter = "(objectClass=user)";
         var ldapResult = searcher.FindOne();
+
+        // Guarded extraction: each entry's resolved path is checked
+        // against the destination before writing (ZIP001 stays silent).
+        var destDir = "/tmp/unpacked";
+        using (var archive = ZipFile.OpenRead("upload.zip"))
+        {
+            foreach (var entry in archive.Entries)
+            {
+                var target = Path.GetFullPath(Path.Combine(destDir, entry.FullName));
+                if (!target.StartsWith(Path.GetFullPath(destDir) + Path.DirectorySeparatorChar)) continue;
+                entry.ExtractToFile(target);
+            }
+        }
     }
 
     public void ConfigureApp(string[] args)
@@ -172,6 +196,14 @@ public void StrongAes()
     aes.Mode = CipherMode.CBC;
     aes.IV = RandomNumberGenerator.GetBytes(16);
 }
+// CRY004 clean: a generated IV, and IV bytes built from variables
+public void VariableIv(string ivText, string ivBase64)
+{
+    using var aes = Aes.Create();
+    aes.GenerateIV();
+    aes.IV = Encoding.UTF8.GetBytes(ivText);
+    aes.IV = Convert.FromBase64String(ivBase64);
+}
 // SQLI006: the parameterised forms EF Core provides for raw SQL
 public List<User> SafeEfCore(AppDbContext db, string name)
 {
@@ -214,6 +246,8 @@ public class BindLoopbackOnly
         builder.WebHost.ConfigureKestrel(o => o.Listen(IPAddress.Loopback, 5000)); // BIND001-safe: loopback only
         var listener = new TcpListener(IPAddress.Loopback, 8080); // BIND001-safe: loopback only
         var endpoint = new IPEndPoint(IPAddress.Loopback, 8080); // BIND001-safe: loopback only
+        var listenerParse = new TcpListener(IPAddress.Parse("127.0.0.1"), 8080); // BIND001-safe: loopback only (issue #770)
+        var endpointIpv6 = new IPEndPoint(IPAddress.IPv6Loopback, 8080); // BIND001-safe: IPv6 loopback only (issue #770)
     }
 }
 
@@ -245,4 +279,38 @@ public XmlDocument ParseHardenedXml(string userXml)
     doc.XmlResolver = null;
     doc.LoadXml(userXml);
     return doc;
+}
+
+// --- Issue #785: CLEAR001 stays silent for HTTPS (not FTP) ---
+public void DownloadHttpsFile()
+{
+    var httpsRequest = WebRequest.Create("https://example.com/file.txt"); // CLEAR001-safe: HTTPS, not FTP
+    var httpsRequest2 = (HttpWebRequest)WebRequest.Create("https://example.com/file.txt"); // CLEAR001-safe: HTTPS, not FTP
+}
+
+// --- Issue #783: DBG001-safe developer exception page gated on Development ---
+public void ConfigureDebugPage(WebApplication app)
+{
+    if (app.Environment.IsDevelopment())
+    {
+        app.UseDeveloperExceptionPage(); // DBG001-safe: Development only
+    }
+    if (!app.Environment.IsDevelopment())
+    {
+        app.UseExceptionHandler("/Error");
+    }
+    else
+    {
+        app.UseDeveloperExceptionPage(); // DBG001-safe: else of negated check
+    }
+    // app.UseDeveloperExceptionPage(); // DBG001-safe: commented out
+}
+
+// --- Issue #777: CRLF001-safe fixed header values (C#) ---
+public void SetStaticHeader(HttpResponse Response)
+{
+    Response.Headers.Add("X-Static", "fixed-value"); // CRLF001-safe: literal
+    Response.Headers["X-Static"] = "fixed-value"; // CRLF001-safe: literal
+    Response.Headers.Append("X-Static", "fixed-value"); // CRLF001-safe: literal
+    // Response.Headers.Add("X-User", userInput); // CRLF001-safe: commented out
 }

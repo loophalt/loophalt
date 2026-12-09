@@ -178,6 +178,12 @@ masked = "****" + token[-4..]
 Rails.logger.info("token=#{masked}") # safe: redacted value
 logger.debug("user #{current_user.email} logged in") # safe: identity only
 puts "action: #{action}" # safe: plain action name
+# User input in logs stays clean when sanitised or passed as a
+# separate argument (LOG002, issue #572).
+log_user = params[:username] || 'guest'
+Rails.logger.info("Login attempt for user: %s", log_user) # safe: %-args (known gap)
+log_safe = log_user.gsub(/[\r\n]/, '')
+Rails.logger.info("Login attempt for user: #{log_safe}") # safe: sanitised
 # Zip extraction guarded by a destination-containment check (ZIP001).
 # Zip extraction guarded by a destination-containment check (ZIP001).
 require 'zip'
@@ -307,3 +313,21 @@ File.open("|not_a_shell_pipe", "r")
 URI.open("|not_a_shell_pipe")
 open("reports/summary.txt", "r")
 Kernel.open("reports/summary.txt", "r")
+# Constant-time comparison stays clean (CMP001), as does == on non-secrets.
+if ActiveSupport::SecurityUtils.secure_compare(token, params[:token])
+  render json: { ok: true }
+end
+if Rack::Utils.secure_compare(api_key, request.headers['X-Api-Key'])
+  render json: { ok: true }
+end
+if count == limit # safe: non-secret comparison
+  puts "done"
+end
+
+# --- Issue #719: SEC007 safe counterparts (must stay silent) ---
+sec007_headers = { "Authorization" => "Bearer #{api_token}" }
+Net::HTTP.get(URI("https://api.example.com/items"), sec007_headers) # SEC007-safe: credential in header, not URL
+HTTParty.get("https://api.example.com/items?page=2", timeout: 10) # SEC007-safe: non-sensitive query param
+RestClient.post("https://api.example.com/login", { password: pw }) # SEC007-safe: credential in POST body
+Faraday.get("https://api.example.com/health") # SEC007-safe: no credential parameter
+# HTTParty.get("https://api.example.com/items?token=<redacted>") # SEC007-safe: commented out

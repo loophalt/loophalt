@@ -1,4 +1,5 @@
 # Fixture: clean Python — the scanner must report ZERO findings here.
+import logging
 import os
 import shlex
 import subprocess
@@ -58,6 +59,15 @@ def run_quoted():
     os.system(shlex.quote(user))
     subprocess.run("ls " + shlex.quote(user), shell=True)
     cmd = "ls " + shlex.quote(user)
+    os.system(cmd)
+    return "ok"
+
+
+@app.route('/run-fixed')
+def run_fixed():
+    # A variable holding only a string literal is a fixed command,
+    # not user input (issue #391): no CMD002.
+    cmd = "ls -la"
     os.system(cmd)
     return "ok"
 
@@ -178,6 +188,19 @@ def show_name_safe(request):
     return mark_safe(escape(name))  # XSS006-safe: escaped before mark_safe
 
 
+# --- Issue #572: LOG002-safe log shapes — %-args, structured field,
+# sanitised value and allowlist-validated value stay silent ---
+def log_login_safe(request):
+    username = request.form["username"]
+    logging.info("Login attempt for user: %s", username)  # LOG002-safe: %-args
+    logging.info("login", extra={"user": username})  # LOG002-safe: structured field
+    safe = username.replace("\n", "")
+    logging.info("Login attempt for user: " + safe)  # LOG002-safe: sanitised
+    if not re.match(r"^[a-z0-9_]+$", username):
+        raise ValueError("bad username")
+    logging.info("Login attempt for user: " + username)  # LOG002-safe: validated
+
+
 def tpl_safe(request):
     name = request.args.get('name')
     return render_template_string("Hello {{ '<b>x</b>'|safe }}", name=name)  # XSS006-safe: literal filtered value
@@ -269,3 +292,56 @@ open(safe_path)  # clean: sanitize() may validate
 escaped_path = escape(raw_name)
 open(escaped_path)  # clean: escape() may validate
 
+
+# --- Issue #723: a literal library path is a fixed dependency, not a risk ---
+import ctypes
+
+_lib = ctypes.CDLL("libm.so.6")  # clean: fixed path
+ctypes.cdll.LoadLibrary("libc.so.6")  # clean: fixed path
+# --- Issue #359: DISP001 safe counterparts (must stay silent) ---
+import operator
+
+
+def dispatch_safe(user, handler):
+    name = getattr(user, "display_name")  # DISP001-safe: literal attribute name
+    method = getattr(handler, "list_items")  # DISP001-safe: literal attribute name
+    return name, method
+
+
+def set_attr_safe(obj):
+    setattr(obj, "display_name", "x")  # DISP001-safe: literal attribute name
+    return obj
+
+
+def dispatch_dunder_safe(obj):
+    value = obj.__getattribute__("display_name")  # DISP001-safe: literal name
+    obj.__setattr__("display_name", value)  # DISP001-safe: literal name
+    get = operator.attrgetter("display_name")  # DISP001-safe: literal name
+    return get
+
+
+def dispatch_literal_named(obj, request):
+    # A literal that merely spells a tainted variable's name is inert text.
+    method = request.args.get("method")  # tainted
+    return getattr(obj, "method")  # DISP001-safe: literal, not the variable
+
+
+def render_markup_static():
+    return Markup("<b>static</b>")  # XSS005-safe: literal string marked safe
+
+
+def render_markup_escaped(user_input):
+    return Markup(escape(user_input))  # XSS005-safe: escaped first
+
+
+def render_markup_escaped_format(user_input):
+    return Markup("<b>{}</b>").format(escape(user_input))  # XSS005-safe: escaped arg
+
+
+def render_markup_literal_format():
+    return Markup("<b>{}</b>").format("static")  # XSS005-safe: literal format arg
+
+
+def render_markup_commented(user_input):
+    # A Markup call on user_input would be XSS005: sink in a comment is inert.
+    return "ok"

@@ -242,6 +242,11 @@ Rails.logger.warn(params[:password]) # LOG001 (direct source)
 logger.error("auth #@token") # LOG001 (shorthand interpolation)
 STDOUT.puts("secret=#{secret}") # LOG001 (STDOUT)
 puts "api_key=#{api_key}" # LOG001 (puts)
+# User input interpolated into a log message (LOG002, issue #572).
+log_name = params[:username] # tainted
+Rails.logger.info("Login attempt for user: #{log_name}") # LOG002 (interpolation)
+Rails.logger.info("Login attempt for user: " + log_name) # LOG002 (concatenation)
+
 # Tainted input interpolated into a log message (LOG002).
 username = params[:username] # tainted
 Rails.logger.info("Login attempt for user: #{username}") # LOG002
@@ -414,3 +419,24 @@ open("|ls -la") # CMD008 (bare open with pipe)
 open("|cat #{params[:file]}") # CMD008 (interpolated pipe)
 Kernel.open("|whoami") # CMD008 (Kernel.open with pipe)
 Kernel.open("|grep " + params[:q]) # CMD008 (concatenated pipe)
+# Secrets compared with == leak timing info (CMP001).
+if token == params[:token] # CMP001 (secret compared with ==)
+  render json: { ok: true }
+end
+if api_key == request.headers['X-Api-Key'] # CMP001 (secret compared with ==)
+  render json: { ok: true }
+end
+
+# --- Issue #719: SEC007 credential in URL query string (Ruby) ---
+sec007_key = "<redacted>"
+sec007_url = "https://api.example.com/data?api_key=#{sec007_key}"
+Net::HTTP.get(URI(sec007_url)) # SEC007 (variable behind URI wrapper)
+HTTParty.get("https://api.example.com/data?token=#{params[:token]}", timeout: 10) # SEC007 (interpolation)
+RestClient.get("https://api.example.com/data?password=<redacted>") # SEC007 (literal shape)
+Faraday.get("https://api.example.com/data?api_key=" + sec007_key) # SEC007 (concatenation)
+URI.open("https://api.example.com/data?secret=<redacted>") # SEC007 (URI.open)
+HTTParty.get "https://api.example.com/data?token=#{params[:token]}" # SEC007 (command-style, no parens)
+RestClient.get(
+  "https://api.example.com/data?password=<redacted>") # SEC007 (URL on next line)
+@sec007_url = "https://api.example.com/data?token=#{params[:token]}"
+Net::HTTP.get(URI(@sec007_url)) # SEC007 (instance-variable URL)

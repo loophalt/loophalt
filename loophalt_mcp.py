@@ -71,6 +71,34 @@ TOOLS = [
                                            "refs) instead of the working "
                                            "tree — finds secrets that "
                                            "were committed and removed."},
+                "baseline": {"type": "string",
+                             "description": "Path to a baseline JSON file "
+                                            "(relative to the scanned root); "
+                                            "findings recorded in it are "
+                                            "hidden (matches --baseline)."},
+                "exclude": {"type": "string",
+                            "description": "Comma-separated directory names "
+                                           "or patterns to skip (matches "
+                                           "--exclude)."},
+                "config": {"type": "string",
+                           "description": "Path to a Loophalt config JSON "
+                                          "file (relative to the scanned "
+                                          "root; matches --config)."},
+                "max_size": {"type": "integer",
+                             "minimum": 1,
+                             "description": "Skip files larger than this "
+                                            "many kilobytes (minimum 1; "
+                                            "matches --max-size)."},
+                "cache": {"type": "string",
+                          "description": "Path to an incremental scan cache "
+                                         "JSON file (.loophalt-cache.json, "
+                                         "relative to the scanned directory; "
+                                         "matches --cache)."},
+                "jobs": {"type": "integer",
+                         "minimum": 0,
+                         "description": "Number of parallel worker "
+                                        "processes (0 = one per CPU, clamped "
+                                        "to CPU count; matches --jobs)."},
             },
             "required": ["path"],
         },
@@ -107,11 +135,79 @@ def _text(text, is_error=False):
             "isError": is_error}
 
 
+def _resolve_under_root(scan_path, raw_path, label):
+    root = os.path.realpath(
+        scan_path if os.path.isdir(scan_path)
+        else (os.path.dirname(os.path.abspath(scan_path)) or ".")
+    )
+    candidate = os.path.realpath(
+        raw_path if os.path.isabs(raw_path) else os.path.join(root, raw_path)
+    )
+    try:
+        inside = os.path.commonpath([root, candidate]) == root
+    except ValueError:
+        inside = False
+    if not inside:
+        return None, f"loophalt: {label} path escapes scanned root: {raw_path}"
+    return candidate, None
+
+
+def _check_workspace_root(path):
+    """If LOOPHALT_MCP_ROOT is configured, ensure path stays inside it."""
+    ws = os.environ.get("LOOPHALT_MCP_ROOT", "").strip()
+    if not ws:
+        return None
+    ws_real = os.path.realpath(ws)
+    target_real = os.path.realpath(path)
+    try:
+        inside = os.path.commonpath([ws_real, target_real]) == ws_real
+    except ValueError:
+        inside = False
+    if not inside:
+        return f"loophalt: path escapes configured workspace root: {path}"
+    return None
+
+
 def tool_scan(args):
     path = args.get("path", "")
     if not path or not os.path.exists(path):
         return _text(f"loophalt: no such file or directory: {path}",
                      is_error=True)
+    ws_err = _check_workspace_root(path)
+    if ws_err:
+        return _text(ws_err, is_error=True)
+    resolved_paths = {}
+    for key in ("baseline", "config", "cache"):
+        val = args.get(key)
+        if val:
+            resolved, err = _resolve_under_root(path, str(val), key)
+            if err:
+                return _text(err, is_error=True)
+            if key == "cache":
+                if not os.path.isdir(path):
+                    return _text(
+                        "loophalt: cache requires path to be a directory",
+                        is_error=True)
+                if not os.path.basename(resolved).endswith(
+                        ".loophalt-cache.json"):
+                    return _text(
+                        "loophalt: cache filename must end with "
+                        ".loophalt-cache.json",
+                        is_error=True)
+            resolved_paths[key] = resolved
+    max_size = args.get("max_size")
+    if max_size is not None:
+        max_size = int(max_size)
+        if max_size < 1:
+            return _text("loophalt: max_size must be >= 1", is_error=True)
+    jobs = args.get("jobs")
+    if jobs is not None:
+        jobs = int(jobs)
+        if jobs < 0:
+            return _text("loophalt: jobs must be >= 0", is_error=True)
+        cpu_cap = os.cpu_count() or 1
+        if jobs > cpu_cap:
+            jobs = cpu_cap
     with tempfile.NamedTemporaryFile(suffix=".json",
                                      delete=False) as tmp:
         out_path = tmp.name
@@ -123,6 +219,15 @@ def tool_scan(args):
             cmd += ["--diff", args["diff"]]
         if args.get("history"):
             cmd += ["--history"]
+        for key in ("baseline", "config", "cache"):
+            if key in resolved_paths:
+                cmd += [f"--{key}", resolved_paths[key]]
+        if args.get("exclude"):
+            cmd += ["--exclude", str(args["exclude"])]
+        if max_size is not None:
+            cmd += ["--max-size", str(max_size)]
+        if jobs is not None:
+            cmd += ["--jobs", str(jobs)]
         proc = _run_scanner(cmd)
         if proc.returncode == 2:
             return _text(proc.stderr.strip() or "loophalt: scan error",

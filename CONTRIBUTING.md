@@ -28,7 +28,7 @@ def rule_SEC042(ctx):
 
 One exception: the SQL-injection family (SQLI001–SQLI007) is implemented
 as per-language helpers `_sqli_js`, `_sqli_py`, `_sqli_go`, `_sqli_php`,
-`_sqli_rb` and `_sqli_rs` instead of a single `rule_SQLI...` function.
+`_sqli_rb`, `_sqli_cs` and `_sqli_rs` instead of a single `rule_SQLI...` function.
 
 Rule IDs are grouped by family:
 
@@ -58,6 +58,7 @@ Rule IDs are grouped by family:
 | `JWT`     | JWT validation flaws                                         |
 | `KUB`     | Kubernetes manifest misconfiguration                         |
 | `LDAP`    | LDAP injection                                               |
+| `LIB`     | native library loaded from a user-controlled path            |
 | `LOG`     | secrets passed to logging calls                              |
 | `LS`      | secrets stored in browser storage                            |
 | `MASS`    | mass assignment with raw params                              |
@@ -65,6 +66,7 @@ Rule IDs are grouped by family:
 | `NOSQL`   | NoSQL injection                                              |
 | `PATH`    | path traversal / file handling                               |
 | `PERM`    | world-writable file permissions                              |
+| `PLG`     | native plugin loaded from a user-controlled path             |
 | `PPROF`   | Go pprof debug endpoints exposed                             |
 | `PROTO`   | prototype pollution                                          |
 | `RAND`    | insecure randomness                                          |

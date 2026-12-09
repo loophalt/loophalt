@@ -13,6 +13,7 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"io"
@@ -22,7 +23,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"plugin"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,6 +51,13 @@ func handle(w http.ResponseWriter, r *http.Request) {
 
 func runIt() {
 	exec.Command("/usr/bin/ls", "-la").Run() // direct binary, no shell
+}
+
+func runFixed() {
+	// A variable holding only a string literal is a fixed command,
+	// not user input (issue #391): no CMD003.
+	cmd := "ls"
+	exec.Command("sh", "-c", cmd).Run()
 }
 
 func runAllowlisted(w http.ResponseWriter, r *http.Request) {
@@ -340,6 +351,14 @@ func mongoSafeFilter(w http.ResponseWriter, r *http.Request) {
 	users.FindOne(context.Background(), filter)
 }
 
+// Issue #572: LOG002-safe log shapes — %-args and sanitised value.
+func logLoginSafe(w http.ResponseWriter, r *http.Request) {
+	username := r.FormValue("username") // tainted
+	log.Printf("Login attempt for user: %s", username) // LOG002-safe: %-args
+	safe := strings.ReplaceAll(username, "\n", "")
+	log.Println("Login attempt for user: " + safe) // LOG002-safe: sanitised
+}
+
 // --- Issue #361: EXC001-safe Go counterparts — the error is handled ---
 func readHandled() error {
 	data, err := os.ReadFile("a.txt")
@@ -381,4 +400,115 @@ func safeDerived(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("f")
 	p := sanitize(q)
 	os.ReadFile(p) // clean: sanitize() may validate
+}
+
+// --- Issue #714: MASS001 Go port — binding into a dedicated DTO stays silent ---
+var gormDBClean *gorm.DB
+
+func massGoDTOCreate(c *gin.Context) {
+	var req CreateUserRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		return
+	}
+	user := User{Name: req.Name, Email: req.Email}
+	gormDBClean.Create(&user)
+}
+
+func massGoDTOBind(c *gin.Context) {
+	var form UserForm
+	c.Bind(&form)
+	_ = form
+}
+
+func massGoDTODecode(r *http.Request) {
+	var input CreateUserInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		return
+	}
+	_ = input
+}
+
+func massGoDTODecoderVar(r *http.Request) {
+	dec := json.NewDecoder(r.Body)
+	var payload CreateUserPayload
+	dec.Decode(&payload)
+	_ = payload
+}
+
+func massGoDTOUnmarshal(r *http.Request) {
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	var dto UserDTO
+	json.Unmarshal(body, &dto)
+	_ = dto
+}
+// --- Issue #722: a literal plugin path is a fixed deployment detail ---
+func loadFixedPlugin() {
+	p, err := plugin.Open("/usr/lib/app/plugins/auth.so")
+	if err != nil {
+		return
+	}
+	_ = p
+}
+
+// --- Issue #716: DISP001 Go port — literal and allowlisted names stay silent ---
+type dispSvcClean struct{}
+
+func (dispSvcClean) Save()   {}
+func (dispSvcClean) Delete() {}
+
+func dispLiteral(w http.ResponseWriter, r *http.Request) {
+	v := reflect.ValueOf(dispSvcClean{})
+	v.MethodByName("Save").Call(nil)
+}
+
+func dispMapGuard(w http.ResponseWriter, r *http.Request) {
+	action := r.FormValue("action")
+	allowed := map[string]bool{"Save": true, "Delete": true}
+	if !allowed[action] {
+		return
+	}
+	v := reflect.ValueOf(dispSvcClean{})
+	v.MethodByName(action).Call(nil)
+}
+
+func dispPositiveGuard(w http.ResponseWriter, r *http.Request) {
+	action := r.FormValue("action")
+	allowed := []string{"Save", "Delete"}
+	v := reflect.ValueOf(dispSvcClean{})
+	if slices.Contains(allowed, action) {
+		v.MethodByName(action).Call(nil)
+	}
+}
+
+func dispSwitchGuard(w http.ResponseWriter, r *http.Request) {
+	action := r.FormValue("action")
+	switch action {
+	case "Save", "Delete":
+	default:
+		return
+	}
+	v := reflect.ValueOf(dispSvcClean{})
+	v.MethodByName(action).Call(nil)
+}
+
+func dispSwitchCase(w http.ResponseWriter, r *http.Request) {
+	action := r.FormValue("action")
+	v := reflect.ValueOf(dispSvcClean{})
+	switch action {
+	case "Save":
+		v.MethodByName(action).Call(nil)
+	default:
+		return
+	}
+}
+
+func dispMapLookup(w http.ResponseWriter, r *http.Request) {
+	action := r.FormValue("action")
+	methods := map[string]string{"save": "Save", "delete": "Delete"}
+	name, ok := methods[action]
+	if !ok {
+		return
+	}
+	v := reflect.ValueOf(dispSvcClean{})
+	v.MethodByName(name).Call(nil)
 }

@@ -70,6 +70,11 @@ curl_setopt($ch, CURLOPT_SSLVERSION, 'TLSv1.0'); // TLS002
 $password = $_POST['password'];
 error_log("login attempt: " . $password); // LOG001
 
+// Issue #572: LOG002 log injection via unsanitised user input.
+$username = $_POST['username']; // tainted
+error_log("Login attempt for user: " . $username); // LOG002 (concatenation)
+error_log("Login attempt for user: $username"); // LOG002 (interpolation)
+
 $res = ldap_search($ldap, 'dc=example,dc=com', '(uid=' . $_GET['u'] . ')'); // LDAP001
 
 $cipher = 'aes-256-ecb'; // CRY005

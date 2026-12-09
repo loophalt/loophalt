@@ -6,6 +6,117 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **XSS005 ported to Python (fixes #849)** — `Markup(tainted)` /
+  `markupsafe.Markup(...)` / `jinja2.Markup(...)` / `flask.Markup(...)`
+  now fire XSS005 (high, CWE-79) when the argument is dynamic
+  (tainted, concatenated, an f-string, or otherwise built at runtime),
+  as does a `Markup(...)` literal formatted with dynamic data
+  (`Markup("<b>{}</b>").format(user_input)`). A literal string marked
+  safe, a value escaped first (`escape(...)`), and a sink named only
+  in a comment stay silent. Python fixtures extended and covered by
+  selftest; `scan --rules` lists XSS005 with `js,go,py`;
+  `CACHE_VERSION` 74.
+
+- **SEC007 ported to Ruby (fixes #719)** — `Net::HTTP.*`, `URI.open`,
+  `HTTParty.*`, `RestClient.*` and `Faraday.*` calls now fire SEC007
+  (medium, CWE-598) when the URL carries a credential query parameter
+  (`?api_key=` / `?token=` / `?password=` ...), including a URL built in
+  a variable behind `URI(...)`. A credential in an Authorization header,
+  a non-sensitive query parameter and a POST-body credential stay
+  silent. Ruby fixtures extended and covered by selftest;
+  `scan --rules` lists SEC007 with `py,js,rb`; `CACHE_VERSION` 73.
+
+- **DISP001 ported to Go (fixes #716)** — reflect `MethodByName(...)`
+  now fires DISP001 (high, CWE-470) when the method name is user input:
+  a tainted variable, a direct request source
+  (`v.MethodByName(r.FormValue("op"))`), a concatenation, or an
+  `fmt.Sprintf` build. `MethodByName` turns a string into a method
+  call, so a user-controlled name hands the attacker every exported
+  method on the value. A literal name stays silent, as does a name
+  checked against an allowlist before the sink — a map / comma-ok /
+  `slices.Contains` exit guard, an enclosing positive guard, a
+  `switch` with an exiting default or a literal case around the sink,
+  or a name read from a `map[string]string` literal with only literal
+  values. A sink inside the rejection branch, a guard after the sink,
+  a reassignment after the guard (including one on the sink's own
+  line), an exit guard nested in another conditional, a literal
+  switch case reached by `fallthrough`, an `||`-weakened comma-ok
+  guard, and an allowlist built from request input still fire; the
+  guard scans are bounded to the enclosing function so crafted
+  guard-heavy files cannot stall the scan. Go fixtures extended
+  and covered by selftest; `scan --rules` lists DISP001 with
+  `rb,php,py,go`; `CACHE_VERSION` 69.
+
+- **CSRF001 ported to Rust (fixes #773)** — a served axum / actix-web app that registers state-changing handlers now fires CSRF001 (medium, CWE-352) once, at the first registration: axum `.route(path, post(h))` / `put` / `patch` / `delete`, a `get(h).post(h)` method-router chain, a bare-handler route, a multi-line `.route(` call, and actix `web::post()` / `web::delete()` routes (including `web::resource(...).route(...)` and `web::route()`). GET-only routes, a file with a token-middleware marker (`CsrfConfig` / any `csrf` crate use) or a `SameSite::Strict` session cookie, a reqwest client `.post()` call, a registration named only in a comment, and a routes file that is never served all stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists CSRF001 with `js,py,go,php,rs`; `CACHE_VERSION` 70.
+- **AUTH001 ported to Rust (fixes #775)** — axum `Router::route` / `.route` and actix-web `web::scope` / `web::resource` routes under /admin (or similar) now fire AUTH001 (medium, CWE-306) when no auth middleware covers them: a route on a plain router, a multi-line chain, a nested router mounted under /admin via `.nest`, and an actix scope/resource all fire. The same route stays silent under an auth layer (chained after or before the route, on the method router, on the router variable, or as a trailing router layer), under an actix `.wrap`, and on a public path; a trailing comment naming auth is not middleware. Rust fixtures extended and covered by selftest; `scan --rules` lists AUTH001 with `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 66.
+- **CORS002 ported to Rust (fixes #782)** — `CorsLayer::permissive()`,
+  `allow_origin(Any)` / `AllowOrigin::any()` and
+  `allow_origin(AllowOrigin::mirror())` now fire CORS002 (high, CWE-942):
+  a tower-http layer that reflects any Origin, and credentials combined
+  with a wildcard origin (`.allow_credentials(true)` on a layer that
+  allows any origin) in the same file. An explicit origin list
+  (`allow_origin(["https://app.example.com".parse().unwrap()])`) with
+  credentials stays silent. Rust fixtures extended and covered by
+  selftest; `scan --rules` lists CORS002 with `js,py,go,php,rb,rs`;
+  `CACHE_VERSION` 71.
+
+- **DBG001 ported to C# (fixes #783)** — `app.UseDeveloperExceptionPage()`
+  wired without an environment gate now fires DBG001 (medium, CWE-489):
+  the ASP.NET Core developer exception page ships stack traces and
+  request details to anyone who triggers an error. A call gated behind
+  `if (app.Environment.IsDevelopment())` (braced, brace-less, or the
+  else branch of a negated check), or after an early return for
+  non-Development environments, stays silent, as do calls named only in
+  a comment or a string. C# fixtures extended and covered by selftest;
+  `scan --rules` lists DBG001 with `js,py,go,php,rb,cs`;
+  `CACHE_VERSION` 63.
+
+- **LOG002 ported to C# (fixes #703)** — `ILogger` extension methods (`LogTrace` / `LogDebug` / `LogInformation` / `LogWarning` / `LogError` / `LogCritical` on any receiver) and the static Serilog `Log.Verbose` / `Debug` / `Information` / `Warning` / `Error` / `Fatal` shape now fire LOG002 (medium, CWE-117) when user input is built into the message: `$"User login: {username}"` interpolation (including `$@"..."` / `@$"..."`), `"User login: " + username` concatenation, or a `string.Format(...)` build. A structured template with the value as a parameter (`LogInformation("User login: {Username}", username)`), a bare tainted variable, and a value sanitised with `.Replace("\n", "")` / `.Replace("\r", "")` or URL/HTML encoding stay silent. C# fixtures extended and covered by selftest; `scan --rules` lists LOG002 with `js,py,go,php,rb,cs`; `CACHE_VERSION` 61.
+
+- **CLEAR001 ported to C# (fixes #785)** — `FtpWebRequest.Create(...)`, `(FtpWebRequest)WebRequest.Create("ftp://...")` and `WebRequest.Create("ftp://...")` now fire CLEAR001 (medium, CWE-319): `FtpWebRequest` is .NET's built-in FTP client and sends credentials and data in cleartext. `WebRequest.Create("https://...")` stays silent. C# fixtures extended and covered by selftest; `scan --rules` lists CLEAR001 with `js,py,go,php,rb,cs`; `CACHE_VERSION` 59.
+- **SSH001 ported to Rust (fixes #784)** — `sess.handshake(&tcp)` (ssh2 crate `Session::handshake`) with no host-key verification in the same file now fires SSH001 (high, CWE-295): the ssh2 crate performs no host-key verification by default, so the handshake succeeds against any server. A file that verifies the key against known hosts (`session.knownhosts()` + `check` / `check_port`) or compares the `session.host_key()` fingerprint stays silent. Rust fixtures extended and covered by selftest; `scan --rules` lists SSH001 with `js,py,go,php,rb,rs`; `CACHE_VERSION` 60.
+
+- **TLS003 ported to Rust (fixes #702)** — openssl `SslConnectorBuilder::set_verify(SslVerifyMode::NONE)` and a rustls custom verifier whose `verify_server_cert` body is a lone `Ok(...)` now fire TLS003 (high, CWE-295). A builder that verifies with `SslVerifyMode::PEER` (or a default `TlsConnector`), and a verifier that does real work — returning `Err(...)` on failure, a check, or a second statement — stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists TLS003 with `js,py,php,rb,rs`; `CACHE_VERSION` 53.
+
+- **XXE001 ported to C# (fixes #565)** — `XmlDocument.Load` / `LoadXml` on a document whose `XmlResolver` was never set to `null` (when the loaded XML is not a static literal), `XmlReader.Create` with `DtdProcessing.Parse` (including a settings variable carrying it), and `XDocument.Load` / `Parse` fed such a reader now fire XXE001 (high, CWE-611). Setting `doc.XmlResolver = null` (including an object-initializer assignment), `DtdProcessing.Prohibit` / `Ignore`, and loading a static literal stay silent. C# fixtures extended and covered by selftest; `scan --rules` lists XXE001 with `py,php,cs`; `CACHE_VERSION` 51.
+
+- **XPATH001 ported to C# (fixes #568)** — `SelectSingleNode` / `SelectNodes` on an `XmlDocument` / `XmlNode`, and `Select` / `Evaluate` on an `XPathNavigator` (or a `CreateNavigator()` result), now fire XPATH001 (high, CWE-643) when the XPath expression is built from user input — a tainted variable, concatenation or `$"..."` interpolation. A literal expression stays silent, as do `Select` / `Evaluate` calls whose argument is a lambda (`=>`). C# fixtures extended and covered by selftest; `scan --rules` lists XPATH001 with `js,py,php,rb,cs`; `CACHE_VERSION` 51.
+
+- **TIMEOUT001 ported to C# (fixes #593)** — `new HttpClient(...)` now fires TIMEOUT001 (medium, CWE-400) when no `Timeout = ...` assignment appears anywhere in the file: .NET's `HttpClient` defaults to a 100s timeout, so the rule flags the missing explicit timeout rather than an unbounded wait. Any `.Timeout = ...` assignment in the file stays silent. `HttpClientFactory` clients are out of scope (they need cross-file analysis). C# fixtures extended and covered by selftest; `scan --rules` lists TIMEOUT001 with `py,rb,rs,cs`; `CACHE_VERSION` 51.
+
+- **JWT002 ported to C# (fixes #472)** — `TokenValidationParameters` with `ValidateIssuerSigningKey = false`, `ValidAlgorithms` containing `SecurityAlgorithms.None` / `"none"`, a `SignatureValidator` that builds a `JwtSecurityToken` without validation, or a `SymmetricSecurityKey` built from a weak literal (`"secret"`, `"changeme"`, `"password"`, `"123456"`, `"key"`) now fire JWT002 (high, CWE-347). `ValidateIssuerSigningKey = true` with a real key and `ValidAlgorithms` pinned to e.g. `SecurityAlgorithms.HmacSha256` stay silent. C# fixtures extended and covered by selftest; `scan --rules` lists JWT002 with `js,py,php,go,rb,rs,cs`; `CACHE_VERSION` 51.
+
+- **New rule CMD008: Ruby `open("|…")` pipe command execution (fixes #721)** — `Kernel#open` / bare `open()` with a leading `'|'` argument now fires CMD008 (critical, CWE-78): Ruby runs the string after the pipe as a shell command, with a taint note when the pipe string carries user input (interpolation or concatenation). `File.open` / `URI.open` and a plain filename argument stay silent. Ruby fixtures extended and covered by selftest; `scan --rules` lists CMD008 with `rb`; `CACHE_VERSION` 50.
+
+- **SSTI001 ported to Rust (fixes #706)** — `Tera::one_off(tpl, ...)`, `tera.render_str(tpl, ...)` and `handlebars.render_template(tpl, ...)` (including `Handlebars::render_template`) now fire SSTI001 (high, CWE-1336) when the template argument is user input — a tainted variable, a direct `env::args()` use, a `format!` build, a `+` concatenation, or a variable built that way before the sink (including an `.as_str()` view). A literal template, a `format!` with no `{}` placeholder, and `render("name", ...)` (a fixed template name) stay silent, as do sinks named only in a comment or a string. Rust fixtures extended and covered by selftest; `scan --rules` lists SSTI001 with `js,py,go,php,rb,rs`; `CACHE_VERSION` 55.
+- **CRY004 ported to Rust (fixes #698)** — fixed bytes passed as the
+  IV argument to `cbc::Encryptor` / `Decryptor` construction now fire
+  CRY004 (medium, CWE-329): `GenericArray::from_slice(b"...")`,
+  `b"...".into()`, `[0u8; 16]` repeats and `[1u8, 2u8, ...]` element
+  lists in `::new` / `::new_from_slices` (including `cbc::`-qualified
+  and turbofish forms). A variable IV, an `OsRng` / `rand` IV, a
+  short (< 8 byte) literal, a byte-string key in the first argument
+  and a literal in a trailing comment stay silent. Rust fixtures
+  extended and covered by selftest; `scan --rules` lists CRY004 with
+  `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 57.
+
+- **CRY004 ported to C# (fixes #697)** — fixed bytes assigned to a
+  symmetric cipher's IV now fire CRY004 (medium, CWE-329):
+  `aes.IV = Encoding.UTF8.GetBytes("...")` (including verbatim
+  strings), `Convert.FromBase64String("...")` /
+  `Convert.FromHexString("...")`, `new byte[16] { 1, 2, ... }` and
+  C# 12 collection-expression literals, including object-initializer
+  `IV =` assignments. `aes.GenerateIV()`,
+  `RandomNumberGenerator.GetBytes(16)`, IV bytes built from a
+  variable or an interpolated string, and `==` comparisons stay
+  silent; an all-zero array remains CRY005's case. C# fixtures
+  extended and covered by selftest; `scan --rules` lists CRY004 with
+  `js,py,go,php,rb,cs`; `CACHE_VERSION` 54.
+
+- **TLS002 ported to C# (fixes #701)** — `ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls / Tls11`, `SslClientAuthenticationOptions.EnabledSslProtocols = SslProtocols.Tls / Tls10 / Tls11` and `HttpClientHandler.SslProtocols = SslProtocols.Tls10 / Tls11` now fire TLS002 (medium, CWE-327). `SecurityProtocolType.Tls12` and `SslProtocols.Tls12 | SslProtocols.Tls13` stay silent, and `--fix-dry` suggests the TLS 1.2 pin. C# fixtures extended and covered by selftest; `scan --rules` lists TLS002 with `js,py,go,php,rb,cs`; `CACHE_VERSION` 53.
+
+- **MASS001 ported to Go (fixes #714)** — gin `ShouldBindJSON` / `Bind` / `ShouldBind` and `json.NewDecoder(r.Body).Decode` / `json.Unmarshal` of the request body straight into a struct now fire MASS001 (high, CWE-915), as does a decoder held in a variable (`dec := json.NewDecoder(r.Body); dec.Decode(&user)`) and a bind split across lines. Binding into a dedicated DTO/request struct — by variable or declared-type name (`CreateUserRequest`, `...Input`, `...Form`, `...Payload`, `...DTO`) — stays silent, as do a non-pointer target, a decoder fed a non-body source, `Unmarshal` of bytes that are not request-body bytes, and a sink named only in a comment or a string. Go fixtures extended and covered by selftest; `scan --rules` lists MASS001 with `rb,py,go`; `CACHE_VERSION` 56.
+
 - **BIND001 ported to C# (fixes #695)** — Kestrel / socket binds to all interfaces now fire BIND001 (medium, CWE-200): `UseUrls("http://0.0.0.0:5000")` and `Urls.Add("http://0.0.0.0:5000")` (including the `http://*:5000` wildcard), `ConfigureKestrel(o => o.ListenAnyIP(5000))` / `Listen(IPAddress.Any, ...)`, and `new TcpListener(IPAddress.Any, port)` / `new IPEndPoint(IPAddress.Any, port)`. `127.0.0.1`, `IPAddress.Loopback` and `ListenLocalhost` stay silent. C# fixtures extended and covered by selftest; `scan --rules` lists BIND001 with `js,py,go,php,rb,rs,cs`; `CACHE_VERSION` 50.
 
 - **CRY007 ported to Rust (fixes #699)** — `bcrypt::hash(pw, <n>)` and `bcrypt::hash_with_result(pw, <n>)` with a numeric cost below 10 now fire CRY007 (high at cost <= 4, medium at 5-9, CWE-916), matching the existing C#/Go branches. `bcrypt::hash(pw, 12)`, `bcrypt::DEFAULT_COST`, a variable cost and the boundary cost of 10 stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists CRY007 with `js,py,cs,php,go,rs`; `CACHE_VERSION` 51.
@@ -38,7 +149,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   allowlist validation) or inline. Fixtures extended and covered by
   selftest; `scan --rules` lists LOG002 with `js,py,go,php,rb`;
   `CACHE_VERSION` 45.
-
+- **DISP001 ported to Python (fixes #359)** — `getattr(obj, name)` /
+  `setattr(obj, name, value)` now fire DISP001 (high, CWE-470) when the
+  attribute name is user-controlled — a tainted variable, a direct
+  `request.args` / `request.form` / `input()` use, or a name built from
+  user input with an f-string, `%` formatting, `.format()` or
+  concatenation — as do `obj.__getattribute__(name)`,
+  `obj.__setattr__(name, value)` and `operator.attrgetter(name)`.
+  Literal attribute names (`getattr(obj, "name")`) stay silent, as do
+  names built only from constants and sinks named only in a comment or
+  a string literal. Python fixtures extended and covered by selftest;
+  `scan --rules` lists DISP001 with `rb,php,py`; `CACHE_VERSION` 65.
 - **AUTH001 ported to Ruby (fixes #355)** — a Rails admin controller
   (`Admin::UsersController`, or a controller nested in `module Admin`)
   with no authentication now fires AUTH001 (medium, CWE-306) once per
@@ -248,6 +369,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   verification enabled stays silent, as do comment-only and string-only
   mentions. C# fixtures extended and covered by selftest;
   `CACHE_VERSION` 47.
+- **TIMEOUT001 ported to JavaScript (fixes #302)** — `fetch()` and
+  `axios.<verb>()` / `axios()` calls with no timeout signal now fire
+  TIMEOUT001 (medium, CWE-400), mirroring the Python `requests`
+  branch. A `signal:` (`AbortSignal.timeout(...)` or an
+  `AbortController`'s signal) on fetch, or `timeout:` / `signal:` in
+  the axios config, stays silent. A call spanning multiple lines
+  fires on its opening line, exactly like the Python branch. JS
+  fixtures extended and covered by selftest; `scan --rules` lists
+  TIMEOUT001 with `py, rb, js, rs, cs`; `CACHE_VERSION` 64.
 
 - **XPATH001 ported to Ruby (fixes #357)** — Nokogiri
   `.xpath()` / `.search()` / `.at_xpath()` / `.at()` with a user-controlled
@@ -593,6 +723,22 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Performance
 
+- **Minified lines packed with sinks scan ~20x faster (fixes #691)**
+  — an 860 KB one-line JS file of sink calls on tainted values took
+  ~40 s and now takes ~2 s on the same machine, with findings
+  byte-identical on the full fixture corpus. Two rescans-per-question
+  are now computed once per line: `_in_string` rescanned the line
+  from position 0 for every regex match and call site (quadratic in
+  line length), so it now answers from the line's string/comment
+  spans, computed once and cached (a differential check over ~50K
+  positions confirms the spans answer exactly like the old scan);
+  and `_suppressed` re-ran the skip-marker regex over the whole line
+  for every finding, so the marker is now parsed once per line and
+  reused. A benchmark fixture
+  `tests/fixtures/js_minified_sinks.js` (regenerate with
+  `scripts/gen_minified_fixture.py`) holds the sink-packed line and
+  its findings are pinned by `TestIssue691LongLines` in selftest.
+
 - **Interprocedural taint no longer super-linear in function count
   (fixes #393)** — `_interproc_facts` re-collected every function's
   call sites by rescanning the whole file on every fixpoint round,
@@ -658,7 +804,11 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   as-of taint views, and a clean multi-line call
   (`os.system(\n "ls")`) or clean multi-line assignment stays
   silent. Covered by `TestIssue574MultilineSinkCalls` in selftest;
-  `CACHE_VERSION` 46.
+  `CACHE_VERSION` 75.
+
+- **CMD003 stays silent on literal-assigned command variables (fixes #391)** — `exec.Command("sh", "-c", cmd)` fired whenever the last argument was a variable, even when that variable only ever held a string literal (`cmd := "ls"`), while the Python half (`x = "safe"; os.system(x)`) was already silent via the `shlex.quote()` helper (issue #385). The Go rule now resolves a same-file, single-assignment string literal for the trailing variable and treats it as a fixed command; a later reassignment to a source (`cmd = os.Args[1]`) or an augmented assignment (`cmd += os.Args[1]`) still fires, and the Python shell-safe check now treats a later augmented assignment the same way. Py/Go fixtures extended and covered by selftest; `CACHE_VERSION` is 67 in the merged tree so caches written before this fix are rescanned.
+
+- **SEC001/SEC002 miss suffixed secret names (fixes #769)** — a hardcoded secret whose variable name carries a numeric or `_N` suffix (`password2`, `password_2`, `my_password2`, `passwd1`, `pwd2`, `api_key2`, `api_key_2`, `access_token1`, `secret_token2`) was silently missed in every language the rules cover, because the name patterns required the assignment operator immediately after the name. The patterns now allow only a digit / `_digits` suffix before the operator, so a plural list name (`api_keys = [...]`) and a different identifier (`password_hash`, `passwordHash`) stay silent, as do placeholder values. `secret_token` joins the SEC001 name set alongside `secret_key`. Covered by selftest across js, py, go, php, cs, rs, rb, tf, yaml and Dockerfiles; `CACHE_VERSION` 62.
 
 - **Stdin scan review fixes (follow-up to #417)** — the CodeRabbit /
   Sourcery findings that went into main with the merged stdin scan
@@ -801,6 +951,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   double-quoted form behaves the same way today.
 
 ### Fixes
+
+- **Top-level `--help` and module docstring now list the full language scope (fixes #786)** — both still said "JS/TS, Python, Go and PHP" even though the scanner also covers Ruby, Rust, C# and Dockerfiles, plus Terraform and Kubernetes manifests. The `--help` description and the module docstring now match the README's scope, and a selftest pins both against the four-language wording.
 
 - **CMD003 allowlist recognition (Go)** — the high-severity
   tainted-arg variant no longer fires when the argument was first
