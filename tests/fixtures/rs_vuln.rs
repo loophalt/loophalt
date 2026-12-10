@@ -372,3 +372,25 @@ fn zero_iv_and_ecb(key: &GenericArray<u8, U16>) {
     let _c7 = Ecb::<Aes256, U16>::new(&key.into()); // CRY005
     let _ = (_c1, _c2, _c3, _c4, _c5, _c6, _c7);
 }
+
+// Issue #921: axum::body::to_bytes with usize::MAX removes axum's
+// 2 MB default body limit and buffers the whole body in memory.
+async fn unbounded_body_read(body: axum::body::Body) {
+    let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap(); // DOS001
+    let _ = bytes;
+}
+
+async fn unbounded_body_read_bare(body: axum::body::Body) {
+    let bytes = to_bytes(body, std::usize::MAX).await.unwrap(); // DOS001
+    let _ = bytes;
+}
+
+async fn unbounded_body_read_multiline(body: axum::body::Body) {
+    let bytes = axum::body::to_bytes( // DOS001
+        body,
+        usize::MAX,
+    )
+    .await
+    .unwrap();
+    let _ = bytes;
+}

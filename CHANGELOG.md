@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **DOS001 ported to Rust (fixes #921)** — `axum::body::to_bytes(body,
+  usize::MAX)` (including the bare `to_bytes(...)` import form,
+  `std::usize::MAX`, and calls split across lines) now fires DOS001
+  (medium, CWE-400): the call removes axum's 2 MB default body limit
+  and buffers the whole body in memory, so one oversized request can
+  exhaust server memory. A finite cap (`to_bytes(body, 1024 * 1024)`)
+  or a named-constant cap stays silent, as does the sink named only in
+  a comment or a string. Rust fixtures extended and covered by
+  selftest; `scan --rules` lists DOS001 with `go,rs`;
+  `CACHE_VERSION` 93.
+
 - **DISP001 ported to C# (fixes #846)** — `Type.GetMethod(...)`
   now fires DISP001 (high, CWE-470) when the method name is user
   input: a tainted variable, a direct request source

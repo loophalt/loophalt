@@ -295,3 +295,24 @@ fn cry005_safe(key: &GenericArray<u8, U16>, iv: &GenericArray<u8, U16>) {
     let _ = note;
     let _ = (_ok1, _ok2, _ok3);
 }
+
+// DOS001 clean (issue #921): a finite cap, a named-constant cap, and
+// the sink named only in a comment or a string stay silent.
+async fn bounded_body_read(body: axum::body::Body) {
+    let bytes = axum::body::to_bytes(body, 1024 * 1024).await.unwrap();
+    let _ = bytes;
+}
+
+async fn bounded_body_read_const(body: axum::body::Body) {
+    const MAX_BODY: usize = 1024 * 1024;
+    let bytes = to_bytes(body, MAX_BODY).await.unwrap();
+    let _ = bytes;
+}
+
+async fn body_read_sink_in_comment_or_string(body: axum::body::Body) {
+    // let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+    let note = "axum::body::to_bytes(body, usize::MAX) is not code";
+    let _ = note;
+    let bytes = to_bytes(body, 1024).await.unwrap();
+    let _ = bytes;
+}

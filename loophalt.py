@@ -323,6 +323,10 @@ CACHE_VERSION = 91
 # silent Html.Raw() calls wrapping dynamic values are now reported and
 # caches need rescanning.
 CACHE_VERSION = 92
+# v93: DOS001 now checks Rust files (issue #921), so previously silent
+# axum::body::to_bytes(body, usize::MAX) calls are now reported and
+# caches need rescanning.
+CACHE_VERSION = 93
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -18501,8 +18505,51 @@ _DOS001_GUARD = re.compile(r"(?:MaxBytesReader|LimitReader)\s*\(")
 
 
 def rule_DOS001(ctx):
-    """Go io.ReadAll on a request body with no size limit."""
+    """Go io.ReadAll on a request body with no size limit; Rust
+    axum::body::to_bytes with usize::MAX as the limit."""
     out = []
+    if ctx.lang == "rs":
+        # Rust (issue #921): axum's extractors cap bodies at 2 MB by
+        # default, but the explicit escape hatch
+        # axum::body::to_bytes(body, usize::MAX) removes the cap
+        # entirely and buffers the whole body in memory — the shape
+        # copied from countless examples. Only the literal unbounded
+        # limit fires: a finite cap (to_bytes(body, 1024 * 1024)) or a
+        # named constant stays silent, as does the sink named only in
+        # a comment or a string. The actix Payload-accumulation shape
+        # from the issue needs loop-body analysis to judge whether a
+        # length check exists, so it stays out of scope for this port.
+        why = ("axum::body::to_bytes(body, usize::MAX) reads the "
+               "entire request body into memory with no size limit — "
+               "one oversized request can exhaust server memory "
+               "(CWE-400, uncontrolled resource consumption).")
+        fix = ("Pass a finite cap, e.g. to_bytes(body, 1024 * 1024), "
+               "or bound the body with DefaultBodyLimit::max(n) on "
+               "the router and use an extractor instead of to_bytes.")
+        code_lines = [_code_line(line, "rs") for line in ctx.lines]
+        for i, line in enumerate(code_lines, 1):
+            for m in re.finditer(r"\bto_bytes\s*\(", line):
+                if _in_string(line, m.start(), "rs"):
+                    continue
+                stmt = _rs_statement_text(code_lines, i)
+                args, _ = _call_args_at(stmt, r"\bto_bytes",
+                                        m.start(), "rs")
+                if not args:
+                    continue  # call spans lines beyond the statement cap
+                parts = _split_top_level_args(args)
+                if len(parts) < 2:
+                    continue  # e.g. hyper's one-argument to_bytes
+                limit = parts[1].strip()
+                if not re.fullmatch(
+                        r"(?:std\s*::\s*)?usize\s*::\s*MAX", limit):
+                    continue  # finite cap or named constant: bounded
+                out.append(ctx.hit(
+                    "DOS001", "medium",
+                    "unbounded request-body read "
+                    "(to_bytes with usize::MAX)", i,
+                    why, fix))
+                break  # one finding per line, like the Go branch
+        return out
     if ctx.lang != "go":
         return out
     why = ("io.ReadAll(r.Body) reads the entire request body into "
@@ -19569,7 +19616,7 @@ RULES = [
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb", "rs"), rule_SSH001),
     ("TIMEOUT001", ("py", "rb", "js", "rs", "cs"), rule_TIMEOUT001),
-    ("DOS001", ("go",), rule_DOS001),
+    ("DOS001", ("go", "rs"), rule_DOS001),
     ("PLG001", ("go",), rule_PLG001),
     ("EXC001", ("py", "js", "php", "go", "cs"), rule_EXC001),
     ("ASSERT001", ("py", "php", "cs"), rule_ASSERT001),

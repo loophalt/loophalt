@@ -378,7 +378,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005", "TLS002", "CLEAR001", "XPATH001"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005", "TLS002", "CLEAR001", "XPATH001", "DOS001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -453,7 +453,7 @@ PINNED_MATRIX = {
     ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"), ("DESER001", "cs"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
     ("DISP001", "cs"), ("DISP001", "go"), ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
-    ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("PLG001", "go"),
+    ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("DOS001", "rs"), ("PLG001", "go"),
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
@@ -3320,6 +3320,67 @@ class TestFixtures(unittest.TestCase):
             if want:
                 self.assertEqual(found[0].severity, "medium",
                                  "DOS001 must be medium")
+
+    def test_dos001_rust_to_bytes(self):
+        """Issue #921: DOS001 Rust port — axum::body::to_bytes with
+        usize::MAX (qualified, bare-import, std::usize::MAX and
+        multi-line forms) fires, while a finite cap, a named-constant
+        cap, a one-argument to_bytes, a commented-out call and a call
+        named inside a string stay silent."""
+        code = (
+            "async fn up(body: axum::body::Body) {\n"              # 1
+            "    let b = axum::body::to_bytes(body, usize::MAX).await.unwrap();\n"  # 2 DOS001
+            "    let _ = b;\n"                                     # 3
+            "}\n"                                                  # 4
+            "async fn up2(body: Body) {\n"                         # 5
+            "    let b = to_bytes(body, std::usize::MAX).await.unwrap();\n"  # 6 DOS001
+            "    let _ = b;\n"                                     # 7
+            "}\n"                                                  # 8
+            "async fn up3(body: Body) {\n"                         # 9
+            "    let b = axum::body::to_bytes(\n"                 # 10 DOS001
+            "        body,\n"                                      # 11
+            "        usize::MAX,\n"                                # 12
+            "    ).await.unwrap();\n"                              # 13
+            "    let _ = b;\n"                                     # 14
+            "}\n"                                                  # 15
+            "async fn ok1(body: Body) {\n"                         # 16
+            "    let b = axum::body::to_bytes(body, 1024 * 1024).await.unwrap();\n"  # 17 silent (finite cap)
+            "    let _ = b;\n"                                     # 18
+            "}\n"                                                  # 19
+            "async fn ok2(body: Body) {\n"                         # 20
+            "    const MAX_BODY: usize = 1024 * 1024;\n"           # 21
+            "    let b = to_bytes(body, MAX_BODY).await.unwrap();\n"  # 22 silent (named cap)
+            "    let _ = b;\n"                                     # 23
+            "}\n"                                                  # 24
+            "// let b = axum::body::to_bytes(body, usize::MAX).await.unwrap();\n"  # 25 silent (comment)
+            "let note = \"axum::body::to_bytes(body, usize::MAX)\";\n"  # 26 silent (string)
+            "async fn ok3(body: Body) {\n"                         # 27
+            "    let b = hyper::body::to_bytes(body).await.unwrap();\n"  # 28 silent (one arg)
+            "    let _ = b;\n"                                     # 29
+            "}\n"                                                  # 30
+        )
+        findings = self._scan_source(code, ".rs")
+        by_rule = {}
+        for f in findings:
+            by_rule.setdefault(f["rule_id"], []).append(f["line"])
+        self.assertEqual(sorted(by_rule.get("DOS001", [])),
+                         [2, 6, 10])
+        flagged = {line for lines in by_rule.values() for line in lines}
+        self.assertFalse(flagged & {17, 22, 25, 26, 28},
+                         f"clean lines flagged: {by_rule}")
+        # Fixture lines marked DOS001 must fire on their own line.
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        hits = {f["line"] for f in findings if f["rule_id"] == "DOS001"}
+        with open(os.path.join(FIX, "rs_vuln.rs"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if line.rstrip().endswith("// DOS001")
+        }
+        self.assertTrue(expected_lines.issubset(hits),
+                        f"DOS001 missing from fixture lines {sorted(expected_lines - hits)}")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "DOS001"}, {"medium"})
 
     def test_csrf001_go(self):
         """Issue #79: CSRF001 Go port — a served Go app that registers
@@ -12626,11 +12687,12 @@ class TestCache(unittest.TestCase):
         (issue #851), and to 90 when
         CLEAR001 was ported to Rust (issue #840), and to 91 when DISP001 was ported to C#
         (issue #846), and to 92 when XSS005 was ported to C#
-        (issue #848); the version-3 rejection behaviour is unchanged."""
+        (issue #848), and to 93 when DOS001 was ported to Rust
+        (issue #921); the version-3 rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 92,
-                         "CACHE_VERSION must be 92 after the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 93,
+                         "CACHE_VERSION must be 93 after the DOS001 Rust port (issue #921) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
