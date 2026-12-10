@@ -295,3 +295,31 @@ fn cry005_safe(key: &GenericArray<u8, U16>, iv: &GenericArray<u8, U16>) {
     let _ = note;
     let _ = (_ok1, _ok2, _ok3);
 }
+
+// rhai Engine with fixed scripts (issue #914): literal scripts, a
+// variable holding a literal, a format! with no interpolation and a
+// raw-string literal stay silent, as does an eval-shaped call on a
+// receiver that is not a rhai Engine.
+fn eval_fixed_scripts(engine: &rhai::Engine) {
+    let _a = engine.eval::<i64>("40 + 2").unwrap(); // literal script
+    let _b = engine.eval::<i64>(r#"40 + 2"#).unwrap(); // raw-string literal
+    let fixed = "40 + 2";
+    let _c = engine.eval::<i64>(&fixed).unwrap(); // variable holding a literal
+    let _d = engine.eval::<i64>(&format!("40 + 2")).unwrap(); // format! with no interpolation
+    let from_fmt = format!("40 + 2");
+    let _e = engine.eval::<i64>(&from_fmt).unwrap(); // variable holding a fixed format!
+    let _f = engine.run("40 + 2").unwrap(); // literal script via run
+    let _g = engine.compile("40 + 2").unwrap(); // literal script via compile
+    let _h = engine.eval_expression::<i64>("40 + 2").unwrap(); // literal script via eval_expression
+    let _ = (_a, _b, _c, _d, _e, _f, _g, _h);
+}
+
+fn eval_not_rhai(code: String) {
+    // The receiver is not a rhai Engine, so these stay silent even
+    // though the file uses rhai elsewhere.
+    let _a = some_engine.eval(&code);
+    let _b = runner.run(&code);
+    // engine.eval(&code) in a comment is not code
+    let _doc = "call engine.eval(code) to run a script";
+    let _ = (_a, _b, _doc);
+}
