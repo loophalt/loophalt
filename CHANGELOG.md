@@ -6,6 +6,19 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **HDR002 ported to Ruby (fixes #854)** — a Rails controller
+  (inheriting `ActionController::Base` / `::API` or
+  `ApplicationController`) setting a security header with a weak
+  value now fires HDR002 (medium, CWE-693):
+  `response.headers["Strict-Transport-Security"] = "max-age=60"`,
+  a CSP containing `'unsafe-inline'` / `'unsafe-eval'`, and
+  `headers["X-Frame-Options"] = "ALLOWALL"` (also
+  `response.set_header(...)`). Strong values, a weak value named
+  only in a comment, a value held in a variable, and the same lines
+  outside a Rails controller stay silent. Ruby fixtures extended
+  and covered by selftest; `scan --rules` lists HDR002 with
+  `js,py,go,php,rb`; `CACHE_VERSION` 94.
+
 - **DISP001 ported to C# (fixes #846)** — `Type.GetMethod(...)`
   now fires DISP001 (high, CWE-470) when the method name is user
   input: a tainted variable, a direct request source

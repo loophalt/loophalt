@@ -362,3 +362,14 @@ raw(escape(params[:name])) # safe: escaped first
 escape(params[:name]).html_safe # safe: escaped first
 # raw(params[:x]) in a comment must stay silent
 example = "raw(params[:x])" # safe: sink named inside a string
+
+# --- Issue #854: HDR002 strong security headers stay silent (Ruby/Rails) ---
+class SecureHeadersController < ActionController::Base
+  def set_headers
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    response.headers["Content-Security-Policy"] = "default-src 'self'"
+    headers["X-Frame-Options"] = "DENY"
+    # response.headers["X-Frame-Options"] = "ALLOWALL" in a comment stays silent
+    response.headers["Strict-Transport-Security"] = hsts_value
+  end
+end

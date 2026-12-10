@@ -467,3 +467,14 @@ raw(xss005_bio) # XSS005 (tainted var) # XSS007
 raw(params[:name]) # XSS005 (direct source) # XSS007
 params[:comment].html_safe # XSS005 (direct source) # XSS007
 "<p>#{params[:name]}</p>".html_safe # XSS005 (interpolation) # XSS007
+
+# --- Issue #854: HDR002 weak security headers (Ruby/Rails) ---
+class HeadersController < ApplicationController
+  before_action :set_headers
+
+  def set_headers
+    response.headers["Strict-Transport-Security"] = "max-age=60" # HDR002
+    response.headers["Content-Security-Policy"] = "default-src 'self' 'unsafe-inline'" # HDR002
+    headers["X-Frame-Options"] = "ALLOWALL" # HDR002
+  end
+end

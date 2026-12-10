@@ -319,6 +319,10 @@ CACHE_VERSION = 90
 # Type.GetMethod / GetProperty / GetField reflection dispatches on
 # user-controlled names are now reported and caches need rescanning.
 CACHE_VERSION = 91
+# v94: HDR002 now checks Ruby files (issue #854), so previously silent
+# weak security headers set via response.headers in a Rails controller
+# are now reported and caches need rescanning.
+CACHE_VERSION = 94
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -15244,7 +15248,7 @@ def rule_HDR001(ctx):
 # a read, a comment) is not setting the header, and a value held in a
 # variable cannot be judged from the line, so those stay silent.
 _HDR002_SET = re.compile(
-    r"(?i)(setHeader\s*\(|Header\s*\(\s*\)\s*\.\s*Set\s*\(|"
+    r"(?i)(setHeader\s*\(|set_header\s*\(|Header\s*\(\s*\)\s*\.\s*Set\s*\(|"
     r"\.set\s*\(|\.append\s*\(|headers\s*[\[.(=:]|header\s*\()")
 _HDR002_HSTS = re.compile(r"(?i)Strict-Transport-Security")
 _HDR002_CSP = re.compile(r"(?i)Content-Security-Policy")
@@ -15295,7 +15299,11 @@ def rule_HDR002(ctx):
     (js/py/go); PHP (issue #853) has no framework entrypoint to
     gate on, so a file counts when it sends one of the three headers
     with a header() call — a Location: redirect alone is not a
-    security header. A bare mention in a comment stays silent.
+    security header. Ruby (issue #854) gates on a Rails controller
+    (a class inheriting ActionController::Base / ::API or
+    ApplicationController) setting response.headers[...] /
+    headers[...] / response.set_header(...). A bare mention in a
+    comment stays silent.
     """
     text = "\n".join(ctx.lines)
     if ctx.lang == "js":
@@ -15323,6 +15331,11 @@ def rule_HDR002(ctx):
         if not re.search(
                 r"(?i)\bheader\s*\(\s*['\"](?:Strict-Transport-Security|"
                 r"Content-Security-Policy|X-Frame-Options)\b", text):
+            return []
+    elif ctx.lang == "rb":
+        if not re.search(
+                r"class\s+[\w:]+\s*<\s*(?:ActionController::(?:Base|API)"
+                r"|ApplicationController)\b", text):
             return []
     else:
         return []
@@ -19504,7 +19517,7 @@ RULES = [
     ("LOG002", ("js", "py", "go", "php", "rb", "cs"), rule_LOG002),
     ("LDAP001", ("js", "py", "php", "rb", "cs", "rs"), rule_LDAP001),
     ("HDR001", ("js", "py", "go", "php", "cs", "rs"), rule_HDR001),
-    ("HDR002", ("js", "py", "go", "php"), rule_HDR002),
+    ("HDR002", ("js", "py", "go", "php", "rb"), rule_HDR002),
     ("SSTI001", ("js", "py", "go", "php", "rb", "rs"), rule_SSTI001),
     ("COOKIE001", ("js", "py", "php", "rb", "rs"), rule_COOKIE001),
     ("RAND004", ("php",), rule_RAND004),
