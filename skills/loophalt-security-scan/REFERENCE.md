@@ -59,7 +59,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | CRY001 | CWE-916 | js,py,go,php,rb,cs,rs |
 | CRY002 | CWE-916 | js,py,go,php,rb,cs,rs |
 | CRY006 | CWE-916 | js,py,go,php,rb,cs,rs |
-| CRY007 | CWE-916 | js,py,cs,php,go,rs |
+| CRY007 | CWE-916 | js,py,cs,php,go,rb,rs |
 | CRY003 | CWE-327 | js,py,go,php,cs |
 | CRY004 | CWE-329 | js,py,go,php,rb,cs,rs |
 | EVAL001 | CWE-95 | js,py,go,php |
@@ -96,7 +96,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | LOG002 | CWE-117 | js,py,go,php,rb,cs |
 | LDAP001 | CWE-90 | js,py,php,rb,cs,rs |
 | HDR001 | CWE-693 | js,py,go,php,cs,rs |
-| HDR002 | CWE-693 | js,py,go |
+| HDR002 | CWE-693 | js,py,go,php |
 | SSTI001 | CWE-1336 | js,py,go,php,rb,rs |
 | COOKIE001 | CWE-614 | js,py,php,rb,rs |
 | RAND004 | CWE-338 | php |
@@ -110,7 +110,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | CMP001 | CWE-208 | js,py,go,php,rb,cs |
 | REDIR002 | CWE-601 | js |
 | XXE002 | CWE-611 | js |
-| XSS005 | CWE-79 | js,go,py |
+| XSS005 | CWE-79 | js,go,py,rb |
 | DESER002 | CWE-502 | js,py |
 | XSS006 | CWE-79 | py |
 | DESER003 | CWE-502 | rb |

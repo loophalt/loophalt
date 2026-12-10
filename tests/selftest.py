@@ -357,6 +357,7 @@ EXPECTED = {
                      "CRY003", "CRY004", "SEC003", "SEC004", "PATH002", "XPATH001", "CRY006",
                      "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001", "SES001"},
     "mail_php.php": {"CRLF002"},
+    "hdr002_vuln.php": {"HDR002", "SEC002"},
     "mixed_vuln.py": {"SEC003", "SEC004", "SEC005", "PATH002", "CORS001",
                       "DBG001", "HDR002"},
     "v2_vuln.js": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
@@ -369,9 +370,8 @@ EXPECTED = {
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005", "HDR002"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
-                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001"},
-    "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
-    "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "CRY007", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005"},
+    "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001", "XSS005"},    "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
@@ -447,9 +447,8 @@ PINNED_MATRIX = {
     ("CRY005", "js"), ("CRY005", "php"), ("CRY005", "py"), ("CRY006", "cs"),
     ("CRY006", "go"), ("CRY006", "js"), ("CRY006", "php"), ("CRY006", "py"),
     ("CRY006", "rb"), ("CRY006", "rs"), ("CRY007", "cs"), ("CRY007", "go"), ("CRY007", "js"),
-    ("CRY007", "php"), ("CRY007", "py"), ("CRY007", "rs"), ("CSRF001", "go"), ("CSRF001", "js"),
-    ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),
-    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"),
+    ("CRY007", "php"), ("CRY007", "py"), ("CRY007", "rb"), ("CRY007", "rs"), ("CSRF001", "go"), ("CSRF001", "js"),
+    ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
     ("DISP001", "go"), ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
     ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("PLG001", "go"),
@@ -459,7 +458,7 @@ PINNED_MATRIX = {
     ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("LIB001", "py"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
     ("HDR001", "cs"), ("HDR001", "rs"),
-    ("HDR002", "go"), ("HDR002", "js"), ("HDR002", "py"), ("JWT001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
+    ("HDR002", "go"), ("HDR002", "js"), ("HDR002", "py"), ("HDR002", "php"), ("JWT001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
      ("JWT001", "rs"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
@@ -503,7 +502,7 @@ PINNED_MATRIX = {
     ("TLS005", "cs"), ("TMO001", "go"), ("UPL001", "cs"), ("UPL001", "go"), ("UPL001", "js"),
     ("UPL001", "php"), ("UPL001", "py"), ("UPL001", "rb"), ("XPATH001", "js"), ("XPATH001", "php"),
     ("XPATH001", "py"), ("XPATH001", "rb"), ("XSS001", "js"), ("XSS002", "js"), ("XSS003", "js"),
-    ("XSS004", "php"), ("XSS005", "go"), ("XSS005", "js"), ("XSS005", "py"), ("XSS006", "py"),
+    ("XSS004", "php"), ("XSS005", "go"), ("XSS005", "js"), ("XSS005", "py"), ("XSS005", "rb"), ("XSS006", "py"),
     ("XSS007", "rb"), ("XSS008", "cs"), ("XXE001", "php"), ("XXE001", "py"), ("XXE002", "js"),
     ("ZIP001", "go"), ("ZIP001", "js"), ("ZIP001", "php"), ("ZIP001", "py"),
     ("ZIP001", "rb"), ("ZIP001", "cs"),
@@ -3144,6 +3143,76 @@ class TestFixtures(unittest.TestCase):
             "}\n", ".go")), 1,
             "Go app must fire HDR002 for ALLOWALL, not for a "
             "one-year max-age")
+
+    def test_issue853_hdr002_php_weak_header_values(self):
+        """Issue #853: HDR002 ported to PHP — a header() call setting
+        a security header with a weak value fires (medium): an HSTS
+        max-age below one year (or missing entirely), a CSP containing
+        'unsafe-inline' / 'unsafe-eval', and an X-Frame-Options value
+        other than DENY / SAMEORIGIN. Strong values, a Location:
+        redirect on its own, a weak value named only in a comment, and
+        a value held in a variable stay silent. PHP has no framework
+        entrypoint to gate on, so a file counts when it sends one of
+        the three headers with header()."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def hdr002(source):
+            with tempfile.NamedTemporaryFile(
+                    suffix=".php", mode="w", delete=False) as tmp:
+                tmp.write(source)
+                path = tmp.name
+            try:
+                return [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "HDR002"]
+            finally:
+                os.unlink(path)
+
+        # The issue's acceptance fixture: exactly three findings, one
+        # per weak header — and HDR001 stays silent, since headers
+        # are present.
+        weak_php = (
+            "<?php\n"
+            "header('Strict-Transport-Security: max-age=60');\n"
+            "header(\"Content-Security-Policy: default-src 'self' "
+            "'unsafe-inline'\");\n"
+            "header(\"X-Frame-Options: ALLOWALL\");\n")
+        hits = hdr002(weak_php)
+        self.assertEqual(len(hits), 3,
+                         "the issue fixture must fire HDR002 three times")
+        self.assertEqual({h.line for h in hits}, {2, 3, 4},
+                         "HDR002 must report on the weak-header lines")
+        self.assertTrue(all(h.severity == "medium" for h in hits))
+        # Strong values stay silent.
+        self.assertEqual(hdr002(
+            "<?php\n"
+            "header('Strict-Transport-Security: "
+            "max-age=31536000; includeSubDomains');\n"
+            "header(\"Content-Security-Policy: default-src 'self'\");\n"
+            "header(\"X-Frame-Options: DENY\");\n"), [],
+            "strong header values must stay silent")
+        # X-Frame-Options SAMEORIGIN is strong; an HSTS value with no
+        # max-age fires; a commented-out weak value and a variable
+        # value stay silent.
+        self.assertEqual(len(hdr002(
+            "<?php\n"
+            "header(\"X-Frame-Options: SAMEORIGIN\");\n"
+            "header('Strict-Transport-Security: includeSubDomains');\n"
+            )), 1,
+            "SAMEORIGIN must stay silent and a missing max-age must fire")
+        self.assertEqual(hdr002(
+            "<?php\n"
+            "// header(\"Content-Security-Policy: default-src 'self' "
+            "'unsafe-inline'\");\n"
+            "$header = \"Strict-Transport-Security: max-age=60\";\n"
+            "header($header);\n"), [],
+            "a commented-out weak value and a variable value must "
+            "stay silent")
+        # A Location: redirect on its own is not a security header.
+        self.assertEqual(hdr002(
+            "<?php\n"
+            "header('Location: /dashboard');\n"), [],
+            "a Location: redirect alone must stay silent")
 
     def test_issue368_dos001_unbounded_body_read(self):
         """Issue #368: DOS001 — io.ReadAll / ioutil.ReadAll on a
@@ -7192,6 +7261,12 @@ class TestFixtures(unittest.TestCase):
                     "    _, _ = bcrypt.GenerateFromPassword(pw, 7)\n"
                     "}\n",
                     {("CRY007", 4, "high"), ("CRY007", 5, "medium")}),
+            ".rb": ("require 'bcrypt'\n"
+                    "h = BCrypt::Password.create(pw, cost: 4)\n"
+                    "h2 = BCrypt::Password.create(pw, cost: 8)\n"
+                    "h3 = BCrypt::Password.create(pw, :cost => 4)\n",
+                    {("CRY007", 2, "high"), ("CRY007", 3, "medium"),
+                     ("CRY007", 4, "high")}),
             ".rs": ("fn f(pw: &str) {\n"
                     "    let _a = bcrypt::hash(pw, 4).unwrap();\n"
                     "    let _b = bcrypt::hash(pw, 8).unwrap();\n"
@@ -7256,6 +7331,11 @@ class TestFixtures(unittest.TestCase):
                     "    _, _ = bcrypt.GenerateFromPassword(pw, bcrypt.DefaultCost)\n"
                     "    _, _ = bcrypt.GenerateFromPassword(pw, cost)\n"
                     "}\n"),
+            ".rb": ("require 'bcrypt'\n"
+                    "h = BCrypt::Password.create(pw, cost: 12)\n"
+                    "h2 = BCrypt::Password.create(pw)\n"
+                    "h3 = BCrypt::Password.create(pw, cost: 10)\n"
+                    "h4 = BCrypt::Password.create(pw, cost: cost)\n"),
             ".rs": ("fn f(pw: &str, cost: u32) {\n"
                     "    let _a = bcrypt::hash(pw, 12).unwrap();\n"
                     "    let _b = bcrypt::hash(pw, bcrypt::DEFAULT_COST).unwrap();\n"
@@ -12089,16 +12169,20 @@ class TestCache(unittest.TestCase):
         CMP001 was ported to C# (issue #693), and to 77 when
         XPATH001 was ported to Rust (issue #837), and to 78 when
         PERM001 was ported to C# (issue #839), and to 79 when
-        SES001 was added for PHP session fixation (issue #720), and to 80 when
+        SES001 was added for PHP session fixation (issue #720), and to
+        80 when XSS005 was ported to Ruby (issue #847), and to 81 when
+        HDR002 was ported to PHP (issue #853), and to 82 when CRY007 was ported to Ruby (issue #712), and to 87 when
         SEC007 was ported to Go (issue #717); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 80,
-                         "CACHE_VERSION must be 80 after the SEC007 Go port "
-                         "(issue #717) landed on top of the SES001 addition "
-                         "(issue #720) landed on top of the PERM001 C# "
-                         "port (issue #839) landed on top of the XPATH001 Rust port "
+        self.assertEqual(loophalt.CACHE_VERSION, 87,
+                         "CACHE_VERSION must be 87 after the SEC007 Go port "
+                         "(issue #717) landed on top of the CRY007 Ruby port "
+                         "(issue #712) landed on top of the HDR002 PHP port "
+                         "(issue #853) landed on top of the XSS005 Ruby port "                         "(issue #847) landed on top of the SES001 addition "
+                         "(issue #720) landed on top of the PERM001 C# port "
+                         "(issue #839) landed on top of the XPATH001 Rust port "
                          "(issue #837) landed on top of the CMP001 C# port "
                          "(issue #693) landed on top of the TLS002 Rust port "
                          "(issue #841) landed on top of the XSS005 Python port "
@@ -12114,8 +12198,7 @@ class TestCache(unittest.TestCase):
                          "landed on top of the DISP001 Python port (issue #359) "
                          "landed on top of the TIMEOUT001 JavaScript port "
                          "(issue #302) landed on top of the DBG001 C# "
-                         "port (issue #783) landed on top of the "
-                         "SEC001/SEC002 suffixed-name fix (issue #769) "
+                         "port (issue #783) landed on top of the "                         "SEC001/SEC002 suffixed-name fix (issue #769) "
                          "landed on top of the LOG002 C# "
                          "port (issue #703) landed on top of the SSH001 Rust "
                          "port (issue #784) landed on top of the CLEAR001 "
@@ -17669,6 +17752,88 @@ class TestIssue720Ses001(unittest.TestCase):
         )
         self.assertEqual(self._ses001(code), [],
                          "safe session_id() forms should stay silent")
+
+class TestXss005Ruby(unittest.TestCase):
+    """Issue #847: XSS005 Ruby raw() / html_safe marking user input
+    as safe HTML."""
+
+    def _scan_rb(self, src, suffix=".rb"):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=suffix, mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "XSS005"]
+        finally:
+            os.unlink(path)
+
+    def test_dynamic_raw_and_html_safe_fire_high(self):
+        cases = [
+            "x = params[:bio]\nraw(x)\n",
+            "raw(params[:name])\n",
+            "x = params[:bio]\nraw x\n",
+            "x = params[:q]\ny = x.html_safe\n",
+            "params[:comment].html_safe\n",
+            'y = "<p>#{params[:q]}</p>".html_safe\n',
+            "def show\n"
+            "  @name = params[:name]\n"
+            '  render inline: "<h1><%= raw(@name) %></h1>"\n'
+            "end\n",
+        ]
+        for src in cases:
+            hits = self._scan_rb(src)
+            self.assertEqual(len(hits), 1,
+                             f"expected 1 XSS005 for:\n{src}")
+            self.assertEqual(hits[0].severity, "high")
+
+    def test_literal_escaped_and_sanitized_stay_silent(self):
+        clean = (
+            'raw("<b>hi</b>")\n'
+            '"<b>hi</b>".html_safe\n'
+            'raw("a" + "b")\n'
+            "raw(escape(params[:name]))\n"
+            "escape(params[:name]).html_safe\n"
+            "raw(sanitize(params[:bio]))\n"
+            "sanitize(params[:bio]).html_safe\n"
+            "# raw(params[:x])\n"
+            'example = "raw(params[:x])"\n'
+        )
+        self.assertEqual(self._scan_rb(clean), [])
+
+    def test_erb_dynamic_fires_and_clean_stays_silent(self):
+        vuln = ("<%= raw(params[:name]) %>\n"
+                "<%= params[:name].html_safe %>\n")
+        self.assertEqual(len(self._scan_rb(vuln, ".erb")), 2)
+        clean = ('<%= raw("<b>hi</b>") %>\n'
+                 '<%= raw(sanitize(params[:bio])) %>\n'
+                 "<%= params[:name] %>\n")
+        self.assertEqual(self._scan_rb(clean, ".erb"), [])
+
+    def test_ruby_fixture_lines(self):
+        """Every XSS005-marked line in ruby_vuln.rb fires XSS005, and
+        no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
+        hit_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "XSS005"}
+        with open(os.path.join(FIX, "ruby_vuln.rb"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "# XSS005" in line
+        }
+        self.assertEqual(
+            hit_lines, expected_lines,
+            "ruby_vuln.rb: XSS005 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - hit_lines)}, "
+            f"extra {sorted(hit_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "XSS005"}, {"high"})
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 
