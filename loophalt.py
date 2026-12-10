@@ -310,6 +310,10 @@ CACHE_VERSION = 86
 # Debug.Assert / Trace.Assert calls guarding user input, auth or
 # permissions are now reported and caches need rescanning.
 CACHE_VERSION = 89
+# v90: DISP001 now checks JavaScript files (issue #845), so previously
+# silent obj[name]() dynamic dispatch on user input is now reported
+# and caches need rescanning.
+CACHE_VERSION = 90
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -7811,7 +7815,8 @@ def rule_EVAL007(ctx):
 # DISP001 — dynamic dispatch on user-controlled input: Ruby send /
 # public_send / __send__ / constantize, PHP call_user_func and variable
 # method calls / variables, Python getattr / setattr / __getattribute__ /
-# __setattr__ / operator.attrgetter, Go reflect MethodByName
+# __setattr__ / operator.attrgetter, Go reflect MethodByName,
+# JS obj[name]() handler lookup
 # ---------------------------------------------------------------------------
 
 def _rb_allowlist_hit(code, name):
@@ -8277,6 +8282,793 @@ def _go_disp_allowlisted(ctx, var, lineno, sink_col):
     return False
 
 
+# JS allowlist shapes for DISP001 (issue #845). As with the Go shapes
+# above, the regexes capture generic identifiers and the code compares
+# them in Python, so this module does not trip its own REDOS002 rule
+# on interpolated patterns.
+_JS_DISP_GUARD_RE = re.compile(
+    r"(?<![\w$])([A-Za-z_$][\w$]*|\]|\))\s*\.\s*(includes|has)\s*"
+    r"\(([^()]*)\)")
+_JS_DISP_KEYWORDS = frozenset({
+    "return", "typeof", "case", "in", "of", "new", "delete", "void",
+    "yield", "await", "else", "do", "instanceof",
+})
+
+
+def _js_mask_line(line):
+    """JS line with string/comment contents blanked, same length.
+
+    Quotes and template-literal ``${...}`` interpolations stay, so a
+    sink or guard named only inside a literal or a comment is not
+    mistaken for code, while live interpolation still is. Positions
+    line up with the original line.
+    """
+    out = list(line)
+    stack = []  # ["str", quote] / ["tpl"] / ["interp", brace depth]
+    i, n = 0, len(line)
+    while i < n:
+        top = stack[-1] if stack else None
+        if top is not None and top[0] == "str":
+            if line[i] == "\\":
+                out[i] = " "
+                if i + 1 < n:
+                    out[i + 1] = " "
+                i += 2
+                continue
+            if line[i] == top[1]:
+                stack.pop()
+            else:
+                out[i] = " "
+            i += 1
+            continue
+        if top is not None and top[0] == "tpl":
+            if line[i] == "\\":
+                out[i] = " "
+                if i + 1 < n:
+                    out[i + 1] = " "
+                i += 2
+                continue
+            if line[i] == "`":
+                stack.pop()
+                i += 1
+                continue
+            if line.startswith("${", i):
+                stack.append(["interp", 1])
+                i += 2
+                continue
+            out[i] = " "
+            i += 1
+            continue
+        # Code context (top level, or inside a template interpolation).
+        if line.startswith("//", i):
+            for k in range(i, n):
+                out[k] = " "
+            break
+        if line.startswith("/*", i):
+            end = line.find("*/", i + 2)
+            stop = n if end < 0 else end + 2
+            for k in range(i, stop):
+                out[k] = " "
+            i = stop
+            continue
+        ch = line[i]
+        if ch in "\"'":
+            stack.append(["str", ch])
+        elif ch == "`":
+            stack.append(["tpl"])
+        elif top is not None and top[0] == "interp":
+            if ch == "{":
+                top[1] += 1
+            elif ch == "}":
+                top[1] -= 1
+                if top[1] == 0:
+                    stack.pop()
+        i += 1
+    return "".join(out)
+
+
+def _js_disp_sinks(masked_lines, lines):
+    """(line_idx, col, index_expr) for each obj[expr]() / .call /
+    .apply dispatch in the file. The index may span lines and nest
+    brackets (handlers[req.query['op']]()); a bracket that opens an
+    array literal or a destructuring pattern is not a dispatch, so
+    the receiver must end in an identifier, ``]`` or ``)`` (or an
+    optional chain ``?.``)."""
+    masked = "\n".join(masked_lines)
+    original = "\n".join(lines)
+    starts = [0]
+    for line in masked_lines:
+        starts.append(starts[-1] + len(line) + 1)
+    out = []
+    for m in re.finditer(r"\[", masked):
+        i = m.start()
+        j = i - 1
+        while j >= 0 and masked[j] in " \t":
+            j -= 1
+        if j < 0:
+            continue
+        prev = masked[j]
+        if prev == "." and j >= 1 and masked[j - 1] == "?":
+            pass  # obj?.[name]()
+        elif prev.isalnum() or prev in "_$])":
+            if prev.isalnum() or prev in "_$":
+                k = j
+                while k >= 0 and (masked[k].isalnum() or masked[k] in "_$"):
+                    k -= 1
+                if masked[k + 1:j + 1] in _JS_DISP_KEYWORDS:
+                    continue
+        else:
+            continue
+        # Matching ] on masked text: brackets inside literals are
+        # already blanked. The scan is capped so a crafted file of
+        # unclosed brackets cannot stall the rule.
+        depth = 0
+        close = -1
+        for k in range(i, min(len(masked), i + 4000)):
+            if masked[k] == "[":
+                depth += 1
+            elif masked[k] == "]":
+                depth -= 1
+                if depth == 0:
+                    close = k
+                    break
+        if close < 0:
+            continue
+        k = close + 1
+        while k < len(masked) and masked[k] in " \t\r\n":
+            k += 1
+        is_call = False
+        if masked.startswith("?.", k):
+            k += 2
+            while k < len(masked) and masked[k] in " \t":
+                k += 1
+            if k < len(masked) and masked[k] == "(":
+                is_call = True
+            else:
+                m2 = re.match(r"(?:call|apply)\s*\(", masked[k:])
+                is_call = m2 is not None
+        elif k < len(masked) and masked[k] == "(":
+            is_call = True
+        elif k < len(masked) and masked[k] == ".":
+            m2 = re.match(r"\.\s*(?:call|apply)\s*\(", masked[k:])
+            is_call = m2 is not None
+        if not is_call:
+            continue
+        line_idx = bisect.bisect_right(starts, i) - 1
+        out.append((line_idx, i - starts[line_idx],
+                    original[i + 1:close]))
+    return out
+
+
+def _js_split_top(text, op):
+    """Split text on a top-level (paren/bracket depth 0) operator."""
+    parts, depth, start, i = [], 0, 0, 0
+    while i < len(text):
+        ch = text[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif depth == 0 and text.startswith(op, i):
+            parts.append(text[start:i])
+            i += len(op)
+            start = i
+            continue
+        i += 1
+    parts.append(text[start:])
+    return parts
+
+
+def _js_disp_collection_bad(masked_lines, upto, collection, tainted):
+    """True if the allowlist `collection` is built from user input
+    before line index `upto` — assigned from a taint source or a
+    tainted variable, or mutated with one (push/add/index write).
+    Such a collection is no allowlist: the attacker picks its keys."""
+    if collection in tainted:
+        return True
+    assign_re = re.compile(
+        r"(?<![\w$.])" + re.escape(collection) +
+        r"\s*(?:\[[^\]]*\]|\.\s*[A-Za-z_$][\w$]*)?\s*=(?![=>])\s*(.+)$")
+    mutate_re = re.compile(
+        r"(?<![\w$.])" + re.escape(collection) +
+        r"\s*\.\s*(?:push|add|unshift|splice)\s*\((.*)\)\s*;?\s*$")
+    for j in range(upto):
+        code = masked_lines[j]
+        if collection not in code:
+            continue
+        for pat in (assign_re, mutate_re):
+            m = pat.search(code)
+            if not m:
+                continue
+            rhs = m.group(1)
+            if any(re.search(p, rhs) for p in TAINT_SOURCES["js"]):
+                return True
+            if any(word_in(rhs, v) for v in tainted):
+                return True
+    return False
+
+
+def _js_disp_collection_first_bad(masked_lines, upto, collection,
+                                  tainted):
+    """Earliest line index before `upto` where `collection` is built
+    from user input, -1 if the collection itself is tainted, or
+    None. Computed once per collection per sink so a file full of
+    guard lines cannot make the allowlist check quadratic."""
+    if collection in tainted:
+        return -1
+    assign_re = re.compile(
+        r"(?<![\w$.])" + re.escape(collection) +
+        r"\s*(?:\[[^\]]*\]|\.\s*[A-Za-z_$][\w$]*)?\s*=(?![=>])\s*(.+)$")
+    mutate_re = re.compile(
+        r"(?<![\w$.])" + re.escape(collection) +
+        r"\s*\.\s*(?:push|add|unshift|splice)\s*\((.*)\)\s*;?\s*$")
+    for j in range(upto):
+        code = masked_lines[j]
+        if collection not in code:
+            continue
+        for pat in (assign_re, mutate_re):
+            m = pat.search(code)
+            if not m:
+                continue
+            rhs = m.group(1)
+            if any(re.search(p, rhs) for p in TAINT_SOURCES["js"]):
+                return j
+            if any(word_in(rhs, v) for v in tainted):
+                return j
+    return None
+
+
+def _js_disp_literal_collection(code, match):
+    """True if an includes/has guard's receiver is a literal array
+    (['a', 'b'].includes(name)) or a literal Set
+    (new Set(['a']).has(name)) on this masked line. A receiver built
+    from identifiers (Object.keys(handlers), [name, 'a']) proves
+    nothing: the attacker may already be in it."""
+    receiver = match.group(1)
+    if receiver == "]":
+        open_at = code.rfind("[", 0, match.start())
+        if open_at < 0:
+            return False
+        body = code[open_at + 1:match.start()]
+        return re.fullmatch(r"[\s,'\"`]*", body) is not None
+    if receiver == ")":
+        if "new Set" not in code[:match.start()]:
+            return False
+        open_at = code.rfind("[", 0, match.start())
+        if open_at < 0:
+            return False
+        body = code[open_at + 1:code.find("]", open_at)]
+        return re.fullmatch(r"[\s,'\"`]*", body) is not None
+    return False
+
+
+def _js_disp_reassigned(masked_lines, name, from_pos, sink_pos):
+    """True if identifier `name` is reassigned between the guard at
+    from_pos (line_idx, col) and the sink — the checked value is no
+    longer the dispatched one."""
+    if not re.fullmatch(r"[A-Za-z_$][\w$]*", name):
+        return False
+    assign_re = re.compile(
+        r"(?<![\w$.])" + re.escape(name) +
+        r"\s*(?:\+\+|--|[-+*/%&|^]?=(?![=>]))"
+        r"|(?:\+\+|--)\s*" + re.escape(name) + r"(?![\w$])"
+        r"|\bfor\s*\(\s*(?:const|let|var)?\s*" + re.escape(name) +
+        r"\s+(?:of|in)\b")
+    for j in range(from_pos[0], sink_pos[0] + 1):
+        code = masked_lines[j]
+        lo = from_pos[1] if j == from_pos[0] else 0
+        hi = sink_pos[1] if j == sink_pos[0] else len(code)
+        if assign_re.search(code[lo:hi]):
+            return True
+    return False
+
+
+def _js_disp_block_span(masked_lines, j, brace_col, sink_idx):
+    """(end_line, end_col) of the { ... } block opening at
+    masked_lines[j][brace_col], scanning no further than the sink
+    line. (None, None) if it does not close by then — for a positive
+    guard that still means the sink sits inside it."""
+    depth = 0
+    for jj in range(j, sink_idx + 1):
+        code = masked_lines[jj]
+        k = brace_col if jj == j else 0
+        while k < len(code):
+            if code[k] == "{":
+                depth += 1
+            elif code[k] == "}":
+                depth -= 1
+                if depth == 0:
+                    return jj, k
+            k += 1
+    return None, None
+
+
+def _js_disp_block_exits(masked_lines, j, brace_col, end_line, end_col):
+    """True if the block holds a return/throw/break/continue at its
+    own top level (an exit nested in an inner conditional may never
+    run, so it proves nothing)."""
+    depth = 0
+    for jj in range(j, end_line + 1):
+        code = masked_lines[jj]
+        k = brace_col if jj == j else 0
+        stop = end_col if jj == end_line else len(code)
+        while k < stop:
+            ch = code[k]
+            if ch == "{":
+                depth += 1
+                k += 1
+                continue
+            if ch == "}":
+                depth -= 1
+                k += 1
+                continue
+            if depth == 1 and (ch.isalpha() or ch in "_$"):
+                m = re.match(r"[A-Za-z_$][\w$]*", code[k:stop])
+                if m and m.group(0) in ("return", "throw", "break",
+                                        "continue"):
+                    return True
+                k += len(m.group(0)) if m else 1
+                continue
+            k += 1
+    return False
+
+
+def _js_disp_map_lookup(ctx, masked_lines, name, sink_idx, sink_col, tainted):
+    """True if `name` was read from an object/array literal whose
+    values are all literals — const method = METHODS[key] with
+    METHODS = {a: 'runA'}, or inline {a: 'runA'}[key] — so it can
+    only be one of the listed names, and it was not reassigned
+    afterwards. A map mutated with a non-literal or user-built
+    value, or reassigned wholesale, proves nothing."""
+    if not re.fullmatch(r"[A-Za-z_$][\w$]*", name):
+        return False
+    assign_re = re.compile(
+        r"(?<![\w$.])" + re.escape(name) + r"\s*=(?![=>])\s*(.+)$")
+    for j in range(sink_idx):
+        m = assign_re.search(masked_lines[j])
+        if not m:
+            continue
+        rhs = m.group(1).strip()
+        collection = None
+        body = None
+        lookup = re.match(r"([A-Za-z_$][\w$]*)\s*\[", rhs)
+        if lookup:
+            collection = lookup.group(1)
+        elif rhs.startswith(("{", "[")):
+            # Inline literal: collect to its matching closer, which
+            # must be followed by the index bracket.
+            opener, closer = rhs[0], ("}" if rhs[0] == "{" else "]")
+            depth, close = 0, -1
+            for k, ch in enumerate(rhs):
+                if ch == opener:
+                    depth += 1
+                elif ch == closer:
+                    depth -= 1
+                    if depth == 0:
+                        close = k
+                        break
+            if close < 0 or not rhs[close + 1:].lstrip().startswith("["):
+                continue
+            body = rhs[1:close]
+        else:
+            continue
+        if body is None:
+            # Find the collection's literal definition.
+            def_re = re.compile(
+                r"(?<![\w$.])" + re.escape(collection) +
+                r"\s*=(?![=>])\s*\{")
+            for jj in range(sink_idx):
+                dm = def_re.search(masked_lines[jj])
+                if not dm:
+                    continue
+                depth, parts = 0, []
+                for kk in range(jj, sink_idx):
+                    seg = masked_lines[kk][dm.end() - 1:] \
+                        if kk == jj else masked_lines[kk]
+                    for ch in seg:
+                        if ch == "{":
+                            depth += 1
+                            if depth == 1:
+                                continue
+                        elif ch == "}":
+                            depth -= 1
+                            if depth == 0:
+                                break
+                        if depth >= 1:
+                            parts.append(ch)
+                    if depth == 0:
+                        break
+                if depth == 0:
+                    body = "".join(parts)
+                break
+            if body is None:
+                continue
+            # Mutation / wholesale reassignment of the map.
+            bad = False
+            mut_re = re.compile(
+                r"(?<![\w$.])" + re.escape(collection) +
+                r"\s*(?:\[[^\]]*\]|\.\s*[A-Za-z_$][\w$]*)\s*=(?![=>])"
+                r"\s*(.+)$")
+            reassign_re = re.compile(
+                r"(?<![\w$.])" + re.escape(collection) +
+                r"\s*=(?![=>])(?!\s*\{)\s*(.+)$")
+            for jj in range(sink_idx):
+                code = masked_lines[jj]
+                mm = mut_re.search(code)
+                if mm and not is_single_string_literal(
+                        mm.group(1).strip().rstrip(";")):
+                    bad = True
+                    break
+                if reassign_re.search(code):
+                    bad = True
+                    break
+            if bad or _js_disp_collection_bad(
+                    masked_lines, sink_idx, collection, tainted):
+                continue
+        # Literal values only: masked strings are '' pairs, keys are
+        # identifiers or literals; anything else (a call, a spread, a
+        # computed key) is not a fixed set of names.
+        if not body.strip() or re.search(r"[()\[\].]", body):
+            continue
+        if re.fullmatch(r"[\w$'\"`\s,:]+", body) is None:
+            continue
+        if _js_disp_reassigned(masked_lines, name, (j, m.end()),
+                               (sink_idx, sink_col)):
+            continue
+        return True
+    return False
+
+
+def _js_disp_name_allowlisted(ctx, masked_lines, depth_before, name,
+                              sink_idx, sink_col, tainted):
+    """True if `name` was checked against an allowlist before the
+    dispatch sink at (sink_idx, sink_col) (issue #845).
+
+    Recognised validations, all voided by a reassignment of `name`
+    between the check and the sink:
+    - enclosing positive guard: the sink inside
+      `if (ALLOWED.includes(name)) { ... }` / `allowed.has(name)` /
+      a literal array or Set, or `if (name === 'a' || name === 'b')`,
+      with no `||` branch that skips the check;
+    - exit guard: `if (!ALLOWED.includes(name)) return;` (block or
+      single statement, `throw` likewise), or
+      `if (name !== 'a' && name !== 'b') return;`, at a nesting
+      level that must run before the sink;
+    - same-line short-circuit / ternary:
+      `ALLOWED.includes(name) && handlers[name]()` or
+      `ALLOWED.includes(name) ? handlers[name]() : fallback`;
+    - a switch over `name` whose governing clause lists only string
+      literals and is not reached by fallthrough from a default or
+      a non-literal case;
+    - `name` read from a literal-valued map (see
+      _js_disp_map_lookup).
+    A sink inside the rejection branch, a guard after the sink, an
+    exit guard nested in another conditional or in an earlier
+    function, and an allowlist built from user input never count."""
+    sink_depth = (depth_before[sink_idx]
+                  + masked_lines[sink_idx][:sink_col].count("{")
+                  - masked_lines[sink_idx][:sink_col].count("}"))
+    if _js_disp_map_lookup(ctx, masked_lines, name, sink_idx, sink_col, tainted):
+        return True
+
+    # Brace-depth minima, so "did this block close before the sink"
+    # is O(1) per guard instead of a scan to the sink each time — a
+    # file full of unclosed guard lines must not stall the rule.
+    _line_min_depth = []
+    for _j in range(sink_idx + 1):
+        _cur = depth_before[_j]
+        _mn = _cur
+        for _ch in masked_lines[_j]:
+            if _ch == "{":
+                _cur += 1
+            elif _ch == "}":
+                _cur -= 1
+                if _cur < _mn:
+                    _mn = _cur
+        _line_min_depth.append(_mn)
+    _suffix_min_depth = [10 ** 9] * (sink_idx + 2)
+    for _j in range(sink_idx - 1, -1, -1):
+        _suffix_min_depth[_j] = min(_line_min_depth[_j],
+                                    _suffix_min_depth[_j + 1])
+    _sink_seg_min = depth_before[sink_idx]
+    _cur = depth_before[sink_idx]
+    for _ch in masked_lines[sink_idx][:sink_col]:
+        if _ch == "{":
+            _cur += 1
+        elif _ch == "}":
+            _cur -= 1
+            _sink_seg_min = min(_sink_seg_min, _cur)
+
+    def min_depth_from(j, col):
+        """Minimum brace depth between (j, col) and the sink."""
+        cur = depth_before[j] + masked_lines[j][:col].count("{") \
+            - masked_lines[j][:col].count("}")
+        mn = cur
+        seg = masked_lines[j][col:]
+        if j == sink_idx:
+            seg = masked_lines[j][col:sink_col]
+        for ch in seg:
+            if ch == "{":
+                cur += 1
+            elif ch == "}":
+                cur -= 1
+                mn = min(mn, cur)
+        if j < sink_idx:
+            mn = min(mn, _suffix_min_depth[j + 1], _sink_seg_min)
+        return mn
+
+    _collection_bad_cache = {}
+
+    def collection_bad(collection, j):
+        if collection not in _collection_bad_cache:
+            _collection_bad_cache[collection] = \
+                _js_disp_collection_first_bad(
+                    masked_lines, sink_idx, collection, tainted)
+        first_bad = _collection_bad_cache[collection]
+        return first_bad is not None and first_bad < j
+
+    eq_pos_re = re.compile(
+        re.escape(name) + r"\s*(?:===|==)\s*(['\"`])\s*\1"
+        r"|(['\"`])\s*\2\s*(?:===|==)\s*" + re.escape(name) +
+        r"(?![\w$])")
+    eq_neg_re = re.compile(
+        re.escape(name) + r"\s*(?:!==|!=)\s*(['\"`])\s*\1"
+        r"|(['\"`])\s*\2\s*(?:!==|!=)\s*" + re.escape(name) +
+        r"(?![\w$])")
+
+    def guard_polarity(code, match):
+        """'pos' / 'neg' for an includes/has guard match, by the
+        negation written around it on the line."""
+        before = code[:match.start()].rstrip()
+        after = code[match.end():].lstrip()
+        if before.rstrip("(").endswith("!"):
+            return "neg"
+        if re.match(r"(?:===|==)\s*false\b", after):
+            return "neg"
+        if re.match(r"(?:!==|!=)\s*true\b", after):
+            return "neg"
+        return "pos"
+
+    def condition_guards(cond, j):
+        """(pos_ok, neg_ok) for an if condition on line j: pos_ok if
+        the condition being true proves `name` allowlisted, neg_ok
+        if it being true proves `name` NOT allowlisted (so an exit
+        under it protects the sink)."""
+        pos_branches = _js_split_top(cond, "||")
+        pos_ok = bool(pos_branches) and all(
+            _branch_pos(branch, j) for branch in pos_branches)
+        neg_ok = any(
+            _branch_neg_exact(branch, j) for branch in pos_branches)
+        if not neg_ok:
+            conjuncts = _js_split_top(cond, "&&")
+            neg_ok = bool(conjuncts) and all(
+                eq_neg_re.search(c.strip().strip("()")) is not None
+                and eq_pos_re.search(c) is None
+                for c in conjuncts)
+        return pos_ok, neg_ok
+
+    def _branch_pos(branch, j):
+        if eq_pos_re.search(branch):
+            return True
+        for m in _JS_DISP_GUARD_RE.finditer(branch):
+            if m.group(3).strip() != name:
+                continue
+            if guard_polarity(branch, m) != "pos":
+                continue
+            if m.group(1) in ("]", ")"):
+                if _js_disp_literal_collection(branch, m):
+                    return True
+                continue
+            if not collection_bad(m.group(1), j):
+                return True
+        return False
+
+    def _branch_neg_exact(branch, j):
+        text = branch.strip()
+        while text.startswith("(") and text.endswith(")"):
+            text = text[1:-1].strip()
+        if eq_neg_re.fullmatch(text):
+            return True
+        m = _JS_DISP_GUARD_RE.search(text)
+        if not m or m.group(3).strip() != name:
+            return False
+        if guard_polarity(text, m) != "neg":
+            return False
+        # The branch must be exactly the negated guard (an && extra
+        # would let a non-allowlisted name through when it is false).
+        rest = (text[:m.start()] + text[m.end():]).strip("!() \t")
+        if rest and not re.fullmatch(
+                r"(?:===|==)\s*false|(?:!==|!=)\s*true", rest):
+            return False
+        if m.group(1) in ("]", ")"):
+            return _js_disp_literal_collection(text, m)
+        return not collection_bad(m.group(1), j)
+
+    for j in range(sink_idx + 1):
+        code = masked_lines[j]
+        # Switch over name with a literal governing clause.
+        sw = re.search(r"\bswitch\s*\(\s*" + re.escape(name) +
+                       r"\s*\)\s*\{", code)
+        if sw and not _js_disp_reassigned(
+                masked_lines, name, (j, sw.end()), (sink_idx, sink_col)):
+            brace = code.find("{", sw.start())
+            if _js_disp_switch_ok(masked_lines, j, brace,
+                                  sink_idx, sink_col):
+                return True
+        # Same-line short-circuit / ternary (no if needed).
+        if j == sink_idx:
+            for m in _JS_DISP_GUARD_RE.finditer(code[:sink_col]):
+                if m.group(3).strip() != name:
+                    continue
+                if guard_polarity(code, m) != "pos":
+                    continue
+                between = code[m.end():sink_col].strip()
+                if re.fullmatch(
+                        r"\)?\s*(?:&&|\?)\s*[A-Za-z_$][\w$]*"
+                        r"(?:\s*\.\s*[A-Za-z_$][\w$]*)*"
+                        r"(?:\s*\?\.)?\s*", between) is None:
+                    continue
+                if m.group(1) in ("]", ")"):
+                    if _js_disp_literal_collection(code, m):
+                        return True
+                    continue
+                if not collection_bad(m.group(1), j):
+                    return True
+        # if guards: condition on one line.
+        for if_m in re.finditer(r"\bif\s*\(", code):
+            cond_start = if_m.end()
+            depth, cond_end = 1, -1
+            for k in range(cond_start, len(code)):
+                if code[k] == "(":
+                    depth += 1
+                elif code[k] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        cond_end = k
+                        break
+            if cond_end < 0:
+                continue
+            cond = code[cond_start:cond_end]
+            if name not in cond:
+                continue
+            pos_ok, neg_ok = condition_guards(cond, j)
+            if not pos_ok and not neg_ok:
+                continue
+            after = cond_end + 1
+            while after < len(code) and code[after] in " \t":
+                after += 1
+            guard_depth = (depth_before[j]
+                           + code[:if_m.start()].count("{")
+                           - code[:if_m.start()].count("}"))
+            if pos_ok:
+                if after < len(code) and code[after] == "{":
+                    if min_depth_from(j, after + 1) > guard_depth:
+                        end_line, end_col = None, None
+                    else:
+                        end_line, end_col = _js_disp_block_span(
+                            masked_lines, j, after, sink_idx)
+                    inside = (
+                        (sink_idx > j or sink_col > after)
+                        and (end_line is None or sink_idx < end_line
+                             or (sink_idx == end_line
+                                 and sink_col <= end_col)))
+                    if inside and not _js_disp_reassigned(
+                            masked_lines, name, (j, after),
+                            (sink_idx, sink_col)):
+                        return True
+                elif j == sink_idx and sink_col > after:
+                    # if (allowed) handlers[name](); — one statement,
+                    # no else, no intervening statement.
+                    between = code[after:sink_col]
+                    if ";" not in between and not re.search(
+                            r"\belse\b", between):
+                        return True
+            if neg_ok:
+                # The guard must run before the sink: not nested
+                # deeper than the sink, and its enclosing block must
+                # not close (depth drop below the guard) before the
+                # sink — that is an earlier function or a sibling
+                # conditional that may never have run.
+                if guard_depth > sink_depth:
+                    continue
+                # If the brace depth ever drops below the guard's
+                # before the sink, its enclosing block closed first
+                # (an earlier function, a sibling conditional) and
+                # the exit proves nothing.
+                if min_depth_from(j, if_m.start()) < guard_depth:
+                    continue
+                if after < len(code) and code[after] == "{":
+                    if min_depth_from(j, after + 1) > guard_depth:
+                        continue  # block never closes before the sink
+                    end_line, end_col = _js_disp_block_span(
+                        masked_lines, j, after, sink_idx)
+                    if end_line is None:
+                        continue
+                    after_block = (
+                        sink_idx > end_line
+                        or (sink_idx == end_line
+                            and sink_col > end_col))
+                    if (after_block and _js_disp_block_exits(
+                            masked_lines, j, after, end_line, end_col)
+                            and not _js_disp_reassigned(
+                                masked_lines, name,
+                                (end_line, end_col),
+                                (sink_idx, sink_col))):
+                        return True
+                else:
+                    # Single-statement exit, same line or next line.
+                    stmt_line, stmt = j, code[after:]
+                    if not stmt.strip() and j + 1 <= sink_idx:
+                        stmt_line = j + 1
+                        stmt = masked_lines[stmt_line]
+                    if re.match(r"\s*(?:return|throw)\b", stmt) and (
+                            sink_idx > stmt_line
+                            or (sink_idx == stmt_line
+                                and ";" in stmt[:sink_col]
+                                if stmt_line == j else False)):
+                        if not _js_disp_reassigned(
+                                masked_lines, name,
+                                (stmt_line, len(masked_lines[stmt_line])),
+                                (sink_idx, sink_col)):
+                            return True
+    return False
+
+
+def _js_disp_switch_ok(masked_lines, j, brace_col, sink_idx, sink_col):
+    """True if the sink sits in a switch clause listing only string
+    literals, not reached by fallthrough from a default or a
+    non-literal case (a break/return/throw ends the fallthrough)."""
+    depth = 0
+    clause = None
+    fell_through = False
+    for jj in range(j, sink_idx + 1):
+        code = masked_lines[jj]
+        k = brace_col if jj == j else 0
+        stop = sink_col if jj == sink_idx else len(code)
+        while k < stop:
+            ch = code[k]
+            if ch == "{":
+                depth += 1
+                k += 1
+                continue
+            if ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return False  # sink is past the switch
+                k += 1
+                continue
+            if depth == 1 and (ch.isalpha() or ch in "_$"):
+                m = re.match(r"[A-Za-z_$][\w$]*", code[k:stop])
+                word = m.group(0) if m else ""
+                if word == "case":
+                    colon = code.find(":", k)
+                    if colon < 0 or colon > stop and jj == sink_idx:
+                        clause = "other"
+                        k = stop
+                        continue
+                    arg = code[k + 4:colon].strip()
+                    literal = re.fullmatch(
+                        r"(['\"`])\s*\1", arg) is not None
+                    clause = ("literal" if literal and not fell_through
+                              else "other")
+                    fell_through = True
+                    k = colon + 1
+                    continue
+                if word == "default":
+                    clause = "default"
+                    fell_through = True
+                    k += len(word)
+                    continue
+                if word in ("break", "return", "throw"):
+                    fell_through = False
+                    clause = None
+                k += len(word) if word else 1
+                continue
+            k += 1
+    return clause == "literal"
+
+
+
 def rule_DISP001(ctx):
     """Dynamic dispatch on user-controlled input. Ruby: send /
     public_send / __send__ with a tainted method name, and
@@ -8285,7 +9077,65 @@ def rule_DISP001(ctx):
     ($obj->$method()), and variable variables ($$var / ${$var}).
     Python: getattr / setattr with a tainted attribute name, plus
     obj.__getattribute__ / obj.__setattr__ and operator.attrgetter.
-    Go: reflect MethodByName with a tainted method name."""
+    Go: reflect MethodByName with a tainted method name.
+    JS: obj[name]() / obj[name].call() / .apply() with a tainted
+    index (issue #845)."""
+    if ctx.lang == "js":
+        masked = [_js_mask_line(line) for line in ctx.lines]
+        depth_before = []
+        depth = 0
+        for code in masked:
+            depth_before.append(depth)
+            depth += code.count("{") - code.count("}")
+        out = []
+        for line_idx, col, expr in _js_disp_sinks(masked, ctx.lines):
+            i = line_idx + 1
+            expr = expr.strip()
+            if not expr:
+                continue
+            # A literal index (handlers['a'](), 'run_' + 'a') is safe,
+            # and the check must come first: a literal naming a
+            # tainted variable ('name') is inert text, not a reference
+            # to that variable. A dynamically built index
+            # ('run_' + name, `run_${name}`) is caught by ctx.flow
+            # whenever user input flows into it.
+            if _fixed_string_expression(expr, "js"):
+                continue
+            if is_single_string_literal(expr) and "${" not in expr:
+                continue
+            taint_var, taint_src = ctx.flow(expr, i)
+            if taint_var is None and taint_src is None:
+                continue
+            tainted = ctx.taint_asof(i)
+            masked_expr = "\n".join(
+                _js_mask_line(part) for part in expr.split("\n"))
+            names = [v for v in tainted if word_in(masked_expr, v)]
+            if taint_var and taint_var not in names:
+                names.append(taint_var)
+            if any(re.search(p, masked_expr)
+                   for p in TAINT_SOURCES["js"]):
+                # A source written inline was never itself checked
+                # unless the guard names that exact expression.
+                if expr not in names:
+                    names.append(expr)
+            if names and all(
+                    _js_disp_name_allowlisted(
+                        ctx, masked, depth_before, name,
+                        line_idx, col, tainted)
+                    for name in names):
+                continue
+            out.append(ctx.hit(
+                "DISP001", "high",
+                "dynamic dispatch with user-controlled name", i,
+                "Indexing an object with a user-controlled name and "
+                "calling the result turns a string into a method "
+                "call, so the attacker can reach every handler or "
+                "method the object exposes.",
+                "Only dispatch names from an allowlist, or map the "
+                "input to a fixed set of handlers.",
+                taint=_taint_note(taint_var, taint_src,
+                                 "dynamic dispatch")))
+        return out
     if ctx.lang == "py":
         out = []
         # getattr(obj, name[, default]) / setattr(obj, name, value): the
@@ -19024,7 +19874,7 @@ RULES = [
     ("DESER003", ("rb",), rule_DESER003),
     ("DESER004", ("cs",), rule_DESER004),
     ("MASS001", ("rb", "py", "go"), rule_MASS001),
-    ("DISP001", ("rb", "php", "py", "go"), rule_DISP001),
+    ("DISP001", ("rb", "php", "py", "go", "js"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
     ("SEC007", ("py", "js", "rb"), rule_SEC007),
