@@ -189,6 +189,16 @@ app.get('/safe-derived', (req, res) => {
   fs.readFile(p); // clean: sanitize() may validate
   res.send('ok');
 });
+// --- Issue #843: MASS001-safe counterparts (must stay silent) ---
+const _ = require('lodash');
+app.post('/users-safe', requireAuth, async (req, res) => {
+  const explicitUser = new User({ name: req.body.name }); // MASS001-safe: explicit fields
+  const pickedUser = new User(_.pick(req.body, ['name', 'email'])); // MASS001-safe: allowlisted
+  const validatedResult = userSchema.validate(req.body);
+  const validatedUser = new User(validatedResult.value); // MASS001-safe: validated
+  res.json(explicitUser);
+});
+
 // --- Issue #302: fetch/axios calls WITH a timeout stay silent ---
 const axios = require('axios');
 fetch("/api/health", { signal: AbortSignal.timeout(5000) }); // safe: timeout signal set

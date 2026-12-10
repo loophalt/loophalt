@@ -6,6 +6,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **MASS001 ported to JavaScript (fixes #843)** — `new Model(req.body)` /
+  `Model.create(req.body)` / `Object.assign(model, req.body)` /
+  `{...req.body}` spread into a model constructor now fire MASS001
+  (high, CWE-915), as does a tainted variable holding the request body
+  and a call split across lines. Explicit-field construction
+  (`new User({ name: req.body.name })`), a literal mapping, an
+  allowlisted value (`_.pick(req.body, [...])`) and validated input
+  (`schema.validate(...)` / `schema.safeParse(...)`) stay silent, as do
+  a leaf access (`req.body.name`), a non-model constructor
+  (`new RegExp(...)`) and a sink named only in a comment or a string.
+  JS fixtures extended and covered by selftest; `scan --rules` lists
+  MASS001 with `rb,py,go,js`; `CACHE_VERSION` 85.
 - **DESER001 ported to C# (fixes #842)** — `JsonConvert.DeserializeObject`
   / `PopulateObject` on dynamic data now fires DESER001 (high when the
   payload is user-controlled, medium for dynamic data of unknown origin,
