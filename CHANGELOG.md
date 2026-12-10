@@ -6,6 +6,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **EVAL007 (fixes #367)** — new rule: Ruby `require` / `require_relative` / `load` with a user-controlled path now fire EVAL007 (critical, CWE-706) — a tainted variable (`plugin = params[:plugin]; require plugin`), a direct source (`require params[:plugin]`), or live `#{...}` interpolation of user input (`load "lib/#{params[:file]}.rb"`) — while literal paths (`require "json"`, `load "lib/tasks.rake"`) and interpolation of constants stay silent. Ruby fixtures extended and covered by selftest; 125 rules total.
+
 - **MASS001 ported to JavaScript (fixes #843)** — `new Model(req.body)` /
   `Model.create(req.body)` / `Object.assign(model, req.body)` /
   `{...req.body}` spread into a model constructor now fire MASS001

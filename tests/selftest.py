@@ -369,7 +369,7 @@ EXPECTED = {
     "v2_vuln.php": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
                     "CMP001", "RAND004", "HDR001"},
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005", "HDR002"},
-    "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
+    "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "EVAL007", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
                      "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "CRY007", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001", "XSS005"},    "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
@@ -456,7 +456,7 @@ PINNED_MATRIX = {
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
-    ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("LIB001", "py"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
+    ("EVAL006", "py"), ("EVAL007", "rb"), ("EVAL008", "js"), ("EVAL009", "php"), ("LIB001", "py"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
     ("HDR001", "cs"), ("HDR001", "rs"),
     ("HDR002", "go"), ("HDR002", "js"), ("HDR002", "py"), ("HDR002", "php"), ("JWT001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
@@ -1481,8 +1481,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 124, "SARIF should list all 124 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 124,
+        self.assertEqual(len(rules), 125, "SARIF should list all 125 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 125,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -1785,7 +1785,7 @@ class TestFixtures(unittest.TestCase):
         validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 124 rules with full        descriptions and help links (issue #7), and the empty document
+        """A clean scan (0 results) still lists all 125 rules with full        descriptions and help links (issue #7), and the empty document
         validates — zero results is a valid SARIF document, not a
         defect (Sourcery follow-up to PRs #65/#67)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
@@ -1793,7 +1793,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 124)
+        self.assertEqual(len(rules), 125)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -2202,7 +2202,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("124 rules total", proc.stdout)
+        self.assertIn("125 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2543,8 +2543,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 124,
-                         "--rules should list 124 rule IDs")
+        self.assertEqual(len(ids), 125,
+                         "--rules should list 125 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -7900,6 +7900,53 @@ class TestFixtures(unittest.TestCase):
         self.assertEqual(
             {f["severity"] for f in findings
              if f["rule_id"] == "MASS001"}, {"high"})
+
+    def test_eval007_ruby_require_load(self):
+        """EVAL007 (issue #367): Ruby require / require_relative / load
+        with a user-controlled path fires; literal paths, constant
+        interpolation and a literal variable stay silent, as do a sink
+        named inside a string or a comment."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "plugin = params[:plugin]\n"                        # 1
+            "require plugin\n"                                  # 2 EVAL007
+            "require params[:plugin]\n"                          # 3 EVAL007
+            "load \"lib/#{params[:file]}.rb\"\n"               # 4 EVAL007
+            "require_relative \"plugins/#{params[:name]}\"\n"  # 5 EVAL007
+            "require(\"plugins/#{params[:mod]}\")\n"           # 6 EVAL007
+            "Kernel.require params[:plugin]\n"                   # 7 EVAL007
+            "require \"json\"\n"                               # 8 silent
+            "load \"lib/tasks.rake\"\n"                        # 9 silent
+            "require_relative \"lib/helper\"\n"                # 10 silent
+            "PLUGIN = \"json\"\n"                              # 11
+            "require \"plugins/#{PLUGIN}.rb\"\n"               # 12 silent
+            "clean = \"json\"\n"                               # 13
+            "require clean\n"                                   # 14 silent
+            "s = \"require plugin\"\n"                         # 15 silent
+            "# require plugin\n"                                # 16 silent
+            "require 'json'\n"                                  # 17 silent
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".rb", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophalt.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            for ln in (2, 3, 4, 5, 6, 7):
+                self.assertIn(("EVAL007", ln), by_key,
+                              f"EVAL007 line {ln} missing")
+                self.assertEqual(by_key[("EVAL007", ln)].severity, "critical")
+            self.assertIn("plugin", by_key[("EVAL007", 2)].taint)
+            self.assertIn("params", by_key[("EVAL007", 4)].taint)
+            for ln in (8, 9, 10, 12, 14, 15, 16, 17):
+                self.assertNotIn(ln, {f.line for f in findings},
+                                 f"line {ln}: safe counterpart flagged")
+            self.assertEqual(
+                [f.rule_id for f in findings if f.line == 8], [])
+        finally:
+            os.unlink(path)
 
     def test_mass001_js_mass_assignment(self):
         """MASS001 (issue #843): Express/Mongoose model construction
@@ -16034,6 +16081,68 @@ class TestIssue141LongLines(unittest.TestCase):
         for text, expected in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(loophalt._strip_strings(text), expected)
+
+
+
+
+class TestPrecompiledPatterns(unittest.TestCase):
+    """Issue #142: rule pattern tables are compiled once at import."""
+
+    def _module(self):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        return loophalt
+
+    def _all_patterns(self, table):
+        groups = table.values() if isinstance(table, dict) else [table]
+        for group in groups:
+            yield from group
+
+    def test_rule_pattern_tables_are_compiled(self):
+        mod = self._module()
+        tables = [(k, v) for k, v in vars(mod).items()
+                  if k.endswith("_PATS")]
+        self.assertTrue(tables, "no _*_PATS tables found")
+        for name, table in tables:
+            for pat in self._all_patterns(table):
+                self.assertIsInstance(pat, re.Pattern, name)
+
+    def test_shared_pattern_tables_are_compiled(self):
+        mod = self._module()
+        for table in (mod.ASSIGN_PATTERNS, mod._REDIR_SINKS):
+            for pat in self._all_patterns(table):
+                self.assertIsInstance(pat, re.Pattern)
+        for table in (mod._NOSQL_SINKS, mod._CORS_REFLECT,
+                      mod._CORS_CRED, mod._CORS_WILD, mod._LDAP_SINKS):
+            for pat in table.values():
+                self.assertIsInstance(pat, re.Pattern)
+
+    def test_regex_rule_compiled_and_string_patterns_agree(self):
+        mod = self._module()
+        src = ('api_key = "abcdefghijklmnop"\n'
+               'password = "hunter2"\n')
+        for lang in ("py", "js"):
+            ctx = mod.Ctx(f"t.{lang}", lang, src.splitlines())
+            for table in (mod._SEC001_PATS, mod._SEC002_PATS):
+                got_compiled = [(f.rule_id, f.line) for f in
+                                mod.regex_rule(ctx, "X", "high", "t",
+                                             table, "w", "f")]
+                string_table = {k: [p.pattern for p in v]
+                                for k, v in table.items()}
+                got_string = [(f.rule_id, f.line) for f in
+                              mod.regex_rule(ctx, "X", "high", "t",
+                                           string_table, "w", "f")]
+                self.assertEqual(got_compiled, got_string)
+                self.assertTrue(got_compiled, "expected findings")
+
+    def test_scan_is_deterministic(self):
+        mod = self._module()
+        path = os.path.join(FIX, "py_vuln.py")
+        first = [(f.rule_id, f.line) for f in mod.scan_file(path)]
+        second = [(f.rule_id, f.line) for f in mod.scan_file(path)]
+        self.assertEqual(first, second)
+        self.assertTrue(first, "expected findings on py_vuln.py")
+
 
 
 class TestIssue489AssignPatternLongLine(unittest.TestCase):

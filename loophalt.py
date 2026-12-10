@@ -80,6 +80,36 @@ from urllib.parse import quote
 import xml.etree.ElementTree as ET
 
 VERSION = "1.4.0"
+
+# Precompiled-pattern cache. Rule pattern tables are compiled once at
+# module load (issue #142); the few patterns still built at scan time
+# go through _as_compiled so they are compiled once per process, not
+# once per file (Python's `re` cache holds 512 entries, far fewer than
+# this scanner's working set).
+_COMPILED_PATTERNS = {}
+
+
+def _as_compiled(pat):
+    """Return `pat` as a compiled pattern, compiling strings once."""
+    if isinstance(pat, re.Pattern):
+        return pat
+    compiled = _COMPILED_PATTERNS.get(pat)
+    if compiled is None:
+        compiled = re.compile(pat)  # loophalt: skip=REDOS002
+        _COMPILED_PATTERNS[pat] = compiled
+    return compiled
+
+
+def _compile_table(table):
+    """{lang: [compiled, ...]} for a {lang: [pattern, ...]} table.
+
+    Keeps a pattern table readable as plain strings at module level
+    while compiling every pattern once at import (issue #142). Used
+    where the patterns are built from shared pieces, so wrapping
+    them in re.compile() inline would look dynamic to REDOS002.
+    """
+    return {lang: [re.compile(p) for p in pats]  # loophalt: skip=REDOS002
+            for lang, pats in table.items()}
 # v5: findings gained taint_trace (wave 2) — older caches lack it and
 # would serialize differently from a fresh scan, so they are rescanned.
 # v6: Ruby TLS checks require rescanning previously clean Ruby files.
@@ -740,38 +770,38 @@ TAINT_SOURCES = {
 ASSIGN_PATTERNS = {
     "js": [
         # const user = req.query.user   /   let x = req.body
-        r"(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(.+)",
+        re.compile(r"(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(.+)"),
         # destructuring: const {a, b} = req.query
-        r"(?:const|let|var)\s+\{([^}]+)\}\s*=\s*(.+)",
+        re.compile(r"(?:const|let|var)\s+\{([^}]+)\}\s*=\s*(.+)"),
         # plain re-assign: x = req.query.x
-        r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*=\s*(?![=>])(.+)",
+        re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*=\s*(?![=>])(.+)"),
     ],
     "py": [
-        r"(?<!\w)([A-Za-z_]\w*)\s*=\s*(.+)",
+        re.compile(r"(?<!\w)([A-Za-z_]\w*)\s*=\s*(.+)"),
     ],
     "go": [
-        r"(?<!\w)([A-Za-z_]\w*)\s*:?=\s*(.+)",
+        re.compile(r"(?<!\w)([A-Za-z_]\w*)\s*:?=\s*(.+)"),
     ],
     "php": [
-        r"(?<!\w)(\$[A-Za-z_]\w*)\s*=\s*(.+)",
+        re.compile(r"(?<!\w)(\$[A-Za-z_]\w*)\s*=\s*(.+)"),
     ],
     "rb": [
         # sigiled (@ivar, @@cvar, $gvar) and bare locals; `||=`/`&&=`
         # conditional assignment counts as a source assignment too.
-        r"(?<!\w)([@$]{1,2}[A-Za-z_]\w*)\s*(?:\|\|=|&&=|=)\s*(.+)",
-        r"(?<!\w)([A-Za-z_]\w*)\s*(?:\|\|=|&&=|=)\s*(.+)",
+        re.compile(r"(?<!\w)([@$]{1,2}[A-Za-z_]\w*)\s*(?:\|\|=|&&=|=)\s*(.+)"),
+        re.compile(r"(?<!\w)([A-Za-z_]\w*)\s*(?:\|\|=|&&=|=)\s*(.+)"),
     ],
     # C#: `string id = Request.Query["id"];` / `var x = ...` — the type
     # prefix is skipped by the search, which lands on `id = ...`.
     # Same shape as Java (issue #22) and Python.
     "cs": [
-        r"(?<!\w)([A-Za-z_]\w*)\s*=\s*(.+)",
+        re.compile(r"(?<!\w)([A-Za-z_]\w*)\s*=\s*(.+)"),
     ],
     "rs": [
         # let x = ... / let mut x: Type = ... (type annotation optional)
-        r"let\s+(?:mut\s+)?([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*(.+)",
+        re.compile(r"let\s+(?:mut\s+)?([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*(.+)"),
         # plain re-assign: x = ...
-        r"(?<!\w)([A-Za-z_]\w*)\s*=\s*(?![=>])(.+)",
+        re.compile(r"(?<!\w)([A-Za-z_]\w*)\s*=\s*(?![=>])(.+)"),
     ],
 }
 
@@ -2251,7 +2281,7 @@ def _copy_assign(code, lang):
     stmts = _rb_statements(code) if lang == "rb" else [code]
     for stmt in stmts:
         for pat in ASSIGN_PATTERNS[lang]:
-            if lang == "js" and "{" in pat:
+            if lang == "js" and "{" in _as_compiled(pat).pattern:
                 continue  # JS destructuring: group(1) is a name list,
                 # not a single variable. The Ruby sigil pattern
                 # ([@$]{1,2}...) only has a `{1,2}` quantifier, so it
@@ -2296,7 +2326,7 @@ def find_tainted_vars(lines, lang, returners=None, seeds=None):
                     desc = rhs.strip()[:60]
                 else:
                     desc = _returner_desc(rhs, returners)
-                    if desc is None and lang == "js" and "{" in pat:
+                    if desc is None and lang == "js" and "{" in _as_compiled(pat).pattern:
                         # Destructuring the request object itself
                         # (`const {query} = req`, issue #222): each name
                         # is user input, like req.query.
@@ -2306,7 +2336,7 @@ def find_tainted_vars(lines, lang, returners=None, seeds=None):
                     if desc is None:
                         continue
                 # destructuring: mark each name
-                if lang == "js" and "{" in pat:
+                if lang == "js" and "{" in _as_compiled(pat).pattern:
                     for name in lhs.split(","):
                         name = name.strip().split(":")[0].split("=")[0].strip()
                         if re.match(r"^[A-Za-z_$][\w$]*$", name):
@@ -2346,7 +2376,7 @@ def find_tainted_vars(lines, lang, returners=None, seeds=None):
                     m = _assign_match(code, pat, lang)
                     if not m:
                         continue
-                    if lang == "js" and "{" in pat:
+                    if lang == "js" and "{" in _as_compiled(pat).pattern:
                         break  # destructuring: handled in the first pass
                     # avoid `==`, `!=`, `<=`, `>=` false matches: a
                     # comparison is not an assignment.
@@ -2761,7 +2791,7 @@ def _taint_step(tainted, origin, line, lang, clear=True, indent=None,
             m = _assign_match(code, pat, lang)
             if not m:
                 continue
-            if lang == "js" and "{" in pat:
+            if lang == "js" and "{" in _as_compiled(pat).pattern:
                 break  # destructuring: handled by find_tainted_vars
             # avoid `==`, `!=`, `<=`, `>=` false matches: a comparison
             # is not an assignment.
@@ -2824,7 +2854,7 @@ def _taint_step(tainted, origin, line, lang, clear=True, indent=None,
         return
     for pat in ASSIGN_PATTERNS[lang]:
         m = _assign_match(code, pat, lang)
-        if not m or (lang == "js" and "{" in pat):
+        if not m or (lang == "js" and "{" in _as_compiled(pat).pattern):
             # JS destructuring only: group(1) is a name list, not a
             # single variable. The Ruby sigil pattern's `{1,2}`
             # quantifier must not trigger this skip — it would match
@@ -3267,65 +3297,68 @@ def _iter_call_args(lines, start_line, func_pat):
             yield text[start:]  # unterminated; return what we have
 
 
-def _formatted_sites(lines, lang):
-    """[(name, line_idx)] for variables assigned a dynamically-built string.
-
-    q = f"SELECT ...{x}" / q = `...${x}` / q := fmt.Sprintf(...) /
-    $q = "...$x..." — string-built before reaching a sink (SQLi-relevant).
-    """
-    dq = r'"(?:[^"\\]|\\.)*"'
-    sq = r"'(?:[^'\\]|\\.)*'"
-    qstr = f"(?:{dq}|{sq})"
-    eq = r"(?<![=!<>])=(?!=)"
-    # The (?<!\w) guard on every name (issue #489) keeps the search
-    # from retrying at each position inside a long run of word
-    # characters, where \w* backtracks to the end of the line
-    # looking for `=` -- O(n^2) on a 10 KB comment/string line that
-    # happens to contain the gate literals. Same guard as
-    # ASSIGN_PATTERNS; a match can only start where an identifier
-    # starts, which is also the name group 1 should capture.
-    pats = {
+# The (?<!\w) guard on every name (issue #489) keeps the search
+# from retrying at each position inside a long run of word
+# characters, where \w* backtracks to the end of the line
+# looking for `=` -- O(n^2) on a 10 KB comment/string line that
+# happens to contain the gate literals. Same guard as
+# ASSIGN_PATTERNS; a match can only start where an identifier
+# starts, which is also the name group 1 should capture.
+_FMT_DQ = r'"(?:[^"\\]|\\.)*"'
+_FMT_SQ = r"'(?:[^'\\]|\\.)*'"
+_FMT_QSTR = f"(?:{_FMT_DQ}|{_FMT_SQ})"
+_FMT_EQ = r"(?<![=!<>])=(?!=)"
+_FORMATTED_SITES_PATS = _compile_table({
         "js": [
-            rf"(?<![\w$])([A-Za-z_$][\w$]*)\s*{eq}\s*`[^`]*\$\{{",
-            rf"(?<![\w$])([A-Za-z_$][\w$]*)\s*{eq}\s*(?:{qstr}|`[^`]*`)\s*\+\s*(?![\s'\"`])",
-            rf"(?<![\w$])([A-Za-z_$][\w$]*)\s*{eq}\s*[A-Za-z_$][\w$.\[\]()]*\s*\+\s*['\"`]",
+            rf"(?<![\w$])([A-Za-z_$][\w$]*)\s*{_FMT_EQ}\s*`[^`]*\$\{{",
+            rf"(?<![\w$])([A-Za-z_$][\w$]*)\s*{_FMT_EQ}\s*(?:{_FMT_QSTR}|`[^`]*`)\s*\+\s*(?![\s'\"`])",
+            rf"(?<![\w$])([A-Za-z_$][\w$]*)\s*{_FMT_EQ}\s*[A-Za-z_$][\w$.\[\]()]*\s*\+\s*['\"`]",
         ],
         "py": [
-            rf"(?<!\w)([A-Za-z_]\w*)\s*{eq}\s*f['\"]",
-            rf"(?<!\w)([A-Za-z_]\w*)\s*{eq}\s*{qstr}\s*%\s*(?:\(|\w)",
-            rf"(?<!\w)([A-Za-z_]\w*)\s*{eq}\s*{qstr}\s*\.format\s*\(",
-            rf"(?<!\w)([A-Za-z_]\w*)\s*{eq}\s*{qstr}\s*\+\s*(?![\s'\"])",
-            rf"(?<!\w)([A-Za-z_]\w*)\s*{eq}\s*[A-Za-z_][\w.\[\]()]*\s*\+\s*['\"]",
+            rf"(?<!\w)([A-Za-z_]\w*)\s*{_FMT_EQ}\s*f['\"]",
+            rf"(?<!\w)([A-Za-z_]\w*)\s*{_FMT_EQ}\s*{_FMT_QSTR}\s*%\s*(?:\(|\w)",
+            rf"(?<!\w)([A-Za-z_]\w*)\s*{_FMT_EQ}\s*{_FMT_QSTR}\s*\.format\s*\(",
+            rf"(?<!\w)([A-Za-z_]\w*)\s*{_FMT_EQ}\s*{_FMT_QSTR}\s*\+\s*(?![\s'\"])",
+            rf"(?<!\w)([A-Za-z_]\w*)\s*{_FMT_EQ}\s*[A-Za-z_][\w.\[\]()]*\s*\+\s*['\"]",
         ],
         "go": [
-            rf"(?<!\w)([A-Za-z_]\w*)\s*(?::=|{eq})\s*fmt\.Sprintf\s*\(",
-            rf"(?<!\w)([A-Za-z_]\w*)\s*(?::=|{eq})\s*(?:{dq}|`[^`]*`)\s*\+\s*(?![\s\"`])",
-            rf"(?<!\w)([A-Za-z_]\w*)\s*(?::=|{eq})\s*[A-Za-z_][\w.\[\]()]*\s*\+\s*[\"`]",
+            rf"(?<!\w)([A-Za-z_]\w*)\s*(?::=|{_FMT_EQ})\s*fmt\.Sprintf\s*\(",
+            rf"(?<!\w)([A-Za-z_]\w*)\s*(?::=|{_FMT_EQ})\s*(?:{_FMT_DQ}|`[^`]*`)\s*\+\s*(?![\s\"`])",
+            rf"(?<!\w)([A-Za-z_]\w*)\s*(?::=|{_FMT_EQ})\s*[A-Za-z_][\w.\[\]()]*\s*\+\s*[\"`]",
         ],
         "php": [
-            rf"(?<!\w)(\$[A-Za-z_]\w*)\s*{eq}\s*\"[^\"]*\$",
-            rf"(?<!\w)(\$[A-Za-z_]\w*)\s*{eq}\s*{qstr}\s*\.\s*(?![\s'\"])",
-            rf"(?<!\w)(\$[A-Za-z_]\w*)\s*{eq}\s*\$[A-Za-z_]\w*(?:->\w+|\[\s*['\"]?\w+['\"]?\s*\])*\s*\.\s*['\"]",
+            rf"(?<!\w)(\$[A-Za-z_]\w*)\s*{_FMT_EQ}\s*\"[^\"]*\$",
+            rf"(?<!\w)(\$[A-Za-z_]\w*)\s*{_FMT_EQ}\s*{_FMT_QSTR}\s*\.\s*(?![\s'\"])",
+            rf"(?<!\w)(\$[A-Za-z_]\w*)\s*{_FMT_EQ}\s*\$[A-Za-z_]\w*(?:->\w+|\[\s*['\"]?\w+['\"]?\s*\])*\s*\.\s*['\"]",
         ],
         # C#: $"..." interpolation, string.Format(...), and "..." + var
         # concatenation. `var`/`string` prefixes are skipped by the
         # search, which lands on the variable name.
         "cs": [
-            rf"(?<!\w)([A-Za-z_]\w*)\s*{eq}\s*\$\"[^\"]*\{{",
-            rf"(?<!\w)([A-Za-z_]\w*)\s*{eq}\s*(?:string|String)\.Format\s*\(",
-            rf"(?<!\w)([A-Za-z_]\w*)\s*{eq}\s*(?:{dq})\s*\+\s*(?![\s\"])",
-            rf"(?<!\w)([A-Za-z_]\w*)\s*{eq}\s*[A-Za-z_][\w.\[\]()]*\s*\+\s*\"",
+            rf"(?<!\w)([A-Za-z_]\w*)\s*{_FMT_EQ}\s*\$\"[^\"]*\{{",
+            rf"(?<!\w)([A-Za-z_]\w*)\s*{_FMT_EQ}\s*(?:string|String)\.Format\s*\(",
+            rf"(?<!\w)([A-Za-z_]\w*)\s*{_FMT_EQ}\s*(?:{_FMT_DQ})\s*\+\s*(?![\s\"])",
+            rf"(?<!\w)([A-Za-z_]\w*)\s*{_FMT_EQ}\s*[A-Za-z_][\w.\[\]()]*\s*\+\s*\"",
         ],
         # Rust: format!(...) and string concat with + (String + &str).
         # Also "<lit>".to_string() / String::from("<lit>") + &var, where
         # the owned literal hides the concat from the plain patterns.
         "rs": [
             rf"(?<!\w)([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*format!\s*\(",
-            rf"(?<!\w)([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*(?:{dq}|`[^`]*`)\s*\+\s*(?![\s\"`])",
+            rf"(?<!\w)([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*(?:{_FMT_DQ}|`[^`]*`)\s*\+\s*(?![\s\"`])",
             rf"(?<!\w)([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*[A-Za-z_][\w.\[\]()]*\s*\+\s*[\"`]",
-            rf"(?<!\w)([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*(?:{dq}\s*\.\s*(?:to_string|to_owned)\s*\(\s*\)|String::from\s*\(\s*{dq}\s*\))\s*\+\s*(?![\s\"`])",
+            rf"(?<!\w)([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*(?:{_FMT_DQ}\s*\.\s*(?:to_string|to_owned)\s*\(\s*\)|String::from\s*\(\s*{_FMT_DQ}\s*\))\s*\+\s*(?![\s\"`])",
         ],
-    }
+    })
+
+
+def _formatted_sites(lines, lang):
+    """[(name, line_idx)] for variables assigned a dynamically-built string.
+
+    q = f"SELECT ...{x}" / q = `...${x}` / q := fmt.Sprintf(...) /
+    $q = "...$x..." — string-built before reaching a sink (SQLi-relevant).
+    """
+    pats = _FORMATTED_SITES_PATS
     if lang == "rb":
         # Ruby: any interpolating string form — "...", `...`, %Q, %x,
         # bare %() — with live #{...}. A line regex cannot see paired
@@ -3375,7 +3408,7 @@ def _formatted_sites(lines, lang):
             if dnf is not None \
                     and not _dnf_matches(code, dnf, ci, code_lower):
                 continue
-            m = re.search(pat, code)
+            m = pat.search(code)
             if m:
                 sites.append((m.group(1), idx))
                 break
@@ -4119,11 +4152,17 @@ def regex_rule(ctx, rule_id, severity, title, patterns, why, fix,
     contain (see _required_literals): a line that fails every
     conjunction cannot match, so the regex never runs on it. On
     ordinary lines this is a no-op substring check; on a minified
-    line it skips most of the per-pattern regex scans (issue #141).
+    issue #141).
+
+    Patterns are precompiled tables hoisted to module level (issue
+    #142); a plain-string pattern is compiled once via _as_compiled,
+    so a dynamically built table costs one compile per rule, not one
+    per file.
     """
     findings = []
     compiled = []
-    for pat in patterns.get(ctx.lang, []):
+    pats = [_as_compiled(p) for p in patterns.get(ctx.lang, [])]
+    for pat in pats:
         dnf, ci = _required_literals(pat)
         compiled.append((pat, dnf, ci))
     need_lower = any(ci and dnf for _p, dnf, ci in compiled)
@@ -4133,7 +4172,7 @@ def regex_rule(ctx, rule_id, severity, title, patterns, why, fix,
             if dnf is not None \
                     and not _dnf_matches(line, dnf, ci, line_lower):
                 continue
-            if re.search(pat, line):
+            if pat.search(line):
                 if exclude and exclude(line):
                     continue
                 cwe = cwe_cb(ctx, i, line) if cwe_cb else None
@@ -4182,12 +4221,12 @@ def _rb_secret_value_ok(pattern, line):
 # Ruby secret assignments: `key = "..."`, `KEY = "..."`, `key ||= "..."`,
 # `key: "..."`, `:key => "..."`, `"key" => "..."` and `config[:key] = "..."`.
 _RB_SEC001 = (
-    r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
+    r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005,REDOS002
     r"access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?['\"]?\]?\s*"
     r"(?:=>|\|\|=|=|:)\s*['\"]([^'\"\s]{12,})['\"]")
 
 _RB_SEC002 = (
-    r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])['\"]?\]?\s*"  # loophalt: skip=SEC005
+    r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])['\"]?\]?\s*"  # loophalt: skip=SEC005,REDOS002
     r"(?:=>|\|\|=|=|:)\s*['\"]([^'\"\s]{4,})['\"]")
 
 
@@ -4195,34 +4234,38 @@ _RB_SEC002 = (
 # SEC — hardcoded secrets
 # ---------------------------------------------------------------------------
 
+
+_SEC001_PATS = {
+    "js": [re.compile(r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005,REDOS002
+           r"access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*[:=]\s*"
+           r"['\"]([^'\"\s]{12,})['\"]")],
+    "py": [re.compile(r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005,REDOS002
+           r"access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*=\s*"
+           r"['\"]([^'\"\s]{12,})['\"]")],
+    "go": [re.compile(r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005,REDOS002
+           r"access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*[:=]\s*"
+           r"\"([^\"]{12,})\"")],
+    "php": [re.compile(r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005,REDOS002
+            r"access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*=>?\s*"
+            r"['\"]([^'\"\s]{12,})['\"]")],
+    "cs": [re.compile(r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005,REDOS002
+           r"access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*[:=]\s*"
+           r"\"([^\"]{12,})\"")],
+    "rs": [re.compile(r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005,REDOS002
+           r"access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*(?::[^=]+)?=\s*"
+           r"\"([^\"]{12,})\"")],
+    "rb": [re.compile(_RB_SEC001)],
+    # IaC (issue #485): HCL `key = "value"`, YAML `key: value` (quotes
+    # optional), Dockerfile `ENV KEY=value` / `ARG KEY=value`.
+    "tf": [re.compile(r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*=\s*\"([^\"\s]{12,})\"")],
+    "yaml": [re.compile(r"(?i)^\s*(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*:\s*['\"]?([^'\"\s]{12,})['\"]?\s*$")],
+    "docker": [re.compile(r"(?i)(?<![A-Za-z0-9])(API[_-]?KEY|API[_-]?SECRET|AUTH[_-]?TOKEN|ACCESS[_-]?TOKEN|SECRET[_-]?KEY|SECRET[_-]?TOKEN|CLIENT[_-]?SECRET)(?:_\d+|\d+)?\s*[=\s]\s*['\"]?([^'\"\s]{12,})['\"]?")],
+}
+
+
 def rule_SEC001(ctx):
     """Hardcoded API key / token / secret."""
-    pats = {
-        "js": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
-               r"access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*[:=]\s*"
-               r"['\"]([^'\"\s]{12,})['\"]"],
-        "py": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
-               r"access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*=\s*"
-               r"['\"]([^'\"\s]{12,})['\"]"],
-        "go": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
-               r"access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*[:=]\s*"
-               r"\"([^\"]{12,})\""],
-        "php": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
-                r"access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*=>?\s*"
-                r"['\"]([^'\"\s]{12,})['\"]"],
-        "cs": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
-               r"access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*[:=]\s*"
-               r"\"([^\"]{12,})\""],
-        "rs": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
-               r"access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*(?::[^=]+)?=\s*"
-               r"\"([^\"]{12,})\""],
-        "rb": [_RB_SEC001],
-        # IaC (issue #485): HCL `key = "value"`, YAML `key: value` (quotes
-        # optional), Dockerfile `ENV KEY=value` / `ARG KEY=value`.
-        "tf": [r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*=\s*\"([^\"\s]{12,})\""],
-        "yaml": [r"(?i)^\s*(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*:\s*['\"]?([^'\"\s]{12,})['\"]?\s*$"],
-        "docker": [r"(?i)(?<![A-Za-z0-9])(API[_-]?KEY|API[_-]?SECRET|AUTH[_-]?TOKEN|ACCESS[_-]?TOKEN|SECRET[_-]?KEY|SECRET[_-]?TOKEN|CLIENT[_-]?SECRET)(?:_\d+|\d+)?\s*[=\s]\s*['\"]?([^'\"\s]{12,})['\"]?"],
-    }
+    pats = _SEC001_PATS
 
     def exclude(line):
         if ctx.lang == "rb":
@@ -4255,21 +4298,24 @@ def rule_SEC001(ctx):
         exclude=exclude)
 
 
+_SEC002_PATS = {
+    "js": [re.compile(r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*[:=]\s*['\"]([^'\"\s]{4,})['\"]")],
+    "py": [re.compile(r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*=\s*['\"]([^'\"\s]{4,})['\"]")],
+    "go": [re.compile(r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*[:=]\s*\"([^\"]{4,})\"")],
+    "php": [re.compile(r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*=>?\s*['\"]([^'\"\s]{4,})['\"]")],
+    "cs": [re.compile(r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*[:=]\s*\"([^\"]{4,})\"")],
+    "rs": [re.compile(r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*(?::[^=]+)?=\s*\"([^\"]{4,})\"")],
+    "rb": [re.compile(_RB_SEC002)],
+    # IaC (issue #485): the same three assignment shapes as SEC001.
+    "tf": [re.compile(r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*=\s*\"([^\"\s]{4,})\"")],
+    "yaml": [re.compile(r"(?i)^\s*(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*:\s*['\"]?([^'\"\s]{4,})['\"]?\s*$")],
+    "docker": [re.compile(r"(?i)(?<![A-Za-z0-9])(PASSW(or)?D|PASSWD|PWD)(?:_\d+|\d+)?(?![A-Za-z])\s*[=\s]\s*['\"]?([^'\"\s]{4,})['\"]?")],
+}
+
+
 def rule_SEC002(ctx):
     """Hardcoded password."""
-    pats = {
-        "js": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*[:=]\s*['\"]([^'\"\s]{4,})['\"]"],
-        "py": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*=\s*['\"]([^'\"\s]{4,})['\"]"],
-        "go": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*[:=]\s*\"([^\"]{4,})\""],
-        "php": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*=>?\s*['\"]([^'\"\s]{4,})['\"]"],
-        "cs": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*[:=]\s*\"([^\"]{4,})\""],
-        "rs": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*(?::[^=]+)?=\s*\"([^\"]{4,})\""],
-        "rb": [_RB_SEC002],
-        # IaC (issue #485): the same three assignment shapes as SEC001.
-        "tf": [r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*=\s*\"([^\"\s]{4,})\""],
-        "yaml": [r"(?i)^\s*(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*:\s*['\"]?([^'\"\s]{4,})['\"]?\s*$"],
-        "docker": [r"(?i)(?<![A-Za-z0-9])(PASSW(or)?D|PASSWD|PWD)(?:_\d+|\d+)?(?![A-Za-z])\s*[=\s]\s*['\"]?([^'\"\s]{4,})['\"]?"],
-    }
+    pats = _SEC002_PATS
 
     def exclude(line):
         if ctx.lang == "rb":
@@ -4293,13 +4339,16 @@ def rule_SEC002(ctx):
         exclude=exclude)
 
 
+_SEC003_PATS = {lang: [re.compile(r"-----BEGIN (?:RSA )?PRIVATE KEY-----")]
+        for lang in ("js", "py", "go", "php", "cs", "rs", "rb",
+                     # IaC files hold credentials as often as code does
+                     # (issue #485): .tf, Kubernetes YAML and Dockerfiles.
+                     "tf", "yaml", "docker")}
+
+
 def rule_SEC003(ctx):
     """Private key material committed to source."""
-    pats = {lang: [r"-----BEGIN (?:RSA )?PRIVATE KEY-----"]
-            for lang in ("js", "py", "go", "php", "cs", "rs", "rb",
-                         # IaC files hold credentials as often as code does
-                         # (issue #485): .tf, Kubernetes YAML and Dockerfiles.
-                         "tf", "yaml", "docker")}
+    pats = _SEC003_PATS
     return regex_rule(
         ctx, "SEC003", "critical", "Private key in source code", pats,
         "A committed private key is a fully compromised identity. Cloning "
@@ -4309,11 +4358,14 @@ def rule_SEC003(ctx):
         exclude=lambda line: "BEGIN PUBLIC KEY" in line)
 
 
+_SEC004_PATS = {lang: [re.compile(r"\bAKIA[0-9A-Z]{16}\b")]
+        for lang in ("js", "py", "go", "php", "cs", "rs", "rb",
+                     "tf", "yaml", "docker")}
+
+
 def rule_SEC004(ctx):
     """AWS access key ID."""
-    pats = {lang: [r"\bAKIA[0-9A-Z]{16}\b"]
-            for lang in ("js", "py", "go", "php", "cs", "rs", "rb",
-                         "tf", "yaml", "docker")}
+    pats = _SEC004_PATS
     return regex_rule(
         ctx, "SEC004", "high", "Hardcoded AWS access key ID", pats,
         "AWS keys in code get harvested by scanners within minutes of a "
@@ -4322,24 +4374,30 @@ def rule_SEC004(ctx):
         "exposed key in the AWS console immediately.")
 
 
+_SEC005_NAME_RE = re.compile(
+    r"(?i)(token|secret|api[_-]?key|password|passwd|private[_-]?key)")
+
+
+_SEC005_STR_PAT = {
+    "js": re.compile(r"['\"`]([^'\"`\s]{20,})['\"`]"),
+    "py": re.compile(r"['\"]([^'\"\s]{20,})['\"]"),
+    "go": re.compile(r"\"([^\"]{20,})\""),
+    "php": re.compile(r"['\"]([^'\"\s]{20,})['\"]"),
+    "cs": re.compile(r"\"([^\"]{20,})\""),
+    "rs": re.compile(r"\"([^\"]{20,})\""),
+    "rb": re.compile(r"['\"]([^'\"\s]{20,})['\"]"),
+    # IaC (issue #485): HCL and YAML quote the value; a Dockerfile ENV line
+    # may leave it bare, so the closing quote is optional there.
+    "tf": re.compile(r"\"([^\"\s]{20,})\""),
+    "yaml": re.compile(r"['\"]?([^'\"\s]{20,})['\"]?"),
+    "docker": re.compile(r"=([^\s'\"]{20,})"),
+}
+
+
 def rule_SEC005(ctx):
     """High-entropy string assigned to a secret-looking variable."""
-    name_pat = re.compile(
-        r"(?i)(token|secret|api[_-]?key|password|passwd|private[_-]?key)")
-    str_pat = {
-        "js": re.compile(r"['\"`]([^'\"`\s]{20,})['\"`]"),
-        "py": re.compile(r"['\"]([^'\"\s]{20,})['\"]"),
-        "go": re.compile(r"\"([^\"]{20,})\""),
-        "php": re.compile(r"['\"]([^'\"\s]{20,})['\"]"),
-        "cs": re.compile(r"\"([^\"]{20,})\""),
-        "rs": re.compile(r"\"([^\"]{20,})\""),
-        "rb": re.compile(r"['\"]([^'\"\s]{20,})['\"]"),
-        # IaC (issue #485): HCL and YAML quote the value; a Dockerfile ENV line
-        # may leave it bare, so the closing quote is optional there.
-        "tf": re.compile(r"\"([^\"\s]{20,})\""),
-        "yaml": re.compile(r"['\"]?([^'\"\s]{20,})['\"]?"),
-        "docker": re.compile(r"=([^\s'\"]{20,})"),
-    }
+    name_pat = _SEC005_NAME_RE
+    str_pat = _SEC005_STR_PAT
     # don't double-report lines already caught by SEC001/SEC002
     findings = []
     lit = str_pat[ctx.lang]
@@ -6024,10 +6082,13 @@ def _php_backtick_judge(content):
     return "".join(out)
 
 
+_CMD004_PATS = {"php": [re.compile(r"(?i)\b(exec|system|shell_exec|passthru|popen|"
+                r"proc_open)\s*\(")]}
+
+
 def rule_CMD004(ctx):
     """PHP exec/system/shell_exec/passthru/backtick with dynamic command."""
-    pats = {"php": [r"(?i)\b(exec|system|shell_exec|passthru|popen|"
-                    r"proc_open)\s*\("]}
+    pats = _CMD004_PATS
     out = []
     for i, line in enumerate(ctx.lines, 1):
         m = re.search(pats["php"][0], line)
@@ -6739,22 +6800,25 @@ def _rb_password_digest_findings(ctx, rule_id, digest, title, why, fix):
     return findings
 
 
+_CRY001_PATS = {
+    "js": [re.compile(r"(?i)(md5|createHash\s*\(\s*['\"]md5['\"]).{0,60}password|"
+           r"password.{0,60}(md5|createHash\s*\(\s*['\"]md5['\"])")],
+    "py": [re.compile(r"(?i)(hashlib\.md5|md5\s*\().{0,60}password|"
+           r"password.{0,60}(hashlib\.md5|\bmd5\s*\()")],
+    "go": [re.compile(r"(?i)(md5\.New|md5\.Sum).{0,60}password|"
+           r"password.{0,60}(md5\.New|md5\.Sum)")],
+    "php": [re.compile(r"(?i)(md5\s*\().{0,60}password|"
+           r"password.{0,60}\bmd5\s*\(")],
+    "cs": [re.compile(r"(?i)(MD5\.Create).{0,60}password|"
+           r"password.{0,60}(MD5\.Create)")],
+    "rs": [re.compile(r"(?i)(Md5::new|Md5::digest|md5::compute|md5::Md5).{0,60}(?:password|token)|"
+           r"(?:password|token).{0,60}(Md5::new|Md5::digest|md5::compute|md5::Md5)")],
+}
+
+
 def rule_CRY001(ctx):
     """MD5 used with passwords."""
-    pats = {
-        "js": [r"(?i)(md5|createHash\s*\(\s*['\"]md5['\"]).{0,60}password|"
-               r"password.{0,60}(md5|createHash\s*\(\s*['\"]md5['\"])"],
-        "py": [r"(?i)(hashlib\.md5|md5\s*\().{0,60}password|"
-               r"password.{0,60}(hashlib\.md5|\bmd5\s*\()"],
-        "go": [r"(?i)(md5\.New|md5\.Sum).{0,60}password|"
-               r"password.{0,60}(md5\.New|md5\.Sum)"],
-        "php": [r"(?i)(md5\s*\().{0,60}password|"
-               r"password.{0,60}\bmd5\s*\("],
-        "cs": [r"(?i)(MD5\.Create).{0,60}password|"
-               r"password.{0,60}(MD5\.Create)"],
-        "rs": [r"(?i)(Md5::new|Md5::digest|md5::compute|md5::Md5).{0,60}(?:password|token)|"
-               r"(?:password|token).{0,60}(Md5::new|Md5::digest|md5::compute|md5::Md5)"],
-    }
+    pats = _CRY001_PATS
     findings = regex_rule(
         ctx, "CRY001", "high", "MD5 used for password hashing", pats,
         "MD5 is broken (collisions in seconds) and far too fast — password "
@@ -6769,22 +6833,25 @@ def rule_CRY001(ctx):
     return findings
 
 
+_CRY002_PATS = {
+    "js": [re.compile(r"(?i)(sha1|createHash\s*\(\s*['\"]sha1['\"]).{0,60}password|"
+           r"password.{0,60}(sha1|createHash\s*\(\s*['\"]sha1['\"])")],
+    "py": [re.compile(r"(?i)(hashlib\.sha1|\bsha1\s*\().{0,60}password|"
+           r"password.{0,60}(hashlib\.sha1|\bsha1\s*\()")],
+    "go": [re.compile(r"(?i)(sha1\.New|sha1\.Sum).{0,60}password|"
+           r"password.{0,60}(sha1\.New|sha1\.Sum)")],
+    "php": [re.compile(r"(?i)(sha1\s*\().{0,60}password|"
+           r"password.{0,60}\bsha1\s*\(")],
+    "cs": [re.compile(r"(?i)(SHA1\.Create).{0,60}password|"
+           r"password.{0,60}(SHA1\.Create)")],
+    "rs": [re.compile(r"(?i)(Sha1::new|Sha1::digest|sha1::compute|sha1::Sha1).{0,60}(?:password|token)|"
+           r"(?:password|token).{0,60}(Sha1::new|Sha1::digest|sha1::compute|sha1::Sha1)")],
+}
+
+
 def rule_CRY002(ctx):
     """SHA-1 used with passwords."""
-    pats = {
-        "js": [r"(?i)(sha1|createHash\s*\(\s*['\"]sha1['\"]).{0,60}password|"
-               r"password.{0,60}(sha1|createHash\s*\(\s*['\"]sha1['\"])"],
-        "py": [r"(?i)(hashlib\.sha1|\bsha1\s*\().{0,60}password|"
-               r"password.{0,60}(hashlib\.sha1|\bsha1\s*\()"],
-        "go": [r"(?i)(sha1\.New|sha1\.Sum).{0,60}password|"
-               r"password.{0,60}(sha1\.New|sha1\.Sum)"],
-        "php": [r"(?i)(sha1\s*\().{0,60}password|"
-               r"password.{0,60}\bsha1\s*\("],
-        "cs": [r"(?i)(SHA1\.Create).{0,60}password|"
-               r"password.{0,60}(SHA1\.Create)"],
-        "rs": [r"(?i)(Sha1::new|Sha1::digest|sha1::compute|sha1::Sha1).{0,60}(?:password|token)|"
-               r"(?:password|token).{0,60}(Sha1::new|Sha1::digest|sha1::compute|sha1::Sha1)"],
-    }
+    pats = _CRY002_PATS
     findings = regex_rule(
         ctx, "CRY002", "high", "SHA-1 used for password hashing", pats,
         "SHA-1 is shattered (practical collisions) and too fast for password "
@@ -7048,19 +7115,22 @@ def rule_CRY007(ctx):
     return out
 
 
+_CRY003_PATS = {
+    "js": [re.compile(r"createCipher\s*\("), re.compile(r"(?i)['\"]des(-ede3?)?['\"]"),  # loophalt: skip=CRY003
+           re.compile(r"(?i)['\"]rc4['\"]")],
+    "py": [re.compile(r"(?i)\bDES(\.new|_new)?\s*\("), re.compile(r"(?i)\bARC4\s*\(")],
+    "go": [re.compile(r"\bdes\.NewCipher\b"), re.compile(r"\bdes\.NewTripleDESCipher\b"),
+           re.compile(r"\brc4\.NewCipher\b")],
+    "php": [re.compile(r"(?i)['\"]des(-ede3?)?['\"]"), re.compile(r"MCRYPT_DES\b")],  # loophalt: skip=CRY003
+    "cs": [re.compile(r"\bDES\.Create\s*\("), re.compile(r"\bTripleDES\.Create\s*\("),
+           re.compile(r"\bDESCryptoServiceProvider\b"),
+           re.compile(r"\bTripleDESCryptoServiceProvider\b")],
+}
+
+
 def rule_CRY003(ctx):
     """DES / 3DES / RC4 / deprecated ciphers."""
-    pats = {
-        "js": [r"createCipher\s*\(", r"(?i)['\"]des(-ede3?)?['\"]",  # loophalt: skip=CRY003
-               r"(?i)['\"]rc4['\"]"],
-        "py": [r"(?i)\bDES(\.new|_new)?\s*\(", r"(?i)\bARC4\s*\("],
-        "go": [r"\bdes\.NewCipher\b", r"\bdes\.NewTripleDESCipher\b",
-               r"\brc4\.NewCipher\b"],
-        "php": [r"(?i)['\"]des(-ede3?)?['\"]", r"MCRYPT_DES\b"],  # loophalt: skip=CRY003
-        "cs": [r"\bDES\.Create\s*\(", r"\bTripleDES\.Create\s*\(",
-               r"\bDESCryptoServiceProvider\b",
-               r"\bTripleDESCryptoServiceProvider\b"],
-    }
+    pats = _CRY003_PATS
     return regex_rule(
         ctx, "CRY003", "medium", "Weak cipher (DES/3DES/RC4)", pats,
         "DES has a 56-bit key (brute-forced); RC4 is biased and broken. "
@@ -7265,59 +7335,64 @@ def _cry004_cwe(ctx, lineno, line, algorithm=_CRY004_NO_ALGORITHM):
     return None
 
 
+# Rust: the RustCrypto `cbc` crate takes the IV as an explicit
+# constructor argument — `Encryptor` / `Decryptor::new` (or
+# `new_from_slices`), optionally `cbc::`-qualified and with a
+# turbofish (`::<Aes128>`). The IV is the second argument, so the
+# patterns require a comma before the literal: a byte-string /
+# array literal in the FIRST argument is the key, not the IV.
+# Fixed-byte forms are `GenericArray::from_slice(b"...")`,
+# `b"...".into()`, `[0u8; 16]` repeats and `[1u8, 2u8, ...]`
+# element lists. A variable IV, an OsRng / rand IV and a short
+# (< 8 byte) literal stay silent, as does a multi-line call (the
+# table is per-line, like the other branches). The segment between
+# the comma and the literal excludes `)` and `/`, so a literal in
+# a trailing comment cannot match.
+_CRY004_RS_NEW = (r"(?:cbc::)?(?:Encryptor|Decryptor)"
+               r"(?:::<[^>]*>)?::new(?:_from_slices)?\s*\(")
+
+
+_CRY004_PATS = {
+    "js": [re.compile(r"(?i)\biv\s*=\s*['\"][0-9a-fA-F]{16,}['\"]")],
+    "py": [re.compile(r"(?i)\biv\s*=\s*[b]?['\"][^'\"]{8,}['\"]")],
+    "go": [re.compile(r"(?i)\biv\s*:?=\s*\[\]byte\s*\(\s*\"[^\"]{8,}\"")],
+    "php": [re.compile(r"(?i)\$iv\s*=\s*['\"][^'\"]{8,}['\"]")],
+    # Ruby: OpenSSL::Cipher#iv= with a fixed string. The setter
+    # form (`.iv =`) is required — a bare `iv =` local may never
+    # reach a cipher. Double-quoted strings containing `#{...}`
+    # interpolation are built at runtime, not hardcoded, so the
+    # lookahead excludes them; single-quoted strings never
+    # interpolate. `==` comparisons cannot match: after the
+    # first `=` the pattern needs a quote, not a second `=`.
+    "rb": [re.compile(r"\.iv\s*=\s*'(?:[^'\\]|\\.){8,}'"),
+           re.compile(r'\.iv\s*=\s*"(?![^"]*#\{)(?:[^"\\]|\\.){8,}"'),
+           re.compile(r"\.iv\s*=\s*%[qQ]\{(?:[^}\\]|\\.){8,}\}")],
+    # C#: SymmetricAlgorithm.IV is a settable byte[] property, so
+    # a fixed IV arrives as bytes built from a string literal
+    # (Encoding.*.GetBytes / Convert.FromBase64String /
+    # FromHexString) or as a byte-array / collection-expression
+    # literal with fixed elements. The assignment may be a plain
+    # `.IV =` or an object-initializer `IV =` after `{` or `,`.
+    # Interpolated $"..." strings are built at runtime and
+    # cannot match (the quote must follow GetBytes(, optionally
+    # verbatim @"), a variable argument cannot match, and `==`
+    # comparisons cannot match. An all-zero array is CRY005's
+    # case, so the array arms require a non-zero element; a
+    # non-zero fixed array is reported by both rules, the same
+    # overlap the Python branches already have.
+    "cs": [re.compile(r"(?:\.|\{\s*|,\s*)IV\s*=(?!=)\s*[^;]*\.GetBytes\s*\(\s*@?\"(?:[^\"\\]|\\.){8,}\""),
+           re.compile(r"(?:\.|\{\s*|,\s*)IV\s*=(?!=)\s*(?:System\.)?Convert\.From(?:Base64|Hex)String\s*\(\s*@?\"(?:[^\"\\]|\\.){8,}\""),
+           re.compile(r"(?:\.|\{\s*|,\s*)IV\s*=(?!=)\s*new\s+byte\s*\[\s*\d*\s*\]\s*\{(?=[^}]*\b(?:0[xX]0*[1-9a-fA-F]|0[bB][01]*1|[1-9]\d*)\b)(?:\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*,){7,}\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*,?\s*\}"),  # loophalt: skip=REDOS001
+           re.compile(r"(?:\.|\{\s*|,\s*)IV\s*=(?!=)\s*\[(?=[^\]]*\b(?:0[xX]0*[1-9a-fA-F]|0[bB][01]*1|[1-9]\d*)\b)(?:\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*,){7,}\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*,?\s*\]")],  # loophalt: skip=REDOS001
+    "rs": [re.compile(_CRY004_RS_NEW + r"[^;]*,[^;)/]*\bb\"(?:[^\"\\]|\\.){8,}\""),  # loophalt: skip=REDOS002
+           re.compile(_CRY004_RS_NEW + r"[^;]*,[^;)/]*\[\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*(?:u8\s*)?;\s*\d+\s*\]"),  # loophalt: skip=REDOS002
+           re.compile(_CRY004_RS_NEW + r"[^;]*,[^;)/]*\[\s*(?:\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*(?:u8)?\s*,){7,}\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*(?:u8)?\s*\]")],  # loophalt: skip=REDOS001,REDOS002
+}
+
+
 def rule_CRY004(ctx):
     """Hardcoded initialization vector."""
-    # Rust: the RustCrypto `cbc` crate takes the IV as an explicit
-    # constructor argument — `Encryptor` / `Decryptor::new` (or
-    # `new_from_slices`), optionally `cbc::`-qualified and with a
-    # turbofish (`::<Aes128>`). The IV is the second argument, so the
-    # patterns require a comma before the literal: a byte-string /
-    # array literal in the FIRST argument is the key, not the IV.
-    # Fixed-byte forms are `GenericArray::from_slice(b"...")`,
-    # `b"...".into()`, `[0u8; 16]` repeats and `[1u8, 2u8, ...]`
-    # element lists. A variable IV, an OsRng / rand IV and a short
-    # (< 8 byte) literal stay silent, as does a multi-line call (the
-    # table is per-line, like the other branches). The segment between
-    # the comma and the literal excludes `)` and `/`, so a literal in
-    # a trailing comment cannot match.
-    _rs_new = (r"(?:cbc::)?(?:Encryptor|Decryptor)"
-               r"(?:::<[^>]*>)?::new(?:_from_slices)?\s*\(")
-    pats = {
-        "js": [r"(?i)\biv\s*=\s*['\"][0-9a-fA-F]{16,}['\"]"],
-        "py": [r"(?i)\biv\s*=\s*[b]?['\"][^'\"]{8,}['\"]"],
-        "go": [r"(?i)\biv\s*:?=\s*\[\]byte\s*\(\s*\"[^\"]{8,}\""],
-        "php": [r"(?i)\$iv\s*=\s*['\"][^'\"]{8,}['\"]"],
-        # Ruby: OpenSSL::Cipher#iv= with a fixed string. The setter
-        # form (`.iv =`) is required — a bare `iv =` local may never
-        # reach a cipher. Double-quoted strings containing `#{...}`
-        # interpolation are built at runtime, not hardcoded, so the
-        # lookahead excludes them; single-quoted strings never
-        # interpolate. `==` comparisons cannot match: after the
-        # first `=` the pattern needs a quote, not a second `=`.
-        "rb": [r"\.iv\s*=\s*'(?:[^'\\]|\\.){8,}'",
-               r'\.iv\s*=\s*"(?![^"]*#\{)(?:[^"\\]|\\.){8,}"',
-               r"\.iv\s*=\s*%[qQ]\{(?:[^}\\]|\\.){8,}\}"],
-        # C#: SymmetricAlgorithm.IV is a settable byte[] property, so
-        # a fixed IV arrives as bytes built from a string literal
-        # (Encoding.*.GetBytes / Convert.FromBase64String /
-        # FromHexString) or as a byte-array / collection-expression
-        # literal with fixed elements. The assignment may be a plain
-        # `.IV =` or an object-initializer `IV =` after `{` or `,`.
-        # Interpolated $"..." strings are built at runtime and
-        # cannot match (the quote must follow GetBytes(, optionally
-        # verbatim @"), a variable argument cannot match, and `==`
-        # comparisons cannot match. An all-zero array is CRY005's
-        # case, so the array arms require a non-zero element; a
-        # non-zero fixed array is reported by both rules, the same
-        # overlap the Python branches already have.
-        "cs": [r"(?:\.|\{\s*|,\s*)IV\s*=(?!=)\s*[^;]*\.GetBytes\s*\(\s*@?\"(?:[^\"\\]|\\.){8,}\"",
-               r"(?:\.|\{\s*|,\s*)IV\s*=(?!=)\s*(?:System\.)?Convert\.From(?:Base64|Hex)String\s*\(\s*@?\"(?:[^\"\\]|\\.){8,}\"",
-               r"(?:\.|\{\s*|,\s*)IV\s*=(?!=)\s*new\s+byte\s*\[\s*\d*\s*\]\s*\{(?=[^}]*\b(?:0[xX]0*[1-9a-fA-F]|0[bB][01]*1|[1-9]\d*)\b)(?:\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*,){7,}\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*,?\s*\}",
-               r"(?:\.|\{\s*|,\s*)IV\s*=(?!=)\s*\[(?=[^\]]*\b(?:0[xX]0*[1-9a-fA-F]|0[bB][01]*1|[1-9]\d*)\b)(?:\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*,){7,}\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*,?\s*\]"],
-        "rs": [_rs_new + r"[^;]*,[^;)/]*\bb\"(?:[^\"\\]|\\.){8,}\"",
-               _rs_new + r"[^;]*,[^;)/]*\[\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*(?:u8\s*)?;\s*\d+\s*\]",
-               _rs_new + r"[^;]*,[^;)/]*\[\s*(?:\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*(?:u8)?\s*,){7,}\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*(?:u8)?\s*\]"],
-    }
+    pats = _CRY004_PATS
     findings = regex_rule(
         ctx, "CRY004", "medium", "Hardcoded IV", pats,
         "Reusing a fixed IV with CBC/GCM leaks plaintext patterns and, for "
@@ -7674,6 +7749,47 @@ def rule_EVAL004(ctx):
                 taint=_taint_note(taint_var, taint_src, f"{name}()")))
     return out
 
+# EVAL007 — Ruby require / require_relative / load with user-controlled path
+# ---------------------------------------------------------------------------
+
+def rule_EVAL007(ctx):
+    """Ruby require() / require_relative() / load() with a user-controlled path."""
+    out = []
+    # String-literal contents are inert: a call mentioned only inside
+    # one ("require plugin") must not fire, while live #{...}
+    # interpolation inside a string is code and is kept. Comment
+    # stripping comes first, so a commented-out call stays silent.
+    stripped = [_rb_strip_literals(_code_line(l, "rb")) for l in ctx.lines]
+    for i, line in enumerate(ctx.lines, 1):
+        pat = (r"(?:\bKernel\.|(?<![\w.]))"
+               r"(require_relative|require|load)\b")
+        for m, args in _rb_call_args(ctx, i, pat, stripped):
+            name = m.group(1)
+            first = _first_arg(args).strip()
+            if not first:
+                continue
+            # is_string_literal() does not know Ruby #{...}
+            # interpolation, so check it first: require "lib/#{x}" is
+            # dynamic, not a literal. A single-quoted '#{...}' is
+            # literal text, not interpolation.
+            if _rb_interp_present(first):
+                taint_var, taint_src = _rb_interp_flow(ctx, first, i)
+                if not (taint_var or taint_src):
+                    continue
+            elif is_single_string_literal(first):
+                continue  # require "json" — a literal path is not a flow
+            else:
+                taint_var, taint_src = ctx.flow(first, i)
+                if not (taint_var or taint_src):
+                    continue
+            out.append(ctx.hit(
+                "EVAL007", "critical", f"{name}() with user-controlled path", i,
+                f"{name}() loads and executes the file it is given — a "
+                "user-controlled path is arbitrary code execution.",
+                f"Never {name}() a user-controlled path. Resolve it "
+                "against an allowlist of known files instead.",
+                taint=_taint_note(taint_var, taint_src, f"{name}()")))
+    return out
 
 # ---------------------------------------------------------------------------
 # DISP001 — dynamic dispatch on user-controlled input: Ruby send /
@@ -8563,51 +8679,66 @@ def rule_EVAL009(ctx):
 # SSRF — server-side request forgery
 # ---------------------------------------------------------------------------
 
+
+_SSRF001_SINKS = {
+    "js": [re.compile(r"(?<![\w.])fetch\s*\("), re.compile(r"axios\.(get|post|request)\s*\("),
+           re.compile(r"request\s*\(\s*['\"]?https?"),
+           re.compile(r"(?<![\w.])https?\.(get|request)\s*\(")],
+    "py": [re.compile(r"requests\.(get|post|put|delete|request)\s*\("),
+           re.compile(r"httpx\.(get|post|put|delete|request|stream)\s*\("),
+           re.compile(r"urllib\.request\.urlopen\s*\(")],
+    "go": [re.compile(r"http\.Get\s*\("), re.compile(r"http\.Post\s*\("),
+           re.compile(r"http\.NewRequest\s*\(")],
+    "php": [re.compile(r"curl_init\s*\("),
+            re.compile(r"file_get_contents\s*\(\s*['\"]https?://")],
+    "rb": [re.compile(r"Net::HTTP\.(get|post|put|delete|head|request)\s*\("),
+           re.compile(r"URI\.open\s*\("),
+           re.compile(r"URI\.parse\s*\("),
+           re.compile(r"HTTParty\.(get|post|put|delete|patch|head)\s*\("),
+           re.compile(r"RestClient\.(get|post|put|delete|patch)\s*\("),
+           re.compile(r"Faraday\.(get|post|put|delete|patch)\s*\(")],
+    # Rust free functions are self-gating on the `reqwest::`
+    # prefix; a file with no reqwest use cannot match them.
+    # C# has no ungated sink: every HttpClient call needs a
+    # proven receiver (see the gate below).
+    "rs": [re.compile(r"reqwest::(get|post|put|delete|head|patch)\s*\(")],
+    "cs": [],
+}
+
+
+_SSRF001_AIOHTTP_RE = re.compile(
+    r"\bsession\.(get|post|put|delete|request|ws_connect)\s*\(")
+_SSRF001_GO_CLIENT_RE = re.compile(
+    r"\b(client|http)\.(Get|Post|Do)\s*\(")
+_SSRF001_AIOHTTP_IMPORT_RE = re.compile(
+    r"^\s*(import\s+aiohttp\b|from\s+aiohttp\b)")
+_SSRF001_REQ_SESSION_RE = re.compile(
+    r"\brequests\.[Ss]ession\s*\(")
+_SSRF001_DYNAMIC_RE = re.compile(
+    r"\+\s*['\"]|['\"]\s*\+|\.\s*\$|\$\{|%\s*\(|f['\"]")
+
+
 def rule_SSRF001(ctx):
     """Outbound request to a user-influenced URL."""
-    sinks = {
-        "js": [r"(?<![\w.])fetch\s*\(", r"axios\.(get|post|request)\s*\(",
-               r"request\s*\(\s*['\"]?https?",
-               r"(?<![\w.])https?\.(get|request)\s*\("],
-        "py": [r"requests\.(get|post|put|delete|request)\s*\(",
-               r"httpx\.(get|post|put|delete|request|stream)\s*\(",
-               r"urllib\.request\.urlopen\s*\("],
-        "go": [r"http\.Get\s*\(", r"http\.Post\s*\(",
-               r"http\.NewRequest\s*\("],
-        "php": [r"curl_init\s*\(",
-                r"file_get_contents\s*\(\s*['\"]https?://"],
-        "rb": [r"Net::HTTP\.(get|post|put|delete|head|request)\s*\(",
-               r"URI\.open\s*\(",
-               r"URI\.parse\s*\(",
-               r"HTTParty\.(get|post|put|delete|patch|head)\s*\(",
-               r"RestClient\.(get|post|put|delete|patch)\s*\(",
-               r"Faraday\.(get|post|put|delete|patch)\s*\("],
-        # Rust free functions are self-gating on the `reqwest::`
-        # prefix; a file with no reqwest use cannot match them.
-        # C# has no ungated sink: every HttpClient call needs a
-        # proven receiver (see the gate below).
-        "rs": [r"reqwest::(get|post|put|delete|head|patch)\s*\("],
-        "cs": [],
-    }
-    pats = list(sinks[ctx.lang])
+    pats = list(_SSRF001_SINKS[ctx.lang])
     # Client-object sinks, gated on the client library being imported so a
     # generic `session.get(...)` / `client.Get(...)` elsewhere is not matched.
     # The Python gate needs a real import line (not a comment or docstring),
     # and is skipped when the file also uses requests.Session, since a bare
     # `session.get(` is then ambiguous.
     if ctx.lang == "py":
-        imports_aio = any(re.search(r"^\s*(import\s+aiohttp\b|from\s+aiohttp\b)", l)
+        imports_aio = any(_SSRF001_AIOHTTP_IMPORT_RE.search(l)
                           for l in ctx.lines)
-        uses_requests_session = any(re.search(r"\brequests\.[Ss]ession\s*\(", l)
+        uses_requests_session = any(_SSRF001_REQ_SESSION_RE.search(l)
                                     for l in ctx.lines)
         if imports_aio and not uses_requests_session:
-            pats.append(r"\bsession\.(get|post|put|delete|request|ws_connect)\s*\(")
+            pats.append(_SSRF001_AIOHTTP_RE)
     if ctx.lang == "go" and any('"net/http"' in l for l in ctx.lines):
         # \b (not a lookbehind on '.') so selector receivers such as
         # `s.client.Get(...)` or `c.http.Do(...)` are matched too. A receiver
         # named `http` is an http.Client field; the package-level `http.Get`
         # is already a sink, and the loop reports one finding per line.
-        pats.append(r"\b(client|http)\.(Get|Post|Do)\s*\(")
+        pats.append(_SSRF001_GO_CLIENT_RE)
     if ctx.lang == "rb" and any(
             re.search(r"require\s+['\"]open-uri['\"]", l)
             for l in ctx.lines):
@@ -9788,23 +9919,27 @@ def rule_AUTH001(ctx):
 # CORS / JWT / TLS
 # ---------------------------------------------------------------------------
 
+
+_CORS001_PATS = {
+    "js": [re.compile(r"(?i)Access-Control-Allow-Origin['\"]?\s*\]?\s*[,=:]\s*['\"]\*['\"]"),
+           re.compile(r"origin\s*:\s*['\"]\*['\"]")],
+    "py": [re.compile(r"(?i)Access-Control-Allow-Origin['\"]?\s*\]?\s*[,=:]\s*['\"]\*['\"]"),
+           re.compile(r"allow_origins\s*=\s*\[[^\]]*\*[^\]]*\]"),
+           re.compile(r"CORS\s*\([^)]*origins\s*=\s*['\"]\*['\"]")],
+    "go": [re.compile(r"Access-Control-Allow-Origin[\"']?\s*[:=]\s*[\"']\*"),
+           re.compile(r"AllowedOrigins\s*:\s*\[\]string\{\s*\"\*\"")],
+    "php": [re.compile(r"Access-Control-Allow-Origin:\s*\*"),
+            re.compile(r"header\s*\(\s*['\"]Access-Control-Allow-Origin:\s*\*")],
+    "rs": [re.compile(r"\bCors::permissive\s*\("),
+           re.compile(r"\.allow_any_origin\s*\("),
+           re.compile(r"\.allow_origin\s*\(\s*Any\b"),
+           re.compile(r"\bAllowOrigin::any\s*\(")],
+}
+
+
 def rule_CORS001(ctx):
     """Wildcard CORS origin."""
-    pats = {
-        "js": [r"(?i)Access-Control-Allow-Origin['\"]?\s*\]?\s*[,=:]\s*['\"]\*['\"]",
-               r"origin\s*:\s*['\"]\*['\"]"],
-        "py": [r"(?i)Access-Control-Allow-Origin['\"]?\s*\]?\s*[,=:]\s*['\"]\*['\"]",
-               r"allow_origins\s*=\s*\[[^\]]*\*[^\]]*\]",
-               r"CORS\s*\([^)]*origins\s*=\s*['\"]\*['\"]"],
-        "go": [r"Access-Control-Allow-Origin[\"']?\s*[:=]\s*[\"']\*",
-               r"AllowedOrigins\s*:\s*\[\]string\{\s*\"\*\""],
-        "php": [r"Access-Control-Allow-Origin:\s*\*",
-                r"header\s*\(\s*['\"]Access-Control-Allow-Origin:\s*\*"],
-        "rs": [r"\bCors::permissive\s*\(",
-               r"\.allow_any_origin\s*\(",
-               r"\.allow_origin\s*\(\s*Any\b",
-               r"\bAllowOrigin::any\s*\("],
-    }
+    pats = _CORS001_PATS
     return regex_rule(
         ctx, "CORS001", "medium", "Wildcard CORS origin (*)", pats,
         "Any website can read responses from this API, enabling CSRF-style "
@@ -9994,25 +10129,28 @@ def _jwt001_cs(ctx):
     return out
 
 
+_JWT001_PATS = {
+    "js": [re.compile(r"(?i)\bjwt\.decode\s*\(")],
+    "py": [re.compile(r"(?i)\bjwt\.decode\s*\(")],
+    "go": [],
+    "php": [re.compile(r"(?i)JWT::decode\s*\(")],
+    # Rust (jsonwebtoken): dangerous_insecure_decode never verifies
+    # the signature, and Validation with Algorithm::None disables
+    # signature checking. A verified decode with an explicit
+    # algorithm (e.g. HS256), or decode_header for header peeking,
+    # stays silent (issue #471).
+    "rs": [re.compile(r"\bdangerous_insecure_decode\s*(?:::<[^>]*>)?\s*\("),
+           re.compile(r"\bValidation::new\s*\(\s*Algorithm::None\s*\)")],
+}
+
+
 def rule_JWT001(ctx):
     """JWT decoded without verification."""
     if ctx.lang == "go":
         return _jwt001_go(ctx)
     if ctx.lang == "cs":
         return _jwt001_cs(ctx)
-    pats = {
-        "js": [r"(?i)\bjwt\.decode\s*\("],
-        "py": [r"(?i)\bjwt\.decode\s*\("],
-        "go": [],
-        "php": [r"(?i)JWT::decode\s*\("],
-        # Rust (jsonwebtoken): dangerous_insecure_decode never verifies
-        # the signature, and Validation with Algorithm::None disables
-        # signature checking. A verified decode with an explicit
-        # algorithm (e.g. HS256), or decode_header for header peeking,
-        # stays silent (issue #471).
-        "rs": [r"\bdangerous_insecure_decode\s*(?:::<[^>]*>)?\s*\(",
-               r"\bValidation::new\s*\(\s*Algorithm::None\s*\)"],
-    }
+    pats = _JWT001_PATS
     if ctx.lang == "rs":
         why = ("dangerous_insecure_decode() / Validation::new("  # loophalt: skip=JWT001
                "Algorithm::None) decodes the token without checking "
@@ -10040,15 +10178,18 @@ def rule_JWT001(ctx):
     return out
 
 
+_TLS001_PATS = {
+    "js": [re.compile(r"rejectUnauthorized\s*:\s*false")],
+    "py": [re.compile(r"\bverify\s*=\s*False\b")],
+    "php": [re.compile(r"CURLOPT_SSL_VERIFYPEER\s*,\s*false")],
+    "rb": [re.compile(r"\.\s*verify_mode\s*=(?:\s|\\\r?\n)*OpenSSL::SSL::VERIFY_NONE\b")],
+    "rs": [re.compile(r"danger_accept_invalid_certs\s*\(\s*true\s*\)")],
+}
+
+
 def rule_TLS001(ctx):
     """TLS certificate verification disabled."""
-    pats = {
-        "js": [r"rejectUnauthorized\s*:\s*false"],
-        "py": [r"\bverify\s*=\s*False\b"],
-        "php": [r"CURLOPT_SSL_VERIFYPEER\s*,\s*false"],
-        "rb": [r"\.\s*verify_mode\s*=(?:\s|\\\r?\n)*OpenSSL::SSL::VERIFY_NONE\b"],
-        "rs": [r"danger_accept_invalid_certs\s*\(\s*true\s*\)"],
-    }
+    pats = _TLS001_PATS
     why = ("Disabling certificate verification opens every HTTPS call to "
            "man-in-the-middle interception and credential theft.")
     fix = ("Keep verification enabled; pin or properly provision CA certs "
@@ -10253,6 +10394,19 @@ def _dbg001_cs(ctx, why, fix):
     return out
 
 
+_DBG001_PATS = {
+    "js": [re.compile(r"(?i)\bdebug\s*:\s*true\b")],
+    "py": [re.compile(r"\bapp\.run\s*\([^)]*debug\s*=\s*True"),
+           re.compile(r"(?i)^DEBUG\s*=\s*True")],
+    "go": [re.compile(r"_\s+\"net/http/pprof\""),
+           re.compile(r"\bpprof\.(?:Handler|Index|Cmdline|Profile|Symbol|Trace)\b"),
+           re.compile(r"_\s+\"expvar\""),
+           re.compile(r"\bexpvar\.Handler\s*\(")],
+    "php": [re.compile(r"ini_set\s*\(\s*['\"]display_errors['\"]\s*,\s*['\"]?1"),
+            re.compile(r"(?i)\bdisplay_errors\s*=\s*On")],
+}
+
+
 def rule_DBG001(ctx):
     """Debug mode enabled."""
     why = ("Debug mode exposes stack traces, the interactive debugger "
@@ -10269,17 +10423,7 @@ def rule_DBG001(ctx):
             "Set config.consider_all_requests_local = false in "
             "production (env-gated config) and remove binding.pry / "
             "byebug / debugger calls before shipping.")
-    pats = {
-        "js": [r"(?i)\bdebug\s*:\s*true\b"],
-        "py": [r"\bapp\.run\s*\([^)]*debug\s*=\s*True",
-               r"(?i)^DEBUG\s*=\s*True"],
-        "go": [r"_\s+\"net/http/pprof\"",
-               r"\bpprof\.(?:Handler|Index|Cmdline|Profile|Symbol|Trace)\b",
-               r"_\s+\"expvar\"",
-               r"\bexpvar\.Handler\s*\("],
-        "php": [r"ini_set\s*\(\s*['\"]display_errors['\"]\s*,\s*['\"]?1",
-                r"(?i)\bdisplay_errors\s*=\s*On"],
-    }
+    pats = _DBG001_PATS
     return regex_rule(
         ctx, "DBG001", "medium", "Debug mode enabled", pats, why,
         "Disable debug in production (env-gated config, DEBUG=False; "
@@ -10605,31 +10749,31 @@ def rule_DESER001(ctx):
 # ---------------------------------------------------------------------------
 
 _NOSQL_SINKS = {
-    "js": r"\.(find|findOne|findById|updateOne|updateMany|deleteOne|"
-          r"deleteMany|replaceOne|aggregate|countDocuments)\s*\(",
-    "py": r"\.(find|find_one|update_one|update_many|delete_one|"
-          r"delete_many|aggregate|count_documents)\s*\(",
-    "php": r"->(find|findOne|findOneAndUpdate|findOneAndDelete|updateOne|"
+    "js": re.compile(r"\.(find|findOne|findById|updateOne|updateMany|deleteOne|"
+          r"deleteMany|replaceOne|aggregate|countDocuments)\s*\("),
+    "py": re.compile(r"\.(find|find_one|update_one|update_many|delete_one|"
+          r"delete_many|aggregate|count_documents)\s*\("),
+    "php": re.compile(r"->(find|findOne|findOneAndUpdate|findOneAndDelete|updateOne|"
            r"updateMany|deleteOne|deleteMany|replaceOne|aggregate|"
-           r"countDocuments)\s*\(",
+           r"countDocuments)\s*\("),
     # Go (mongo-driver): same method set, capitalised as the driver spells
     # them. FindById has no Go counterpart; the driver has FindOne.
     # FindOneAndUpdate/Delete/Replace are the driver's find-and-modify
     # methods — a request-derived filter passed to them is NOSQL001 too.
-    "go": r"\.(Find|FindOne|FindOneAndUpdate|FindOneAndDelete|"
+    "go": re.compile(r"\.(Find|FindOne|FindOneAndUpdate|FindOneAndDelete|"
           r"FindOneAndReplace|UpdateOne|UpdateMany|DeleteOne|DeleteMany|"
-          r"ReplaceOne|Aggregate|CountDocuments)\s*\(",
+          r"ReplaceOne|Aggregate|CountDocuments)\s*\("),
     # C# (MongoDB.Driver, issue #473): same method set as Go, plus
     # BsonDocument.Parse, which turns a raw string straight into the
     # query document — user input there is injection by construction.
-    "cs": r"\.(Find|FindOne|FindOneAndUpdate|FindOneAndDelete|"
+    "cs": re.compile(r"\.(Find|FindOne|FindOneAndUpdate|FindOneAndDelete|"
           r"FindOneAndReplace|UpdateOne|UpdateMany|DeleteOne|DeleteMany|"
           r"ReplaceOne|Aggregate|CountDocuments)\s*\(|"
-          r"BsonDocument\.Parse\s*\(",
+          r"BsonDocument\.Parse\s*\("),
     # Rust (mongodb driver, issue #596): snake_case collection methods.
-    "rs": r"\.(find|find_one|find_one_and_update|find_one_and_delete|"
+    "rs": re.compile(r"\.(find|find_one|find_one_and_update|find_one_and_delete|"
           r"find_one_and_replace|update_one|update_many|delete_one|"
-          r"delete_many|replace_one|aggregate|count_documents)\s*\(",
+          r"delete_many|replace_one|aggregate|count_documents)\s*\("),
 }
 
 # PHP scalar casts of a superglobal read ((int)$_GET['x'], intval($_GET['x'])):
@@ -10936,7 +11080,7 @@ def rule_NOSQL001(ctx):
         return out
     for i, line in enumerate(ctx.lines, 1):
         scan_line = _code_line(line, "rs") if ctx.lang == "rs" else line
-        m = re.search(sink, scan_line)
+        m = sink.search(scan_line)
         if not m:
             continue
         args = scan_line[m.start():]
@@ -11202,14 +11346,14 @@ def rule_XXE001(ctx):
 # ---------------------------------------------------------------------------
 
 _REDIR_SINKS = {
-    "js": [r"\.redirect\s*\("],
-    "py": [r"(?<![\w.])redirect\s*\(", r"HttpResponseRedirect\s*\(",
-           r"RedirectResponse\s*\("],
-    "php": [r"\bheader\s*\("],
-    "go": [r"http\.Redirect\s*\("],
-    "rb": [r"(?<![\w.])redirect_to\b"],
-    "cs": [r"\bResponse\.Redirect\s*\(",
-           r"(?<![\w.])Redirect(?:Permanent)?\s*\("],
+    "js": [re.compile(r"\.redirect\s*\(")],
+    "py": [re.compile(r"(?<![\w.])redirect\s*\("), re.compile(r"HttpResponseRedirect\s*\("),
+           re.compile(r"RedirectResponse\s*\(")],
+    "php": [re.compile(r"\bheader\s*\(")],
+    "go": [re.compile(r"http\.Redirect\s*\(")],
+    "rb": [re.compile(r"(?<![\w.])redirect_to\b")],
+    "cs": [re.compile(r"\bResponse\.Redirect\s*\("),
+           re.compile(r"(?<![\w.])Redirect(?:Permanent)?\s*\(")],
 }
 
 
@@ -11220,7 +11364,7 @@ def rule_REDIR001(ctx):
         if ctx.lang in ("rb", "cs"):
             line = _code_line(line, ctx.lang)  # a sink named in a comment is silent
         for pat in _REDIR_SINKS[ctx.lang]:
-            m = re.search(pat, line)
+            m = pat.search(line)
             if not m:
                 continue
             args = line[m.start():]
@@ -11605,6 +11749,10 @@ def _zip001_cs(ctx):
     return out
 
 
+_ZIP001_JS_PATS = [re.compile(r"\.extractAllTo\s*\("), re.compile(r"extract-zip"),
+            re.compile(r"createReadStream\s*\([^)]*\)\s*\.pipe\s*\(\s*unzip")]
+
+
 def rule_ZIP001(ctx):
     """Archive extraction without validating member paths."""
     text = "\n".join(ctx.lines)
@@ -11649,12 +11797,10 @@ def rule_ZIP001(ctx):
     elif ctx.lang == "js":
         if guarded:
             return out
-        pats = [r"\.extractAllTo\s*\(", r"extract-zip",
-                r"createReadStream\s*\([^)]*\)\s*\.pipe\s*\(\s*unzip"]
         out = regex_rule(
             ctx, "ZIP001", "high",
             "Archive extraction without path validation (Zip Slip)",
-            {"js": pats},
+            {"js": _ZIP001_JS_PATS},
             "Bulk-extract helpers write member names verbatim — a "
             "crafted archive entry ('../../evil.js') escapes the target "
             "folder and overwrites files.",
@@ -12610,23 +12756,36 @@ def rule_REDOS002(ctx):
 # JWT002 — JWT 'none' algorithm / weak secret accepted
 # ---------------------------------------------------------------------------
 
+
+_JWT002_NONE_RE = re.compile(
+    r"(?i)algorithms?\s*[:=]\s*\[[^\]]*['\"]none['\"]")
+_JWT002_WEAK_RE = re.compile(
+    r"(?i)\bjwt(?:\.|::)(verify|decode|sign|encode)\b[^\n]*"
+    r"['\"](secret|changeme|password|123456|key)['\"]")
+_JWT002_VERIFY_OFF_RE = re.compile(
+    r"['\"]verify_signature['\"]\s*:\s*False")
+_JWT002_GO_NONE_RE = re.compile(
+    r"(?i)WithValidMethods\s*\([^)]*['\"]none['\"]")
+_JWT002_GO_NO_VALIDATION_RE = re.compile(
+    r"\bWithoutClaimsValidation\s*\(")
+_JWT002_RB_CALL_RE = re.compile(
+    r"\bJWT\s*\.\s*(decode|encode)(?:\s*(\()|[ \t]+)")
+_JWT002_RB_LITERAL_NONE_RE = re.compile(r"(?i)^\s*['\"]none['\"]\s*$")
+_JWT002_RB_WEAK_VALUE_RE = re.compile(
+    r"(?i)^\s*(['\"])(?:secret|changeme|password|123456|key)\1\s*$")
+
+
 def rule_JWT002(ctx):
     """JWT verification weakened: alg=none allowed or a trivial secret."""
     out = []
-    none_pat = re.compile(
-        r"(?i)algorithms?\s*[:=]\s*\[[^\]]*['\"]none['\"]")
-    weak_pat = re.compile(
-        r"(?i)\bjwt(?:\.|::)(verify|decode|sign|encode)\b[^\n]*"
-        r"['\"](secret|changeme|password|123456|key)['\"]")
-    verify_off = re.compile(
-        r"['\"]verify_signature['\"]\s*:\s*False")
+    none_pat = _JWT002_NONE_RE
+    weak_pat = _JWT002_WEAK_RE
+    verify_off = _JWT002_VERIFY_OFF_RE
     # Go (golang-jwt/jwt): 'none' explicitly allowed via
     # WithValidMethods, or claims validation switched off entirely
     # via WithoutClaimsValidation.
-    go_none_pat = re.compile(
-        r"(?i)WithValidMethods\s*\([^)]*['\"]none['\"]")
-    go_no_validation_pat = re.compile(
-        r"\bWithoutClaimsValidation\s*\(")
+    go_none_pat = _JWT002_GO_NONE_RE
+    go_no_validation_pat = _JWT002_GO_NO_VALIDATION_RE
     # Rust (jsonwebtoken): Validation with expiry/nbf/aud checks disabled,
     # required_spec_claims cleared, or signature validation disabled.
     rs_validation_off_pat = re.compile(
@@ -12650,9 +12809,8 @@ def rule_JWT002(ctx):
         code = _rb_mask_heredoc_bodies("\n".join(ctx.lines))
         code = _rb_mask_regex_literals(code)
         masked = _rb_mask_string_contents(code)
-        call = re.compile(
-            r"\bJWT\s*\.\s*(decode|encode)(?:\s*(\()|[ \t]+)")
-        literal_none = re.compile(r"(?i)^\s*['\"]none['\"]\s*$")
+        call = _JWT002_RB_CALL_RE
+        literal_none = _JWT002_RB_LITERAL_NONE_RE
 
         def split_args(start, parenthesized):
             args, masked_args, arg_start = [], [], start
@@ -12724,8 +12882,7 @@ def rule_JWT002(ctx):
             return False
 
         out = []
-        weak = re.compile(
-            r"(?i)^\s*(['\"])(?:secret|changeme|password|123456|key)\1\s*$")
+        weak = _JWT002_RB_WEAK_VALUE_RE
         for match in call.finditer(masked):
             parenthesized = match.group(2) == "("
             args, masked_args, _end = split_args(match.end(), parenthesized)
@@ -12812,32 +12969,36 @@ def rule_JWT002(ctx):
 # TLS002 — weak / outdated TLS protocol versions
 # ---------------------------------------------------------------------------
 
+
+_TLS002_PATS = {
+    "js": [re.compile(r"minVersion\s*:\s*['\"](TLSv1|TLSv1\.1|SSLv3)['\"]"),
+           re.compile(r"secureProtocol\s*:\s*['\"](SSLv3|TLSv1)(_method)?['\"]")],
+    "py": [re.compile(r"PROTOCOL_(SSLv2|SSLv3|TLSv1|TLSv1_1)\b"),
+           re.compile(r"ssl\.wrap_socket\s*\("),
+           re.compile(r"minimum_version\s*=\s*ssl\.TLSVersion\.TLSv1\b")],
+    "go": [re.compile(r"MinVersion\s*:\s*tls\.VersionTLS1[01]\b"),
+           re.compile(r"MaxVersion\s*:\s*tls\.VersionTLS1[01]\b")],
+    "php": [re.compile(r"(?i)\bsslv3\b"), re.compile(r"(?i)\btlsv1\.0\b"),
+            re.compile(r"STREAM_CRYPTO_METHOD_(SSLv|TLSv1_0)")],
+    "rb": [re.compile(r"ssl_version\s*[:=]\s*:?(?:TLSv1_1|TLSv1|SSLv3|SSLv23)\b"),
+           re.compile(r"ssl_version\s*[:=]\s*['\"](?:TLSv1_1|TLSv1|SSLv3|SSLv23)['\"]")],
+    # C# (issue #701): SslProtocols.Tls is TLS 1.0; Tls10/Tls11 are
+    # the explicit old versions. The trailing \b keeps Tls12/Tls13
+    # silent (a digit is a word char, so no boundary follows Tls).
+    "cs": [re.compile(r"SslProtocols\.Tls(?:10|11)?\b"),
+           re.compile(r"SecurityProtocolType\.Tls(?:11)?\b")],
+    # Rust (issue #841): the openssl crate pins the protocol with
+    # set_min/max_proto_version(Some(SslVersion::TLS1_0 | TLS1_1)).
+    # rustls cannot negotiate TLS 1.0/1.1 at all, so there is no
+    # rustls pattern to add. TLS1_2/TLS1_3 stay silent: [01] only.
+    "rs": [re.compile(r"set_(?:min|max)_proto_version\s*\(\s*Some\s*\(\s*"
+           r"(?:[A-Za-z_]\w*::)*SslVersion::TLS1_[01]\b")],
+}
+
+
 def rule_TLS002(ctx):
     """Outdated TLS protocol versions pinned or negotiated."""
-    pats = {
-        "js": [r"minVersion\s*:\s*['\"](TLSv1|TLSv1\.1|SSLv3)['\"]",
-               r"secureProtocol\s*:\s*['\"](SSLv3|TLSv1)(_method)?['\"]"],
-        "py": [r"PROTOCOL_(SSLv2|SSLv3|TLSv1|TLSv1_1)\b",
-               r"ssl\.wrap_socket\s*\(",
-               r"minimum_version\s*=\s*ssl\.TLSVersion\.TLSv1\b"],
-        "go": [r"MinVersion\s*:\s*tls\.VersionTLS1[01]\b",
-               r"MaxVersion\s*:\s*tls\.VersionTLS1[01]\b"],
-        "php": [r"(?i)\bsslv3\b", r"(?i)\btlsv1\.0\b",
-                r"STREAM_CRYPTO_METHOD_(SSLv|TLSv1_0)"],
-        "rb": [r"ssl_version\s*[:=]\s*:?(?:TLSv1_1|TLSv1|SSLv3|SSLv23)\b",
-               r"ssl_version\s*[:=]\s*['\"](?:TLSv1_1|TLSv1|SSLv3|SSLv23)['\"]"],
-        # C# (issue #701): SslProtocols.Tls is TLS 1.0; Tls10/Tls11 are
-        # the explicit old versions. The trailing \b keeps Tls12/Tls13
-        # silent (a digit is a word char, so no boundary follows Tls).
-        "cs": [r"SslProtocols\.Tls(?:10|11)?\b",
-               r"SecurityProtocolType\.Tls(?:11)?\b"],
-        # Rust (issue #841): the openssl crate pins the protocol with
-        # set_min/max_proto_version(Some(SslVersion::TLS1_0 | TLS1_1)).
-        # rustls cannot negotiate TLS 1.0/1.1 at all, so there is no
-        # rustls pattern to add. TLS1_2/TLS1_3 stay silent: [01] only.
-        "rs": [r"set_(?:min|max)_proto_version\s*\(\s*Some\s*\(\s*"
-               r"(?:[A-Za-z_]\w*::)*SslVersion::TLS1_[01]\b"],
-    }
+    pats = _TLS002_PATS
     return regex_rule(
         ctx, "TLS002", "medium", "Weak/outdated TLS version allowed", pats,
         "TLS 1.0/1.1 and SSLv3 are broken (BEAST, POODLE) and rejected by "
@@ -12911,27 +13072,30 @@ def _rule_CRY005_go(ctx):
     return findings
 
 
+_CRY005_PATS = {
+    "js": [re.compile(r"(?i)createCipheriv\s*\(\s*['\"][^'\"]*-ecb['\"]"),
+           re.compile(r"createCipheriv\s*\([^;)]*Buffer\.alloc\s*\("),
+           re.compile(r"(?i)\biv\s*[:=]\s*Buffer\.alloc\s*\(")],
+    "py": [re.compile(r"MODE_ECB\b"),  # loophalt: skip=CRY005
+           re.compile(r"(?i)\biv\s*=\s*bytes\s*\(\s*\d+\s*\)"),
+           re.compile(r"(?i)\biv\s*=\s*b['\"]0+['\"]")],
+    "php": [re.compile(r"(?i)['\"][a-z0-9-]*-ecb['\"]"),
+            re.compile(r"(?i)openssl_encrypt\s*\([^)]*['\"][^'\"]*ecb['\"]"),
+            re.compile(r"(?i)\$iv\s*=\s*str_repeat\s*\(")],
+    # .NET: CipherMode.ECB is explicit; `new byte[n]` as an IV is an
+    # all-zero IV, which defeats CBC the same way a hardcoded one does.
+    # AES-GCM (AesGcm) and CBC with a random IV match none of these.
+    "cs": [re.compile(r"CipherMode\.ECB\b"),
+           re.compile(r"(?i)\.IV\s*=\s*new\s+byte\s*\[\s*\d*\s*\]"),
+           re.compile(r"(?i)\.IV\s*=\s*new\s+byte\s*\[\s*\]\s*\{")],
+}
+
+
 def rule_CRY005(ctx):
     """ECB mode, or a zero/derived-static IV feeding a cipher."""
     if ctx.lang == "go":
         return _rule_CRY005_go(ctx)
-    pats = {
-        "js": [r"(?i)createCipheriv\s*\(\s*['\"][^'\"]*-ecb['\"]",
-               r"createCipheriv\s*\([^;)]*Buffer\.alloc\s*\(",
-               r"(?i)\biv\s*[:=]\s*Buffer\.alloc\s*\("],
-        "py": [r"MODE_ECB\b",  # loophalt: skip=CRY005
-               r"(?i)\biv\s*=\s*bytes\s*\(\s*\d+\s*\)",
-               r"(?i)\biv\s*=\s*b['\"]0+['\"]"],
-        "php": [r"(?i)['\"][a-z0-9-]*-ecb['\"]",
-                r"(?i)openssl_encrypt\s*\([^)]*['\"][^'\"]*ecb['\"]",
-                r"(?i)\$iv\s*=\s*str_repeat\s*\("],
-        # .NET: CipherMode.ECB is explicit; `new byte[n]` as an IV is an
-        # all-zero IV, which defeats CBC the same way a hardcoded one does.
-        # AES-GCM (AesGcm) and CBC with a random IV match none of these.
-        "cs": [r"CipherMode\.ECB\b",
-               r"(?i)\.IV\s*=\s*new\s+byte\s*\[\s*\d*\s*\]",
-               r"(?i)\.IV\s*=\s*new\s+byte\s*\[\s*\]\s*\{"],
-    }
+    pats = _CRY005_PATS
     return regex_rule(
         ctx, "CRY005", "medium", "ECB mode or zero/static IV", pats,
         "ECB encrypts identical plaintext blocks identically (the famous "
@@ -12970,7 +13134,7 @@ _LOG_SINKS = {
 }
 _LOG_SENSITIVE = re.compile(
     r"(?i)(?<![\w])(password|passwd|pwd|token|secret|api[_-]?key|"
-    r"apikey|authorization|credential|private[_-]?key)(?![\w])")  # loophalt: skip=SEC005
+    r"apikey|authorization|credential|private[_-]?key)(?![\w])")  # loophalt: skip=SEC005,REDOS002
 
 
 # Complete and unterminated string literals, for _strip_strings.
@@ -13288,10 +13452,10 @@ def rule_LOG002(ctx):
 # ---------------------------------------------------------------------------
 
 _LDAP_SINKS = {
-    "js": r"\.search\s*\(",
-    "py": r"\.(search_s|search_ext_s|search|search_ext)\s*\(",
-    "php": r"\bldap_search\s*\(|\bldap_list\s*\(|\bldap_read\s*\(",
-    "rb": r"\.search\s*\(",
+    "js": re.compile(r"\.search\s*\("),
+    "py": re.compile(r"\.(search_s|search_ext_s|search|search_ext)\s*\("),
+    "php": re.compile(r"\bldap_search\s*\(|\bldap_list\s*\(|\bldap_read\s*\("),
+    "rb": re.compile(r"\.search\s*\("),
 }
 
 # A bare ".search(" only counts as an LDAP sink when the file actually
@@ -13542,7 +13706,7 @@ def rule_LDAP001(ctx):
     if ctx.lang == "rb":
         return _ldap001_rb(ctx, gated)
     for i, line in enumerate(ctx.lines, 1):
-        m = re.search(sink, line)
+        m = sink.search(line)
         if not m:
             continue
         if ctx.lang in ("js", "py") and not gated \
@@ -13553,7 +13717,7 @@ def rule_LDAP001(ctx):
             region = line
             if not re.search(r"filter\s*[:=]", line):
                 continue
-        args = call_args(line, sink) or region
+        args = call_args(line, sink.pattern) or region
         if is_string_literal(_first_arg(args)):
             continue  # static filter: safe
         taint_var, taint_src = ctx.flow(args, i)
@@ -15238,33 +15402,36 @@ def _rs_accept_all_verifier_lines(lines):
     return out
 
 
+_TLS003_PATS = {
+    "js": [re.compile(r"process\.env\.NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*"
+           r"['\"]?0['\"]?"),
+           re.compile(r"strictSSL\s*:\s*false")],
+    "py": [re.compile(r"ssl\.CERT_NONE\b"), re.compile(r"_create_unverified_context\s*\("),
+           re.compile(r"check_hostname\s*=\s*False")],
+    "php": [re.compile(r"(?i)CURLOPT_SSL_VERIFYHOST\s*,\s*(0|false)\b"),
+            re.compile(r"['\"]verify['\"]\s*=>\s*false")],
+    # Ruby (issue #358): HTTParty/RestClient `verify: false`, Faraday
+    # `ssl: { verify: false }` / `ssl: { verify_mode: VERIFY_NONE }`
+    # and `URI.open` / OpenURI `ssl_verify_mode: VERIFY_NONE`. The
+    # `.verify_mode = VERIFY_NONE` assignment stays TLS001's finding.
+    "rb": [re.compile(r"verify\s*:\s*false"),
+           re.compile(r"verify_mode\s*:\s*OpenSSL::SSL::VERIFY_NONE\b"),
+           re.compile(r"ssl_verify_mode\s*:\s*OpenSSL::SSL::VERIFY_NONE\b")],
+    # Rust (issue #702): the openssl crate's explicit "accept
+    # anything" switch. The rustls half is a body check below, not a
+    # pattern: a `dangerous()` + custom-verifier install stays silent
+    # on its own, because a verifier that actually validates is
+    # legitimate — only the accept-all body is flagged.
+    "rs": [re.compile(r"set_verify\s*\(\s*SslVerifyMode::NONE\b")],
+}
+
+
 def rule_TLS003(ctx):
     """Cert validation disabled via CERT_NONE / unverified context /
     VERIFYHOST=0 / NODE_TLS_REJECT_UNAUTHORIZED=0 (TLS001's siblings),
     plus Rust: openssl `set_verify(SslVerifyMode::NONE)` and a rustls
     custom verifier whose `verify_server_cert` body is a lone `Ok(...)`."""
-    pats = {
-        "js": [r"process\.env\.NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*"
-               r"['\"]?0['\"]?",
-               r"strictSSL\s*:\s*false"],
-        "py": [r"ssl\.CERT_NONE\b", r"_create_unverified_context\s*\(",
-               r"check_hostname\s*=\s*False"],
-        "php": [r"(?i)CURLOPT_SSL_VERIFYHOST\s*,\s*(0|false)\b",
-                r"['\"]verify['\"]\s*=>\s*false"],
-        # Ruby (issue #358): HTTParty/RestClient `verify: false`, Faraday
-        # `ssl: { verify: false }` / `ssl: { verify_mode: VERIFY_NONE }`
-        # and `URI.open` / OpenURI `ssl_verify_mode: VERIFY_NONE`. The
-        # `.verify_mode = VERIFY_NONE` assignment stays TLS001's finding.
-        "rb": [r"verify\s*:\s*false",
-               r"verify_mode\s*:\s*OpenSSL::SSL::VERIFY_NONE\b",
-               r"ssl_verify_mode\s*:\s*OpenSSL::SSL::VERIFY_NONE\b"],
-        # Rust (issue #702): the openssl crate's explicit "accept
-        # anything" switch. The rustls half is a body check below, not a
-        # pattern: a `dangerous()` + custom-verifier install stays silent
-        # on its own, because a verifier that actually validates is
-        # legitimate — only the accept-all body is flagged.
-        "rs": [r"set_verify\s*\(\s*SslVerifyMode::NONE\b"],
-    }
+    pats = _TLS003_PATS
     why = ("CERT_NONE, unverified SSL contexts, VERIFYHOST=0 and friends "
            "switch off the check that proves you are talking to the real "
            "server — every HTTPS call becomes interceptable (MITM), the "
@@ -15363,47 +15530,47 @@ def rule_TLS005(ctx):
 # ---------------------------------------------------------------------------
 
 _CORS_REFLECT = {
-    "js": r"Access-Control-Allow-Origin['\"]?\s*\]?\s*[,=:]\s*[^;\n]*"
-          r"req\.(headers\.origin|get\s*\(|header\s*\()",
-    "py": r"Access-Control-Allow-Origin['\"]?\s*\]?\s*[,=:]\s*[^;\n]*"
-          r"request\.(headers|get_header)",
-    "go": r"Access-Control-Allow-Origin[\"']?\s*[,;:=]\s*[^;\n]*"
-          r"\.Header\.Get\(\"Origin\"\)",
-    "php": r"Access-Control-Allow-Origin[^;\n]*"
-           r"\$_SERVER\[['\"]HTTP_ORIGIN['\"]\]",
-    "rb": r"Access-Control-Allow-Origin['\"]?\s*\]?\s*[,=:]\s*[^;\n]*"
+    "js": re.compile(r"Access-Control-Allow-Origin['\"]?\s*\]?\s*[,=:]\s*[^;\n]*"
+          r"req\.(headers\.origin|get\s*\(|header\s*\()"),
+    "py": re.compile(r"Access-Control-Allow-Origin['\"]?\s*\]?\s*[,=:]\s*[^;\n]*"
+          r"request\.(headers|get_header)"),
+    "go": re.compile(r"Access-Control-Allow-Origin[\"']?\s*[,;:=]\s*[^;\n]*"
+          r"\.Header\.Get\(\"Origin\"\)"),
+    "php": re.compile(r"Access-Control-Allow-Origin[^;\n]*"
+           r"\$_SERVER\[['\"]HTTP_ORIGIN['\"]\]"),
+    "rb": re.compile(r"Access-Control-Allow-Origin['\"]?\s*\]?\s*[,=:]\s*[^;\n]*"
           r"(request\.headers\[['\"]Origin['\"]\]|"
-          r"(?:request\.)?env\[['\"]HTTP_ORIGIN['\"]\])",
+          r"(?:request\.)?env\[['\"]HTTP_ORIGIN['\"]\])"),
     # tower-http: AllowOrigin::mirror() echoes the request Origin back,
     # allow_origin(Any) / AllowOrigin::any() allow any origin, and
     # CorsLayer::permissive() is the same wildcard-origin setup.
-    "rs": r"(AllowOrigin::mirror\s*\(|allow_origin\s*\(\s*Any\b|"
-          r"AllowOrigin::any\s*\(|CorsLayer::permissive\s*\()",
+    "rs": re.compile(r"(AllowOrigin::mirror\s*\(|allow_origin\s*\(\s*Any\b|"
+          r"AllowOrigin::any\s*\(|CorsLayer::permissive\s*\()"),
 }
 
 _CORS_CRED = {
-    "js": r"credentials\s*:\s*true",
-    "py": r"(?i)(supports_credentials\s*=\s*True|allow_credentials\s*=\s*"
-          r"True|CORS_ALLOW_CREDENTIALS\s*=\s*True)",
-    "go": r"AllowCredentials\s*:\s*true",
-    "php": r"(?i)Access-Control-Allow-Credentials['\"]?\s*:\s*true",
-    "rb": r"(?i)(Access-Control-Allow-Credentials['\"]?\s*\]?\s*=\s*"
-          r"['\"]true['\"]|credentials\s*:\s*true)",
-    "rs": r"\.allow_credentials\s*\(\s*true\s*\)",
+    "js": re.compile(r"credentials\s*:\s*true"),
+    "py": re.compile(r"(?i)(supports_credentials\s*=\s*True|allow_credentials\s*=\s*"
+          r"True|CORS_ALLOW_CREDENTIALS\s*=\s*True)"),
+    "go": re.compile(r"AllowCredentials\s*:\s*true"),
+    "php": re.compile(r"(?i)Access-Control-Allow-Credentials['\"]?\s*:\s*true"),
+    "rb": re.compile(r"(?i)(Access-Control-Allow-Credentials['\"]?\s*\]?\s*=\s*"
+          r"['\"]true['\"]|credentials\s*:\s*true)"),
+    "rs": re.compile(r"\.allow_credentials\s*\(\s*true\s*\)"),
 }
 
 _CORS_WILD = {
-    "js": r"(origin\s*:\s*['\"]\*['\"]|Access-Control-Allow-Origin"
-          r"['\"]?\s*\]?\s*[,=:]\s*['\"]\*['\"])",
-    "py": r"(allow_origins\s*=\s*\[[^\]]*\*|origins\s*=\s*['\"]\*['\"]|"
-          r"CORS_ALLOW_ALL_ORIGINS\s*=\s*True)",
-    "go": r"(AllowedOrigins\s*:\s*\[\]string\{\s*\"\*\"|"
-          r"Access-Control-Allow-Origin[\"']?\s*[:=]\s*[\"']\*)",
-    "php": r"Access-Control-Allow-Origin:\s*\*",
-    "rb": r"(Access-Control-Allow-Origin['\"]?\s*\]?\s*[,=:]\s*['\"]\*['\"]|"
-          r"origins\s+['\"]\*['\"])",
-    "rs": r"(CorsLayer::permissive\s*\(|allow_origin\s*\(\s*Any\b|"
-          r"AllowOrigin::any\s*\()",
+    "js": re.compile(r"(origin\s*:\s*['\"]\*['\"]|Access-Control-Allow-Origin"
+          r"['\"]?\s*\]?\s*[,=:]\s*['\"]\*['\"])"),
+    "py": re.compile(r"(allow_origins\s*=\s*\[[^\]]*\*|origins\s*=\s*['\"]\*['\"]|"
+          r"CORS_ALLOW_ALL_ORIGINS\s*=\s*True)"),
+    "go": re.compile(r"(AllowedOrigins\s*:\s*\[\]string\{\s*\"\*\"|"
+          r"Access-Control-Allow-Origin[\"']?\s*[:=]\s*[\"']\*)"),
+    "php": re.compile(r"Access-Control-Allow-Origin:\s*\*"),
+    "rb": re.compile(r"(Access-Control-Allow-Origin['\"]?\s*\]?\s*[,=:]\s*['\"]\*['\"]|"
+          r"origins\s+['\"]\*['\"])"),
+    "rs": re.compile(r"(CorsLayer::permissive\s*\(|allow_origin\s*\(\s*Any\b|"
+          r"AllowOrigin::any\s*\()"),
 }
 
 _CORS002_WHY = ("Reflecting any Origin — or combining credentials with "
@@ -17074,12 +17241,17 @@ _PROVIDER_TOKEN_RES = [
 ]
 
 
+_PROVIDER_TOKEN_PATTERN = r"(?:%s)" % "|".join(_PROVIDER_TOKEN_RES)
+_PROVIDER_TOKEN_RE = re.compile(_PROVIDER_TOKEN_PATTERN)
+_SEC006_PATS = {lang: [_PROVIDER_TOKEN_RE]
+        for lang in ("js", "py", "go", "php", "rb", "cs", "rs",
+                     "tf", "yaml", "docker")}
+
+
 def rule_SEC006(ctx):
     """Provider token / credential in a known leaked format."""
-    pat = r"(?:%s)" % "|".join(_PROVIDER_TOKEN_RES)
-    pats = {lang: [pat]
-            for lang in ("js", "py", "go", "php", "rb", "cs", "rs",
-                         "tf", "yaml", "docker")}
+    pat = _PROVIDER_TOKEN_PATTERN
+    pats = _SEC006_PATS
 
     def exclude(line):
         # Documentation placeholders are the top false-positive source
@@ -17109,7 +17281,7 @@ def rule_SEC006(ctx):
 # (CWE-598). The name set is _LOG_SENSITIVE plus the SEC001 key/token
 # variants, anchored to a `?`/`&` and a `=` so `?page=` / `?q=` stay
 # silent.
-_SEC007_PARAM = re.compile(  # loophalt: skip=SEC005
+_SEC007_PARAM = re.compile(  # loophalt: skip=SEC005,REDOS002
     r"(?i)[?&](password|passwd|pwd|token|secret|api[_-]?key|apikey|"
     r"api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?key|"
     r"client[_-]?secret|authorization|credential|private[_-]?key)=")
@@ -17231,6 +17403,19 @@ def rule_SEC007(ctx):
     return out
 
 
+_PERM001_PATS = {
+    "py": [re.compile(r"\bos\.chmod\s*\([^)]*0o?(?:777|666)\b"),
+           re.compile(r"\bchmod\s*\([^)]*0o?(?:777|666)\b")],
+    "js": [re.compile(r"\bchmod(?:Sync)?\s*\([^)]*0o?(?:777|666)\b")],
+    "go": [re.compile(r"\b(?:os\.Chmod|os\.WriteFile|os\.MkdirAll|ioutil\.WriteFile)"
+           r"\s*\([^)]*0?(?:777|666)\b")],
+    "php": [re.compile(r"\bchmod\s*\([^)]*0?(?:777|666)\b")],
+    "rb": [re.compile(r"\bFile\.chmod\s*\([^)]*0?(?:777|666)\b"),
+           re.compile(r"\bchmod\s*\([^)]*0?(?:777|666)\b")],
+    "rs": [re.compile(r"\bset_mode\s*\(\s*0o?(?:777|666)\b")],
+}
+
+
 def rule_PERM001(ctx):
     """World-writable file permissions (0777 / 0666)."""
     if ctx.lang == "cs":
@@ -17273,17 +17458,7 @@ def rule_PERM001(ctx):
                         "rights needed), never Everyone FullControl."))
                     break
         return out
-    pats = {
-        "py": [r"\bos\.chmod\s*\([^)]*0o?(?:777|666)\b",
-               r"\bchmod\s*\([^)]*0o?(?:777|666)\b"],
-        "js": [r"\bchmod(?:Sync)?\s*\([^)]*0o?(?:777|666)\b"],
-        "go": [r"\b(?:os\.Chmod|os\.WriteFile|os\.MkdirAll|ioutil\.WriteFile)"
-               r"\s*\([^)]*0?(?:777|666)\b"],
-        "php": [r"\bchmod\s*\([^)]*0?(?:777|666)\b"],
-        "rb": [r"\bFile\.chmod\s*\([^)]*0?(?:777|666)\b",
-               r"\bchmod\s*\([^)]*0?(?:777|666)\b"],
-        "rs": [r"\bset_mode\s*\(\s*0o?(?:777|666)\b"],
-    }
+    pats = _PERM001_PATS
     return regex_rule(
         ctx, "PERM001", "medium",
         "World-writable file permissions (0777/0666)", pats,
@@ -17296,27 +17471,30 @@ def rule_PERM001(ctx):
     )
 
 
+_BIND001_PATS = {
+    "py": [re.compile(r"""(?i)\bhost\s*=\s*['"]0\.0\.0\.0['"]"""),  # loophalt: skip=REDOS002
+           re.compile(r"""(?i)\.bind\s*\(\s*\(\s*['"]0\.0\.0\.0['"]"""),  # loophalt: skip=REDOS002
+           re.compile(r"""(?i)\bHTTPServer\s*\(\s*\(\s*['"]0\.0\.0\.0['"]""")],  # loophalt: skip=REDOS002
+    "js": [re.compile(r"""(?i)\.listen\s*\([^)]*['"]0\.0\.0\.0['"]"""),  # loophalt: skip=REDOS002
+           re.compile(r"""(?i)\bhost\s*:\s*['"]0\.0\.0\.0['"]""")],  # loophalt: skip=REDOS002
+    "go": [re.compile(r"""(?i)\bListen(?:AndServe)?\s*\(\s*["`]0\.0\.0\.0:"""),  # loophalt: skip=REDOS002
+           re.compile(r"""(?i)\bnet\.Listen\s*\(\s*["`]tcp["`]\s*,\s*["`]0\.0\.0\.0:""")],  # loophalt: skip=REDOS002
+    "php": [re.compile(r"""(?i)\bstream_socket_server\s*\(\s*['"]tcp://0\.0\.0\.0""")],  # loophalt: skip=REDOS002
+    "rb": [re.compile(r"""(?i)(?<![\w:]):Host\s*=>\s*['"]0\.0\.0\.0['"]"""),  # loophalt: skip=REDOS002
+           re.compile(r"""(?i)\bhost:\s*['"]0\.0\.0\.0['"]""")],  # loophalt: skip=REDOS002
+    "rs": [re.compile(r"""(?i)(?:\.|::)bind\s*\(\s*["']0\.0\.0\.0:""")],  # loophalt: skip=REDOS002
+    "cs": [re.compile(r"""(?i)["']https?://0\.0\.0\.0"""),  # loophalt: skip=REDOS002
+           re.compile(r"""(?i)\b(?:UseUrls|Urls\.Add)\s*\(\s*["']https?://\*"""),  # loophalt: skip=REDOS002
+           re.compile(r"""\bListenAnyIP\s*\("""),
+           re.compile(r"""\bListen\s*\(\s*(?:IPAddress\.(?:Any|IPv6Any)\b|IPAddress\.Parse\s*\(\s*"(?:0\.0\.0\.0|::)"\s*\))"""),  # loophalt: skip=REDOS002
+           re.compile(r"""\bnew\s+TcpListener\s*\(\s*(?:IPAddress\.(?:Any|IPv6Any)\b|IPAddress\.Parse\s*\(\s*"(?:0\.0\.0\.0|::)"\s*\))"""),  # loophalt: skip=REDOS002
+           re.compile(r"""\bnew\s+IPEndPoint\s*\(\s*(?:IPAddress\.(?:Any|IPv6Any)\b|IPAddress\.Parse\s*\(\s*"(?:0\.0\.0\.0|::)"\s*\))""")],  # loophalt: skip=REDOS002
+}
+
+
 def rule_BIND001(ctx):
     """Service bound to 0.0.0.0 (all network interfaces)."""
-    pats = {
-        "py": [r"""(?i)\bhost\s*=\s*['"]0\.0\.0\.0['"]""",
-               r"""(?i)\.bind\s*\(\s*\(\s*['"]0\.0\.0\.0['"]""",
-               r"""(?i)\bHTTPServer\s*\(\s*\(\s*['"]0\.0\.0\.0['"]"""],
-        "js": [r"""(?i)\.listen\s*\([^)]*['"]0\.0\.0\.0['"]""",
-               r"""(?i)\bhost\s*:\s*['"]0\.0\.0\.0['"]"""],
-        "go": [r"""(?i)\bListen(?:AndServe)?\s*\(\s*["`]0\.0\.0\.0:""",
-               r"""(?i)\bnet\.Listen\s*\(\s*["`]tcp["`]\s*,\s*["`]0\.0\.0\.0:"""],
-        "php": [r"""(?i)\bstream_socket_server\s*\(\s*['"]tcp://0\.0\.0\.0"""],
-        "rb": [r"""(?i)(?<![\w:]):Host\s*=>\s*['"]0\.0\.0\.0['"]""",
-               r"""(?i)\bhost:\s*['"]0\.0\.0\.0['"]"""],
-        "rs": [r"""(?i)(?:\.|::)bind\s*\(\s*["']0\.0\.0\.0:"""],
-        "cs": [r"""(?i)["']https?://0\.0\.0\.0""",
-               r"""(?i)\b(?:UseUrls|Urls\.Add)\s*\(\s*["']https?://\*""",
-               r"""\bListenAnyIP\s*\(""",
-               r"""\bListen\s*\(\s*(?:IPAddress\.(?:Any|IPv6Any)\b|IPAddress\.Parse\s*\(\s*"(?:0\.0\.0\.0|::)"\s*\))""",
-               r"""\bnew\s+TcpListener\s*\(\s*(?:IPAddress\.(?:Any|IPv6Any)\b|IPAddress\.Parse\s*\(\s*"(?:0\.0\.0\.0|::)"\s*\))""",
-               r"""\bnew\s+IPEndPoint\s*\(\s*(?:IPAddress\.(?:Any|IPv6Any)\b|IPAddress\.Parse\s*\(\s*"(?:0\.0\.0\.0|::)"\s*\))"""],
-    }
+    pats = _BIND001_PATS
     return regex_rule(
         ctx, "BIND001", "medium",
         "Service bound to 0.0.0.0 (all interfaces)", pats,
@@ -17328,6 +17506,17 @@ def rule_BIND001(ctx):
         "other hosts; when it must, put it behind a firewall or an "
         "authenticated reverse proxy.",
     )
+
+
+_SSH001_PATS = {
+    "py": [re.compile(r"\bAutoAddPolicy\b"),
+           re.compile(r"set_missing_host_key_policy\s*\(\s*[^)]*AutoAdd")],
+    "go": [re.compile(r"\bInsecureIgnoreHostKey\b")],
+    "js": [re.compile(r"""StrictHostKeyChecking\s*[:=]\s*['"]?no\b""")],  # loophalt: skip=REDOS002
+    "php": [re.compile(r"""StrictHostKeyChecking\s*[:=]\s*['"]?no\b""")],  # loophalt: skip=REDOS002
+    "rb": [re.compile(r"\bverify_host_key\s*:\s*(?:false|:never)\b"),
+           re.compile(r"""StrictHostKeyChecking\s*[:=]\s*['"]?no\b""")],  # loophalt: skip=REDOS002
+}
 
 
 def rule_SSH001(ctx):
@@ -17377,15 +17566,7 @@ def rule_SSH001(ctx):
                     "plus check/check_port) or compare session.host_key() "
                     "against a pinned fingerprint."))
         return out
-    pats = {
-        "py": [r"\bAutoAddPolicy\b",
-               r"set_missing_host_key_policy\s*\(\s*[^)]*AutoAdd"],
-        "go": [r"\bInsecureIgnoreHostKey\b"],
-        "js": [r"""StrictHostKeyChecking\s*[:=]\s*['"]?no\b"""],
-        "php": [r"""StrictHostKeyChecking\s*[:=]\s*['"]?no\b"""],
-        "rb": [r"\bverify_host_key\s*:\s*(?:false|:never)\b",
-               r"""StrictHostKeyChecking\s*[:=]\s*['"]?no\b"""],
-    }
+    pats = _SSH001_PATS
     return regex_rule(
         ctx, "SSH001", "high",
         "SSH host-key verification disabled", pats,
@@ -18040,6 +18221,11 @@ def rule_EXC001(ctx):
     return out
 
 
+_ASSERT001_RE = re.compile(
+    r"^\s*assert\b.*\b(req\.|request\.|input\b|params?\b|args\b|"
+    r"headers\b|cookies?\b|session\b|user\b|auth|token)", re.I)
+
+
 def rule_ASSERT001(ctx):
     """Assert used as runtime input validation (Python and PHP)."""
     out = []
@@ -18065,9 +18251,7 @@ def rule_ASSERT001(ctx):
                 "Keep assert for internal invariants that must never "
                 "fail."))
         return out
-    pat = re.compile(
-        r"^\s*assert\b.*\b(req\.|request\.|input\b|params?\b|args\b|"
-        r"headers\b|cookies?\b|session\b|user\b|auth|token)", re.I)
+    pat = _ASSERT001_RE
     for i, line in enumerate(ctx.lines, 1):
         if pat.search(line):
             out.append(ctx.hit(
@@ -18083,25 +18267,28 @@ def rule_ASSERT001(ctx):
     return out
 
 
+_CLEAR001_PATS = {
+    "py": [re.compile(r"\bimport\s+(?:ftplib|telnetlib)\b"),
+           re.compile(r"\b(?:ftplib\.FTP|telnetlib\.Telnet)\s*\(")],
+    "php": [re.compile(r"\bftp_connect\s*\("), re.compile(r"\bftp_login\s*\(")],
+    "js": [re.compile(r"\brequire\s*\(\s*['\"](?:ftp|telnet-client)['\"]\s*\)"),
+           re.compile(r"\bfrom\s+['\"](?:ftp|telnet-client)['\"]")],
+    "go": [re.compile(r"\"net/textproto\".*telnet|\"github\.com/.*telnet")],
+    "rb": [re.compile(r"\brequire\s*\(?\s*['\"]net/(?:ftp|telnet)['\"]"),
+           re.compile(r"\bNet::(?:FTP|Telnet)\s*\.\s*(?:new|open)\b")],
+    # C# (issue #785): FtpWebRequest is .NET's built-in FTP client
+    # and sends credentials and data in cleartext; WebRequest.Create
+    # with an ftp:// URL is the same sink without the cast. An
+    # https:// URL stays silent (the second pattern requires the
+    # ftp:// scheme right after the opening quote).
+    "cs": [re.compile(r"\bFtpWebRequest\s*\.\s*Create\s*\("),
+           re.compile(r"""\bWebRequest\s*\.\s*Create\s*\(\s*["']ftp://""")],  # loophalt: skip=REDOS002
+}
+
+
 def rule_CLEAR001(ctx):
     """Cleartext FTP/Telnet protocol use."""
-    pats = {
-        "py": [r"\bimport\s+(?:ftplib|telnetlib)\b",
-               r"\b(?:ftplib\.FTP|telnetlib\.Telnet)\s*\("],
-        "php": [r"\bftp_connect\s*\(", r"\bftp_login\s*\("],
-        "js": [r"\brequire\s*\(\s*['\"](?:ftp|telnet-client)['\"]\s*\)",
-               r"\bfrom\s+['\"](?:ftp|telnet-client)['\"]"],
-        "go": [r"\"net/textproto\".*telnet|\"github\.com/.*telnet"],
-        "rb": [r"\brequire\s*\(?\s*['\"]net/(?:ftp|telnet)['\"]",
-               r"\bNet::(?:FTP|Telnet)\s*\.\s*(?:new|open)\b"],
-        # C# (issue #785): FtpWebRequest is .NET's built-in FTP client
-        # and sends credentials and data in cleartext; WebRequest.Create
-        # with an ftp:// URL is the same sink without the cast. An
-        # https:// URL stays silent (the second pattern requires the
-        # ftp:// scheme right after the opening quote).
-        "cs": [r"\bFtpWebRequest\s*\.\s*Create\s*\(",
-               r"""\bWebRequest\s*\.\s*Create\s*\(\s*["']ftp://"""],
-    }
+    pats = _CLEAR001_PATS
     return regex_rule(
         ctx, "CLEAR001", "medium",
         "Cleartext FTP/Telnet protocol", pats,
@@ -18627,7 +18814,7 @@ def rule_EXTRACT001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 124 rules
+# Rule registry — 125 rules
 
 # ---------------------------------------------------------------------------
 
@@ -18682,6 +18869,7 @@ RULES = [
     ("EVAL004", ("rb",), rule_EVAL004),
     ("EVAL005", ("js",), rule_EVAL005),
     ("EVAL006", ("py",), rule_EVAL006),
+    ("EVAL007", ("rb",), rule_EVAL007),
     ("EVAL008", ("js",), rule_EVAL008),
     ("LIB001", ("py",), rule_LIB001),
     ("EVAL009", ("php",), rule_EVAL009),
@@ -18840,7 +19028,7 @@ RULE_CWE = {
     "CRY004": "CWE-329", "CRY005": "CWE-327",
     # Code / eval injection (CWE-95); PHP external variable
     # modification (CWE-473); template injection (CWE-1336).
-    "EVAL001": "CWE-95", "EVAL002": "CWE-95", "EVAL003": "CWE-473", "EVAL004": "CWE-95", "EVAL005": "CWE-95", "EVAL006": "CWE-706", "EVAL008": "CWE-706", "EVAL009": "CWE-94", "SSTI001": "CWE-1336",
+    "EVAL001": "CWE-95", "EVAL002": "CWE-95", "EVAL003": "CWE-473", "EVAL004": "CWE-95", "EVAL005": "CWE-95", "EVAL006": "CWE-706", "EVAL007": "CWE-706", "EVAL008": "CWE-706", "EVAL009": "CWE-94", "SSTI001": "CWE-1336",
     # Native library loaded from a user-controlled path (CWE-829:
     # inclusion of functionality from an untrusted control sphere).
     "LIB001": "CWE-829",
@@ -19234,6 +19422,7 @@ CATALOGUE_TEXT = {
     "CMD004": {"title": "Command injection via a PHP shell function"},
     "CMD006": {"title": "Shell invocation via a C# process API"},
     "CRY007": {"title": "Weak bcrypt/argon2 cost factor"},
+    "EVAL007": {"title": "Ruby require()/require_relative()/load() with a user-controlled path"},
     "SEC007": {"title": "Credential in URL query string"},
     "SSH001": {"title": "SSH host-key verification disabled"},
     "DESER004": {
@@ -19286,7 +19475,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 124 rules, fired or not) stays fast. Returns {} when the file
+    all 125 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META
