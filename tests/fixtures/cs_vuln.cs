@@ -347,6 +347,11 @@ public void SetUserHeader(HttpRequest Request, HttpResponse Response)
     Response.Headers.Add("X-User", "Hello " + headerUser); // CRLF001 (concatenated)
     Response.Headers["X-User"] = headerUser; // CRLF001 (indexer)
     Response.Headers.Append("X-User", Request.Query["name"]); // CRLF001 (direct source)
+
+// --- Issue #711: SSH001 SSH.NET host key trusted unconditionally ---
+public void ConnectSsh(SshClient client)
+{
+    client.HostKeyReceived += (sender, e) => { e.CanTrust = true; }; // SSH001
 }
 
 public bool CheckToken(string providedToken, string storedToken, string apiKey, string storedKey)
