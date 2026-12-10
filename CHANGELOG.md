@@ -6,6 +6,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **TF005 (fixes #928)** — new rule: `aws_db_instance` /
+  `aws_rds_cluster_instance` with `publicly_accessible = true` now
+  fires TF005 (medium, CWE-200) — the database gets a public IP/DNS
+  name reachable from the internet, subject only to its security
+  group. `publicly_accessible = false` and commented-out lines stay
+  silent. Terraform fixtures extended and covered by selftest;
+  `scan --rules` lists TF005 with `tf`; `CACHE_VERSION` 108; 126 rules
+  total.
+
 - **DISP001 ported to C# (fixes #846)** — `Type.GetMethod(...)`
   now fires DISP001 (high, CWE-470) when the method name is user
   input: a tainted variable, a direct request source

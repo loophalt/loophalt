@@ -339,7 +339,7 @@ EXPECTED = {
                    "CLEAR001", "CRY007", "SEC007", "EXC001", "MASS001", "LIB001", "DISP001", "XSS005"},
     "py_suppress_next.py": {"EVAL001", "SEC001"},
     "mktemp_vuln.py": {"PATH003"},
-    "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", },
+    "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", "TF005", },
     "k8s_vuln.yaml": {"KUB001", "KUB002", "KUB003", "KUB004", "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", },
     "go_vuln.go": {"SEC006", "SEC001", "SEC002", "SEC005", "SQLI003", "CMD003", "CRY003", "CRY004", "RAND003",
                    "TLS004", "TLS002", "REDOS001", "LOG001", "LOG002", "XSS005", "AUTH001",
@@ -495,7 +495,7 @@ PINNED_MATRIX = {
     ("SSH001", "rs"),
     ("SSRF001", "go"), ("SSRF001", "js"), ("SSRF001", "php"), ("SSRF001", "py"),
     ("SSRF001", "rb"), ("SSRF001", "cs"), ("SSRF001", "rs"), ("SSTI001", "go"), ("SSTI001", "js"), ("SSTI001", "php"),
-    ("SSTI001", "py"), ("SSTI001", "rb"), ("SSTI001", "rs"), ("TF001", "tf"), ("TF002", "tf"), ("TF003", "tf"), ("TF004", "tf"),
+    ("SSTI001", "py"), ("SSTI001", "rb"), ("SSTI001", "rs"), ("TF001", "tf"), ("TF002", "tf"), ("TF003", "tf"), ("TF004", "tf"), ("TF005", "tf"),
     ("TIMEOUT001", "js"), ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TIMEOUT001", "rs"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"),
     ("TLS001", "rb"), ("TLS001", "rs"), ("TLS002", "cs"), ("TLS002", "go"), ("TLS002", "js"),
     ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS002", "rs"), ("TLS003", "js"),
@@ -1530,8 +1530,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 125, "SARIF should list all 125 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 125,
+        self.assertEqual(len(rules), 126, "SARIF should list all 126 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 126,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -1834,7 +1834,7 @@ class TestFixtures(unittest.TestCase):
         validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 125 rules with full        descriptions and help links (issue #7), and the empty document
+        """A clean scan (0 results) still lists all 126 rules with full        descriptions and help links (issue #7), and the empty document
         validates — zero results is a valid SARIF document, not a
         defect (Sourcery follow-up to PRs #65/#67)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
@@ -1842,7 +1842,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 125)
+        self.assertEqual(len(rules), 126)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -2088,6 +2088,8 @@ class TestFixtures(unittest.TestCase):
                      "storage_encrypted = true"),
             "b.tf": ('  acl    = "public-read"\n',
                      'acl    = "private"'),
+            "c.tf": ('  publicly_accessible = true\n',
+                     "publicly_accessible = false"),
             "a.yaml": ("            privileged: true\n",
                        "privileged: false"),
             "b.yaml": ("            allowPrivilegeEscalation: true\n",
@@ -2114,6 +2116,54 @@ class TestFixtures(unittest.TestCase):
             self.assertIn(expected, proc.stdout,
                           f"--fix-dry missing suggestion for {name}:\n"
                           + proc.stdout)
+
+    def test_tf005_publicly_accessible_rds(self):
+        """TF005 (issue #928): aws_db_instance / aws_rds_cluster_instance
+        with publicly_accessible = true fires — the database gets a
+        public IP/DNS name reachable from the internet. = false and
+        commented-out lines (# and //) stay silent, as does extra
+        spacing around the equals sign."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "resource \"aws_db_instance\" \"db\" {\n"                # 1
+            "  publicly_accessible = true\n"                        # 2 TF005
+            "}\n"                                                    # 3
+            "\n"                                                     # 4
+            "resource \"aws_rds_cluster_instance\" \"reader\" {\n"    # 5
+            "  cluster_identifier = \"main\"\n"                      # 6
+            "  publicly_accessible = true\n"                        # 7 TF005
+            "}\n"                                                    # 8
+            "\n"                                                     # 9
+            "resource \"aws_db_instance\" \"safe\" {\n"               # 10
+            "  publicly_accessible = false\n"                       # 11 silent
+            "}\n"                                                    # 12
+            "\n"                                                     # 13
+            "# publicly_accessible = true\n"                        # 14 silent
+            "// publicly_accessible = true\n"                       # 15 silent
+            "resource \"aws_db_instance\" \"aligned\" {\n"            # 16
+            "  publicly_accessible    =    true\n"                  # 17 TF005
+            "}\n"                                                    # 18
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".tf", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophalt.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            for ln in (2, 7, 17):
+                self.assertIn(("TF005", ln), by_key,
+                              f"TF005 line {ln} missing")
+                self.assertEqual(by_key[("TF005", ln)].severity, "medium")
+            for ln in (11, 14, 15):
+                self.assertNotIn(ln, {f.line for f in findings},
+                                 f"line {ln}: safe counterpart flagged")
+            self.assertEqual(
+                {f.rule_id for f in findings}, {"TF005"},
+                "only TF005 should fire on this snippet")
+        finally:
+            os.unlink(path)
 
     def test_fix_dry_issue_145(self):
         """#145: --fix-dry suggestions for RAND004, TLS003, COOKIE001
@@ -2251,7 +2301,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("125 rules total", proc.stdout)
+        self.assertIn("126 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2592,8 +2642,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 125,
-                         "--rules should list 125 rule IDs")
+        self.assertEqual(len(ids), 126,
+                         "--rules should list 126 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -12626,11 +12676,12 @@ class TestCache(unittest.TestCase):
         (issue #851), and to 90 when
         CLEAR001 was ported to Rust (issue #840), and to 91 when DISP001 was ported to C#
         (issue #846), and to 92 when XSS005 was ported to C#
-        (issue #848); the version-3 rejection behaviour is unchanged."""
+        (issue #848), and to 108 when TF005 was added for publicly accessible RDS instances
+        (issue #928); the version-3 rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 92,
-                         "CACHE_VERSION must be 92 after the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 108,
+                         "CACHE_VERSION must be 108 after the TF005 addition (issue #928) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "

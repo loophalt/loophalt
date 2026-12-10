@@ -323,6 +323,11 @@ CACHE_VERSION = 91
 # silent Html.Raw() calls wrapping dynamic values are now reported and
 # caches need rescanning.
 CACHE_VERSION = 92
+# v108: TF005 is a new rule (issue #928) flagging Terraform RDS
+# instances with publicly_accessible = true, so previously silent
+# internet-reachable databases are now reported and caches need
+# rescanning.
+CACHE_VERSION = 108
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -19143,6 +19148,23 @@ def rule_TF004(ctx):
     return out
 
 
+def rule_TF005(ctx):
+    """RDS instance reachable from the internet."""
+    out = []
+    for i, line in _iac_lines(ctx):
+        # Terraform line comments are # (handled by _iac_lines) or //.
+        if line.strip().startswith("//"):
+            continue
+        if re.search(r"\bpublicly_accessible\s*=\s*true\b", line):
+            out.append(ctx.hit(
+                "TF005", "medium", "RDS publicly accessible", i,
+                "publicly_accessible = true gives the database a public "
+                "IP/DNS name reachable from the internet — subject only "
+                "to its security group, anyone can reach the login port.",
+                "Set publicly_accessible = false and reach the database "
+                "through a bastion host or VPN instead."))
+    return out
+
 def rule_KUB001(ctx):
     """Privileged container."""
     out = []
@@ -19457,7 +19479,7 @@ def rule_EXTRACT001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 125 rules
+# Rule registry — 126 rules
 
 # ---------------------------------------------------------------------------
 
@@ -19590,6 +19612,7 @@ RULES = [
     ("TF002", ("tf",), rule_TF002),
     ("TF003", ("tf",), rule_TF003),
     ("TF004", ("tf",), rule_TF004),
+    ("TF005", ("tf",), rule_TF005),
     ("KUB001", ("yaml",), rule_KUB001),
     ("KUB002", ("yaml",), rule_KUB002),
     ("KUB003", ("yaml",), rule_KUB003),
@@ -19644,7 +19667,7 @@ RULE_CWE = {
     # wildcard IAM (CWE-284), privileged containers (CWE-250),
     # unpinned images (CWE-829).
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
-    "TF004": "CWE-284", "KUB001": "CWE-250", "KUB002": "CWE-250",
+    "TF004": "CWE-284", "TF005": "CWE-200", "KUB001": "CWE-250", "KUB002": "CWE-250",
     "KUB003": "CWE-200", "KUB004": "CWE-829",
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",
@@ -20118,7 +20141,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 125 rules, fired or not) stays fast. Returns {} when the file
+    all 126 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META
@@ -22593,6 +22616,11 @@ def suggest_fix(finding, lines, lang=None):
         if new != raw:
             return raw, new, ("Terraform will recreate the instance "
                               "from an encrypted snapshot")
+    if rid == "TF005" and "publicly_accessible" in raw:
+        new = re.sub(r"(publicly_accessible\s*=\s*)true\b", r"\1false", raw)
+        if new != raw:
+            return raw, new, ("applies in place — the public endpoint "
+                              "is removed on the next apply")
     if rid == "KUB001" and "privileged:" in raw:
         return raw, raw.replace("privileged: true", "privileged: false"), \
             "the workload must not need host devices or extra capabilities"

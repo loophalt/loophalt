@@ -1,4 +1,4 @@
-# Vulnerable Terraform fixture — TF001..TF004 must each fire.
+# Vulnerable Terraform fixture — TF001..TF005 must each fire.
 resource "aws_s3_bucket" "uploads" {
   bucket = "my-uploads"
   acl    = "public-read"
@@ -14,8 +14,14 @@ resource "aws_security_group" "web" {
 }
 
 resource "aws_db_instance" "main" {
-  engine            = "postgres"
-  storage_encrypted = false
+  engine              = "postgres"
+  storage_encrypted   = false
+  publicly_accessible = true
+}
+
+resource "aws_rds_cluster_instance" "reader" {
+  cluster_identifier  = "main"
+  publicly_accessible = true
 }
 
 resource "aws_iam_policy" "admin" {

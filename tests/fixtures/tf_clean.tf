@@ -28,8 +28,17 @@ resource "aws_security_group" "web" {
 }
 
 resource "aws_db_instance" "main" {
-  engine            = "postgres"
-  storage_encrypted = true
+  engine              = "postgres"
+  storage_encrypted   = true
+  publicly_accessible = false
+}
+
+# publicly_accessible = true stays silent when commented out
+# publicly_accessible = true
+// publicly_accessible = true
+resource "aws_rds_cluster_instance" "reader" {
+  cluster_identifier  = "main"
+  publicly_accessible = false
 }
 
 resource "aws_iam_policy" "reader" {
