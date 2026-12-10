@@ -373,7 +373,7 @@ EXPECTED = {
                      "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "CRY007", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001", "XSS005"},    "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001", "ASSERT001", "DISP001", "XSS005"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001", "ASSERT001", "DISP001", "XSS005", "SSH001"},
     "cs_razor_vuln.cshtml": {"XSS005"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
@@ -492,7 +492,7 @@ PINNED_MATRIX = {
     ("SES001", "php"),
     ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
     ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSH001", "py"),
-    ("SSH001", "rs"),
+    ("SSH001", "rs"), ("SSH001", "cs"),
     ("SSRF001", "go"), ("SSRF001", "js"), ("SSRF001", "php"), ("SSRF001", "py"),
     ("SSRF001", "rb"), ("SSRF001", "cs"), ("SSRF001", "rs"), ("SSTI001", "go"), ("SSTI001", "js"), ("SSTI001", "php"),
     ("SSTI001", "py"), ("SSTI001", "rb"), ("SSTI001", "rs"), ("TF001", "tf"), ("TF002", "tf"), ("TF003", "tf"), ("TF004", "tf"),
@@ -12626,11 +12626,13 @@ class TestCache(unittest.TestCase):
         (issue #851), and to 90 when
         CLEAR001 was ported to Rust (issue #840), and to 91 when DISP001 was ported to C#
         (issue #846), and to 92 when XSS005 was ported to C#
-        (issue #848); the version-3 rejection behaviour is unchanged."""
+        (issue #848), and to 93 when
+        SSH001 was ported to C# (issue #711); the version-3
+        rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 92,
-                         "CACHE_VERSION must be 92 after the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 93,
+                         "CACHE_VERSION must be 93 after the SSH001 C# port (issue #711) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
@@ -14854,6 +14856,60 @@ class TestDbg001CSharp(unittest.TestCase):
         src = ("// app.UseDeveloperExceptionPage();\n"
                "var example = \"app.UseDeveloperExceptionPage()\";\n")
         self.assertEqual(self._dbg001_lines(src), [])
+
+
+class TestSsh001CSharp(unittest.TestCase):
+    """Issue #711: SSH001 ported to C# — SSH.NET HostKeyReceived
+    handlers that trust any host key."""
+
+    def _ssh001_lines(self, src, name="Program.cs"):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, name)
+            with open(path, "w") as fh:
+                fh.write(src)
+            _, findings = scan(path)
+        return sorted(f["line"] for f in findings
+                      if f["rule_id"] == "SSH001")
+
+    def test_unconditional_cantrust_flagged(self):
+        src = ("client.HostKeyReceived += (sender, e) => "
+               "{ e.CanTrust = true; };\n")
+        self.assertEqual(self._ssh001_lines(src), [1])
+        multiline = ("client.HostKeyReceived += (sender, e) =>\n"
+                     "{\n"
+                     "    e.CanTrust = true;\n"
+                     "};\n")
+        self.assertEqual(self._ssh001_lines(multiline), [3])
+        method = ("client.HostKeyReceived += OnHostKey;\n"
+                  "void OnHostKey(object sender, HostKeyEventArgs e)\n"
+                  "{\n"
+                  "    e.CanTrust = true;\n"
+                  "}\n")
+        self.assertEqual(self._ssh001_lines(method), [4])
+
+    def test_fingerprint_compared_stays_clean(self):
+        assigned = ("client.HostKeyReceived += (sender, e) => {\n"
+                    "    e.CanTrust = e.FingerPrint.SequenceEqual(pinned);\n"
+                    "};\n")
+        self.assertEqual(self._ssh001_lines(assigned), [])
+        guarded = ("client.HostKeyReceived += (sender, e) => {\n"
+                   "    if (e.FingerPrint.SequenceEqual(pinned))\n"
+                   "        e.CanTrust = true;\n"
+                   "};\n")
+        self.assertEqual(self._ssh001_lines(guarded), [])
+        early = ("client.HostKeyReceived += (sender, e) => {\n"
+                 "    if (!e.FingerPrint.SequenceEqual(pinned)) return;\n"
+                 "    e.CanTrust = true;\n"
+                 "};\n")
+        self.assertEqual(self._ssh001_lines(early), [])
+
+    def test_comment_string_and_unrelated_cantrust_stay_clean(self):
+        src = ("// client.HostKeyReceived += (s, e) => "
+               "{ e.CanTrust = true; };\n"
+               "var example = \"e.CanTrust = true\";\n")
+        self.assertEqual(self._ssh001_lines(src), [])
+        unrelated = "options.CanTrust = true;\n"
+        self.assertEqual(self._ssh001_lines(unrelated), [])
 
 
 class TestCWE(unittest.TestCase):
