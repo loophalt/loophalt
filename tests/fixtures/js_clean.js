@@ -200,3 +200,19 @@ const axios = require('axios');
 fetch("/api/health", { signal: AbortSignal.timeout(5000) }); // safe: timeout signal set
 axios.get("/api/health", { timeout: 5000 }); // safe: timeout set
 axios.post("/api/health", { item: "x" }, { timeout: 5000 }); // safe: timeout set
+
+// --- Issue #845: DISP001 safe counterparts (must stay silent) ---
+const dispHandlers = { a: () => {}, b: () => {} };
+const DISP_ALLOWED = ['a', 'b'];
+dispHandlers['a'](); // DISP001-safe: literal index
+function dispatchAllowed(req) {
+  const op = req.query.op;
+  if (DISP_ALLOWED.includes(op)) {
+    dispHandlers[op](); // DISP001-safe: allowlisted
+  }
+}
+function dispatchGuarded(req) {
+  const op = req.query.op;
+  if (!DISP_ALLOWED.includes(op)) return;
+  dispHandlers[op](); // DISP001-safe: exit guard
+}
