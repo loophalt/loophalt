@@ -329,6 +329,14 @@ public void SetStaticHeader(HttpResponse Response)
     Response.Headers["X-Static"] = "fixed-value"; // CRLF001-safe: literal
     Response.Headers.Append("X-Static", "fixed-value"); // CRLF001-safe: literal
     // Response.Headers.Add("X-User", userInput); // CRLF001-safe: commented out
+
+// --- Issue #711: SSH001-safe fingerprint compared before trusting ---
+public void ConnectSshPinned(SshClient client, byte[] pinnedFingerprint)
+{
+    client.HostKeyReceived += (sender, e) =>
+    {
+        e.CanTrust = e.FingerPrint.SequenceEqual(pinnedFingerprint); // SSH001-safe: pinned fingerprint
+    };
 }
 
 public bool CheckTokenSafe(string providedToken, string storedToken, string apiKey, string storedKey, string name)
