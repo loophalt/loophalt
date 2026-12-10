@@ -259,6 +259,10 @@ CACHE_VERSION = 80
 CACHE_VERSION = 81# v82: CRY007 now checks Ruby files (issue #712), so previously silent
 # BCrypt::Password.create() calls with a low cost are now reported.
 CACHE_VERSION = 82
+# v84: ASSERT001 now checks C# files (issue #851), so previously silent
+# Debug.Assert / Trace.Assert calls guarding user input, auth or
+# permissions are now reported and caches need rescanning.
+CACHE_VERSION = 84
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -17737,8 +17741,39 @@ def rule_EXC001(ctx):
 
 
 def rule_ASSERT001(ctx):
-    """Assert used as runtime input validation (Python and PHP)."""
+    """Assert used as runtime input validation (Python, PHP and C#)."""
     out = []
+    if ctx.lang == "cs":
+        # C# (issue #851): Debug.Assert is conditional on DEBUG and
+        # Trace.Assert on TRACE, so a check guarding user input, auth
+        # or permissions can silently disappear from a Release build
+        # -- the same hole as Python's assert under -O. Only a
+        # condition mentioning request / user / auth / token /
+        # permission / role / session values fires; a pure internal
+        # invariant stays silent. Strings are stripped first so an
+        # assert message mentioning "user" cannot fire on its own,
+        # and comments are cut so commented-out code stays silent.
+        pat = re.compile(
+            r"\b(?:Debug|Trace)\s*\.\s*Assert\s*\(.*"
+            r"(request|user|auth|token|permission|role|session|"
+            r"password|claims|principal|isAdmin|IsAuthenticated)",
+            re.I)
+        for i, line in enumerate(ctx.lines, 1):
+            code = _strip_strings(
+                _strip_line_comment(line, ("//",), "cs"))
+            if not pat.search(code):
+                continue
+            out.append(ctx.hit(
+                "ASSERT001", "medium",
+                "assert used as runtime validation", i,
+                "Debug.Assert is stripped from Release builds (and "
+                "Trace.Assert when TRACE is undefined), so a check "
+                "guarding user input, auth or permissions silently "
+                "disappears in production.",
+                "Validate with a real if/throw: if (!...) throw ... . "
+                "Keep assert for internal invariants that must never "
+                "fail."))
+        return out
     if ctx.lang == "php":
         pat = re.compile(
             r"^\s*assert\s*\(.*\b(\$_GET|\$_POST|\$_REQUEST|\$_COOKIE|"
@@ -18437,7 +18472,7 @@ RULES = [
     ("DOS001", ("go",), rule_DOS001),
     ("PLG001", ("go",), rule_PLG001),
     ("EXC001", ("py", "js", "php", "go", "cs"), rule_EXC001),
-    ("ASSERT001", ("py", "php"), rule_ASSERT001),
+    ("ASSERT001", ("py", "php", "cs"), rule_ASSERT001),
     ("CLEAR001", ("js", "py", "go", "php", "rb", "cs"), rule_CLEAR001),
     ("DOCK001", ("docker",), rule_DOCK001),
     ("DOCK002", ("docker",), rule_DOCK002),

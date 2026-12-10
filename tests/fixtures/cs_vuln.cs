@@ -322,6 +322,13 @@ public void SetUserHeader(HttpRequest Request, HttpResponse Response)
     Response.Headers.Append("X-User", Request.Query["name"]); // CRLF001 (direct source)
 }
 
+// --- Issue #851: ASSERT001 Debug.Assert guarding auth (C#) ---
+public void Transfer(Account account, decimal amount)
+{
+    Debug.Assert(account.Owner == currentUser); // ASSERT001
+    Trace.Assert(User.IsInRole("Admin")); // ASSERT001
+    Debug.Assert(Request.Headers["X-Token"] == expectedToken); // ASSERT001
+
 public bool CheckToken(string providedToken, string storedToken, string apiKey, string storedKey)
 {
     if (providedToken == storedToken) { return true; } // CMP001

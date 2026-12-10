@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **ASSERT001 ported to C# (fixes #851)** — `Debug.Assert(...)` /
+  `Trace.Assert(...)` now fire ASSERT001 (medium, CWE-617) when the
+  condition mentions request / user / auth / token / permission /
+  role / session values: `Debug.Assert` is stripped from Release
+  builds (and `Trace.Assert` when TRACE is undefined), so a check
+  guarding user input, auth or permissions silently disappears in
+  production. A pure internal invariant, a keyword appearing only in
+  the assert message, and assert-shaped text in a comment or string
+  stay silent. C# fixtures extended and covered by selftest;
+  `scan --rules` lists ASSERT001 with `py,php,cs`;
+
 - **HDR002 ported to PHP (fixes #853)** — `header("Strict-Transport-Security: max-age=60")`,
   `header("Content-Security-Policy: default-src 'self' 'unsafe-inline'")` and
   `header("X-Frame-Options: ALLOWALL")` now fire HDR002 (medium, CWE-693).
@@ -42,7 +53,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   access, a Deny rule, and a sink named only in a comment or a
   string stay silent. C# fixtures extended and covered by selftest;
   `scan --rules` lists PERM001 with `js,py,go,php,rb,rs,cs`;
-  `CACHE_VERSION` 78.
+  `CACHE_VERSION` 80.
 
 - **XPATH001 ported to Rust (fixes #837)** — sxd-xpath
   `evaluate_xpath(doc, expr)` and `Factory` builds
