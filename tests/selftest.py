@@ -373,7 +373,7 @@ EXPECTED = {
                      "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "CRY007", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001", "XSS005"},    "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001", "ASSERT001", "DISP001", "XSS005"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001", "ASSERT001", "DISP001", "XSS005", "LIB002"},
     "cs_razor_vuln.cshtml": {"XSS005"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
@@ -457,7 +457,7 @@ PINNED_MATRIX = {
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
-    ("EVAL006", "py"), ("EVAL007", "rb"), ("EVAL008", "js"), ("EVAL009", "php"), ("LIB001", "py"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
+    ("EVAL006", "py"), ("EVAL007", "rb"), ("EVAL008", "js"), ("EVAL009", "php"), ("LIB001", "py"), ("LIB002", "cs"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
     ("HDR001", "cs"), ("HDR001", "rs"),
     ("HDR002", "go"), ("HDR002", "js"), ("HDR002", "py"), ("HDR002", "php"), ("JWT001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
@@ -1530,8 +1530,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 125, "SARIF should list all 125 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 125,
+        self.assertEqual(len(rules), 126, "SARIF should list all 126 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 126,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -1834,7 +1834,7 @@ class TestFixtures(unittest.TestCase):
         validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 125 rules with full        descriptions and help links (issue #7), and the empty document
+        """A clean scan (0 results) still lists all 126 rules with full        descriptions and help links (issue #7), and the empty document
         validates — zero results is a valid SARIF document, not a
         defect (Sourcery follow-up to PRs #65/#67)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
@@ -1842,7 +1842,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 125)
+        self.assertEqual(len(rules), 126)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -2251,7 +2251,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("125 rules total", proc.stdout)
+        self.assertIn("126 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2592,8 +2592,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 125,
-                         "--rules should list 125 rule IDs")
+        self.assertEqual(len(ids), 126,
+                         "--rules should list 126 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -12626,11 +12626,11 @@ class TestCache(unittest.TestCase):
         (issue #851), and to 90 when
         CLEAR001 was ported to Rust (issue #840), and to 91 when DISP001 was ported to C#
         (issue #846), and to 92 when XSS005 was ported to C#
-        (issue #848); the version-3 rejection behaviour is unchanged."""
+        (issue #848), and to 93 when LIB002 was added for C# (issue #858); the version-3 rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 92,
-                         "CACHE_VERSION must be 92 after the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 93,
+                         "CACHE_VERSION must be 93 after the LIB002 C# rule (issue #858) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
@@ -17872,6 +17872,132 @@ class TestIssue722Plg001(unittest.TestCase):
         ):
             self.assertEqual(self._scan_go(code), [],
                              "expected no PLG001 for:\n" + code)
+
+
+class TestIssue858Lib002(unittest.TestCase):
+    """Assembly.LoadFrom / Assembly.Load / NativeLibrary.Load run native
+    code from a path, so a user-controlled path is arbitrary native code
+    execution (issue #858); a literal path, and a name resolved against
+    a fixed directory with Path.Combine / Path.Join, stay silent."""
+
+    @staticmethod
+    def _scan_cs(code):
+        with tempfile.NamedTemporaryFile(suffix=".cs", mode="w",
+                                         delete=False) as tmp:
+            tmp.write(code)
+            path = tmp.name
+        try:
+            _code, findings = scan(path)
+        finally:
+            os.unlink(path)
+        return [f for f in findings if f["rule_id"] == "LIB002"]
+
+    def test_issue_snippet_flags_high(self):
+        hits = self._scan_cs(
+            "using System.Reflection;\n"
+            "public Assembly LoadPlugin(string path) {\n"
+            "    return Assembly.LoadFrom(path);\n"
+            "}\n"
+            "public void LoadNative(string path) {\n"
+            "    var h = NativeLibrary.Load(path);\n"
+            "}\n")
+        self.assertEqual(len(hits), 2,
+                         "the issue snippet must fire LIB002 twice")
+        self.assertEqual({h["line"] for h in hits}, {3, 6},
+                         "LIB002 must report on the sink lines")
+        self.assertTrue(all(h["severity"] == "high" for h in hits))
+        self.assertTrue(all(h["cwe"] == "CWE-829" for h in hits))
+
+    def test_user_controlled_library_paths_flag_high(self):
+        for code in (
+            "public void F(HttpRequest Request) {\n"
+            "    var lib = NativeLibrary.Load(Request.Query[\"lib\"]);\n"
+            "}\n",
+            "public void F(HttpRequest Request) {\n"
+            "    var asm = Assembly.Load(Request.Form[\"asm\"]);\n"
+            "}\n",
+            "public void F(HttpRequest Request) {\n"
+            "    var x = Assembly.LoadFrom(\"C:\\\\plugins\\\\\" + "
+            "Request.Query[\"name\"]);\n"
+            "}\n",
+            "public void F(HttpRequest Request) {\n"
+            "    var x = NativeLibrary.Load($\"C:\\\\plugins\\\\"
+            "{Request.Query[\"name\"]}.dll\");\n"
+            "}\n",
+            "public void F(HttpRequest Request) {\n"
+            "    var x = Assembly.LoadFrom(string.Format("
+            "\"C:\\\\plugins\\\\{0}\", Request.Query[\"name\"]));\n"
+            "}\n",
+            "public void F(HttpRequest Request) {\n"
+            "    var p = Request.Query[\"lib\"];\n"
+            "    var x = Assembly.LoadFrom(p);\n"
+            "}\n",
+            "public void F(HttpRequest Request) {\n"
+            "    var x = System.Reflection.Assembly.LoadFrom("
+            "Request.Query[\"lib\"]);\n"
+            "}\n",
+            "public void F(HttpRequest Request) {\n"
+            "    var x = System.Runtime.InteropServices.NativeLibrary.Load("
+            "Request.Query[\"lib\"]);\n"
+            "}\n",
+        ):
+            hits = self._scan_cs(code)
+            self.assertEqual(len(hits), 1,
+                             "expected one LIB002 for:\n" + code)
+            self.assertEqual(hits[0]["severity"], "high")
+            self.assertEqual(hits[0]["cwe"], "CWE-829")
+
+    def test_literal_and_fixed_directory_paths_stay_silent(self):
+        for code in (
+            "public Assembly F() {\n"
+            "    return Assembly.LoadFrom(\"C:\\\\plugins\\\\fixed.dll\");\n"
+            "}\n",
+            "public void F(HttpRequest Request) {\n"
+            "    var name = Request.Query[\"name\"];\n"
+            "    var x = NativeLibrary.Load(Path.Combine("
+            "\"C:\\\\plugins\", name));\n"
+            "}\n",
+            "public void F(HttpRequest Request) {\n"
+            "    var name = Request.Query[\"name\"];\n"
+            "    var x = NativeLibrary.Load(Path.Join("
+            "\"C:\\\\plugins\", name));\n"
+            "}\n",
+            "public Assembly F() {\n"
+            "    return Assembly.Load(File.ReadAllBytes("
+            "\"C:\\\\plugins\\\\fixed.dll\"));\n"
+            "}\n",
+            "public Assembly F() {\n"
+            "    return Assembly.Load(\"System.Text.Json\");\n"
+            "}\n",
+            "public void F() {\n"
+            "    // var x = Assembly.LoadFrom(path);\n"
+            "    var s = \"Assembly.LoadFrom(path)\";\n"
+            "}\n",
+        ):
+            self.assertEqual(self._scan_cs(code), [],
+                             "expected no LIB002 for:\n" + code)
+
+    def test_csharp_lib002_fixture_lines(self):
+        """Issue #858: every LIB002-marked line in cs_vuln.cs fires
+        LIB002, and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "cs_vuln.cs"))
+        lib_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "LIB002"}
+        with open(os.path.join(FIX, "cs_vuln.cs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// LIB002" in line
+        }
+        self.assertEqual(
+            lib_lines, expected_lines,
+            "LIB002 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - lib_lines)}, "
+            f"extra {sorted(lib_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "LIB002"}, {"high"})
 
 
 class TestIssue769Sec001Sec002SuffixedNames(unittest.TestCase):

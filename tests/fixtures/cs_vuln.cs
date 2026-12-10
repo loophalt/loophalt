@@ -392,3 +392,23 @@ public object DispatchMethod(HttpRequest Request, object target, object obj, Typ
     var field = target.GetType().GetField(fieldName); // DISP001 (field set)
     field.SetValue(target, value);
     return result;}
+
+// --- Issue #858: LIB002 native library loaded from a user-controlled path (C#) ---
+public Assembly LoadPlugin(string path)
+{
+    return Assembly.LoadFrom(path); // LIB002 (issue snippet: bare path parameter)
+}
+
+public void LoadNative(HttpRequest Request)
+{
+    var lib = NativeLibrary.Load(Request.Query["lib"]); // LIB002 (direct source)
+    var asm = Assembly.Load(Request.Form["asm"]); // LIB002 (direct source)
+    var concat = Assembly.LoadFrom("C:\\plugins\\" + Request.Query["name"]); // LIB002 (concatenation)
+    var interp = NativeLibrary.Load($"C:\\plugins\\{Request.Query["name"]}.dll"); // LIB002 (interpolation)
+    var fmt = Assembly.LoadFrom(string.Format("C:\\plugins\\{0}", Request.Query["name"])); // LIB002 (string.Format)
+    var viaVar = Request.Query["lib"]; // tainted
+    var v2 = Assembly.LoadFrom(viaVar); // LIB002 (tainted variable)
+    var qualified = System.Reflection.Assembly.LoadFrom(Request.Query["lib"]); // LIB002 (fully qualified)
+    var nativeQ = System.Runtime.InteropServices.NativeLibrary.Load(Request.Query["lib"]); // LIB002 (fully qualified)
+    var verbatim = Assembly.LoadFrom(@"C:\plugins\" + Request.Query["name"]); // LIB002 (verbatim concatenation)
+}

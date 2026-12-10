@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **New rule LIB002: native library loaded from a user-controlled path (fixes #858)** — C#
+  `Assembly.LoadFrom(path)` / `Assembly.Load(path)` / `NativeLibrary.Load(path)` now fire LIB002
+  (high, CWE-829) when the path is user-controlled: a tainted value, a concatenated /
+  interpolated / formatted path, or a bare variable (a method parameter is caller-controlled,
+  which is what the issue's snippet passes) — including the fully-qualified
+  `System.Reflection.Assembly.LoadFrom` / `System.Runtime.InteropServices.NativeLibrary.Load`
+  forms. A literal path stays silent, as does a name resolved against a fixed directory with
+  `Path.Combine` / `Path.Join`, an `Assembly.Load` of a byte array, and a sink named only in a
+  comment or a string. C# fixtures extended and covered by selftest; `scan --rules` lists LIB002
+  with `cs`; 126 rules total; `CACHE_VERSION` 93.
+
 - **DISP001 ported to C# (fixes #846)** — `Type.GetMethod(...)`
   now fires DISP001 (high, CWE-470) when the method name is user
   input: a tainted variable, a direct request source

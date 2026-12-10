@@ -323,6 +323,10 @@ CACHE_VERSION = 91
 # silent Html.Raw() calls wrapping dynamic values are now reported and
 # caches need rescanning.
 CACHE_VERSION = 92
+# v93: LIB002 is a new rule (issue #858), so previously silent
+# Assembly.LoadFrom / Assembly.Load / NativeLibrary.Load calls on
+# user-controlled paths are now reported and caches need rescanning.
+CACHE_VERSION = 93
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -7648,6 +7652,109 @@ def rule_LIB001(ctx):
                 "and run its initialisers with the process's privileges — a "
                 "path the user controls is arbitrary native code execution, "
                 "the same risk class as an unsafe deserializer.",
+                "Load only libraries from a fixed, allowlisted directory: "
+                "resolve the requested name against a hardcoded list and "
+                "reject anything else.",
+                taint=_taint_note(taint_var, taint_src, name)))
+    return out
+
+
+# C#: Assembly.LoadFrom / Assembly.Load / NativeLibrary.Load load and
+# execute native code from a path, the C# counterpart of Go plugin.Open
+# (PLG001) and Python ctypes.CDLL (LIB001) (issue #858). A literal path
+# is a fixed dependency and stays silent, as does a name resolved
+# against a fixed directory with Path.Combine / Path.Join. Anything
+# else fires: a tainted value, a concatenated / interpolated /
+# formatted path — and a bare variable, whose origin is
+# caller-controlled (a method parameter is the shape the issue's
+# snippet passes). Assembly.Load also takes a byte[], which is not a
+# path, so byte-array arguments stay silent.
+_LIB002_SINKS = [
+    ("Assembly.LoadFrom",
+     r"(?:System\.Reflection\s*\.\s*)?Assembly\s*\.\s*LoadFrom"),
+    ("Assembly.Load",
+     r"(?:System\.Reflection\s*\.\s*)?Assembly\s*\.\s*Load"),
+    ("NativeLibrary.Load",
+     r"(?:System\.Runtime\.InteropServices\s*\.\s*)?NativeLibrary\s*\.\s*Load"),
+]
+_LIB002_FIXED_DIR = re.compile(
+    r"(?:System\.IO\s*\.\s*)?Path\s*\.\s*(?:Combine|Join)\s*\(")
+_LIB002_BYTES = re.compile(
+    r"new\s+byte\s*\[|ReadAllBytes\s*\(|FromBase64String\s*\(|FromHexString\s*\(")
+
+
+def _lib002_is_literal(first):
+    """True for a plain (possibly verbatim @\"...\") string literal.
+
+    An interpolated $\"...\" string is built at run time, not a literal.
+    """
+    a = first.strip()
+    if a.startswith("$"):
+        return False
+    if a.startswith("@"):
+        a = a[1:]
+    return is_string_literal(a) or is_single_string_literal(a)
+
+
+def _lib002_fixed_dir(first):
+    """True when the path is resolved against a fixed directory:
+    Path.Combine / Path.Join whose first argument is a string literal."""
+    if not _LIB002_FIXED_DIR.search(first):
+        return False
+    args = call_args(
+        first,
+        r"(?:System\.IO\s*\.\s*)?Path\s*\.\s*(?:Combine|Join)", lang="cs")
+    if args is None:
+        return False
+    base = _first_arg(args)
+    return base is not None and _lib002_is_literal(base.strip())
+
+
+def rule_LIB002(ctx):
+    """Native library loaded from a user-controlled path (C#) (issue #858).
+
+    Assembly.LoadFrom(path) loads and executes a .NET assembly from
+    disk, and NativeLibrary.Load(path) loads a native DLL / .so — a path
+    that comes from the request is arbitrary native code execution
+    (CWE-829), the C# counterpart of Go plugin.Open (PLG001) and Python
+    ctypes.CDLL (LIB001). A literal path stays silent, as does a name
+    resolved against a fixed plugin directory
+    (Path.Combine(\"/plugins\", name)); a tainted value, a concatenated /
+    interpolated / formatted path, and a bare variable (a method
+    parameter is caller-controlled) all fire. Assembly.Load with a byte
+    array is not a path and stays silent, as does a sink named only in
+    a comment or a string.
+    """
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        for name, pat in _LIB002_SINKS:
+            if not _gated_search(pat + r"\s*\(", line):
+                continue
+            args = call_args(line, pat, lang="cs")
+            if args is None:
+                continue
+            first = _first_arg(args)
+            if first is None:
+                continue
+            first = first.strip()
+            if not first:
+                continue
+            if _lib002_is_literal(first):
+                continue
+            if _lib002_fixed_dir(first):
+                continue
+            if name == "Assembly.Load" and _LIB002_BYTES.search(first):
+                continue
+            taint_var, taint_src = ctx.flow(first, i)
+            out.append(ctx.hit(
+                "LIB002", "high",
+                "Native library loaded from a user-controlled path (C#)",
+                i,
+                f"{name}() loads a shared library and runs its "
+                "initialisers with the process's privileges — a path "
+                "the user controls is arbitrary native code execution "
+                "(CWE-829), the same risk class as an unsafe "
+                "deserializer.",
                 "Load only libraries from a fixed, allowlisted directory: "
                 "resolve the requested name against a hardcoded list and "
                 "reject anything else.",
@@ -19457,7 +19564,7 @@ def rule_EXTRACT001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 125 rules
+# Rule registry — 126 rules
 
 # ---------------------------------------------------------------------------
 
@@ -19515,6 +19622,7 @@ RULES = [
     ("EVAL007", ("rb",), rule_EVAL007),
     ("EVAL008", ("js",), rule_EVAL008),
     ("LIB001", ("py",), rule_LIB001),
+    ("LIB002", ("cs",), rule_LIB002),
     ("EVAL009", ("php",), rule_EVAL009),
     ("SSRF001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_SSRF001),
     ("AUTH001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_AUTH001),
@@ -19675,6 +19783,7 @@ RULE_CWE = {
     # Native library loaded from a user-controlled path (CWE-829:
     # inclusion of functionality from an untrusted control sphere).
     "LIB001": "CWE-829",
+    "LIB002": "CWE-829",
     "SSRF001": "CWE-918",
     "AUTH001": "CWE-306",
     "CORS001": "CWE-942", "CORS002": "CWE-942",
@@ -20118,7 +20227,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 125 rules, fired or not) stays fast. Returns {} when the file
+    all 126 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META
