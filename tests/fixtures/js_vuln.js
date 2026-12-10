@@ -91,6 +91,27 @@ app.post('/login', (req, res) => { // NOSQL001
   });
 });
 
+// --- Issue #843: MASS001 mass assignment (Express/Mongoose) ---
+app.post('/users', async (req, res) => {
+  const createdUser = new User(req.body); // MASS001
+  await createdUser.save();
+  res.json(createdUser);
+});
+app.post('/accounts', async (req, res) => {
+  const account = await Account.create(req.body); // MASS001
+  res.json(account);
+});
+app.post('/profiles', async (req, res) => {
+  Object.assign(profile, req.body); // MASS001
+  await profile.save();
+  res.json(profile);
+});
+app.post('/members', async (req, res) => {
+  const member = new Member({...req.body}); // MASS001
+  await member.save();
+  res.json(member);
+});
+
 app.get('/go', (req, res) => {
   res.redirect(req.query.next); // REDIR001
 });

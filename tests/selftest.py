@@ -325,7 +325,8 @@ EXPECTED = {
                    "REDOS001", "REDOS002", "LOG001", "LOG002", "ZIP001", "TLS002", "CRY001", "CRY005",
                    "LDAP001", "CSRF001", "HDR001", "DESER001", "DBG001",
                    "CRY002", "CRY003", "SEC003", "SEC004", "XPATH001", "CRY006", "EVAL005",
-                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "SEC007", "EVAL008", "TIMEOUT001"},
+                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "SEC007", "EVAL008", "TIMEOUT001",
+                   "MASS001"},
     "ts_vuln.ts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.mts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.cts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
@@ -465,7 +466,7 @@ PINNED_MATRIX = {
     ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
     ("LDAP001", "rb"), ("LDAP001", "cs"), ("LDAP001", "rs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LOG001", "cs"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
-    ("LOG002", "py"), ("LOG002", "rb"), ("LOG002", "cs"), ("LS001", "js"), ("MASS001", "go"), ("MASS001", "py"), ("MASS001", "rb"), ("MSG001", "js"),
+    ("LOG002", "py"), ("LOG002", "rb"), ("LOG002", "cs"), ("LS001", "js"), ("MASS001", "go"), ("MASS001", "py"), ("MASS001", "rb"), ("MASS001", "js"), ("MSG001", "js"),
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
     ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
@@ -7947,6 +7948,84 @@ class TestFixtures(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_mass001_js_mass_assignment(self):
+        """MASS001 (issue #843): Express/Mongoose model construction
+        with raw request data fires — new Model(req.body),
+        Model.create(req.body), Object.assign(model, req.body) and
+        {...req.body} spread into a constructor, including a tainted
+        variable holding the body and a call split across lines.
+        Explicit-field construction, literal mappings, allowlisted
+        (_.pick) and validated (schema.validate / safeParse) values
+        stay silent, as do a leaf access, a non-model constructor, a
+        sink named only in a comment or a string, and an explicit-field
+        Object.assign (which PROTO001 still flags on its own)."""
+        code = (
+            "const express = require('express');\n"
+            "const User = require('./models/user');\n"
+            "app.post('/users', async (req, res) => {\n"
+            "  const user = new User(req.body);\n"              # 4 MASS001
+            "  await user.save();\n"
+            "  res.json(user);\n"
+            "});\n"
+            "const account = await Account.create(req.body);\n"  # 8 MASS001
+            "Object.assign(profile, req.body);\n"                # 9 MASS001
+            "const member = new Member({...req.body});\n"        # 10 MASS001
+            "const data = req.body;\n"                           # 11
+            "const held = new User(data);\n"                     # 12 MASS001
+            "const spread = new User({...data});\n"              # 13 MASS001
+            "const explicit = new User({ name: req.body.name });\n"  # 14 silent
+            "const picked = new User(_.pick(req.body, ['name']));\n"  # 15 silent
+            "const result = userSchema.validate(req.body);\n"    # 16
+            "const validated = new User(result.value);\n"        # 17 silent
+            "const literal = new User({ name: 'alice' });\n"     # 18 silent
+            "const leaf = new User(req.body.name);\n"            # 19 silent
+            "// const ghost = new User(req.body);\n"              # 20 silent
+            "const s = \"new User(req.body)\";\n"                 # 21 silent
+            "const user2 = new User(\n"                          # 22 MASS001
+            "  req.body);\n"                                     # 23
+            "const re = new RegExp(req.query.q);\n"              # 24 silent
+            "Object.assign(profile, { name: req.body.name });\n"  # 25 silent
+            "const created = await User.create({...req.body});\n"  # 26 MASS001
+        )
+        findings = self._scan_source(code, ".js")
+        by_key = {(f["rule_id"], f["line"]): f for f in findings}
+        for ln in (4, 8, 9, 10, 12, 13, 22, 26):
+            self.assertIn(("MASS001", ln), by_key,
+                          f"MASS001 line {ln} missing")
+            self.assertEqual(by_key[("MASS001", ln)]["severity"], "high")
+        self.assertIn("req.body", by_key[("MASS001", 4)]["taint_flow"])
+        self.assertIn("data", by_key[("MASS001", 12)]["taint_flow"])
+        for ln in (14, 15, 17, 18, 19, 20, 21, 24, 25):
+            self.assertNotIn(("MASS001", ln), by_key,
+                             f"line {ln}: safe counterpart flagged")
+        for ln in (14, 15, 17, 18, 19, 20, 21):
+            self.assertNotIn(ln, {f["line"] for f in findings},
+                             f"line {ln}: safe counterpart flagged")
+        self.assertEqual(
+            [f["rule_id"] for f in findings if f["line"] == 20], [])
+
+    def test_js_mass001_fixture_lines(self):
+        """Issue #843: every MASS001-marked line in js_vuln.js fires
+        MASS001 (high), and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "js_vuln.js"))
+        mass_lines = {f["line"] for f in findings
+                      if f["rule_id"] == "MASS001"}
+        with open(os.path.join(FIX, "js_vuln.js"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// MASS001" in line
+        }
+        self.assertEqual(
+            mass_lines, expected_lines,
+            "MASS001 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - mass_lines)}, "
+            f"extra {sorted(mass_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "MASS001"}, {"high"})
+
     def test_disp001_ruby_dynamic_dispatch(self):
         """DISP001 (issue #215): send / public_send / __send__ with a
         tainted method name and .constantize on a tainted class name
@@ -12347,16 +12426,13 @@ class TestCache(unittest.TestCase):
         80 when XSS005 was ported to Ruby (issue #847), and to 81 when
         HDR002 was ported to PHP (issue #853), and to 82 when CRY007 was ported to Ruby (issue #712), and to 83 when
         DESER001 was ported to C# (issue #842), and to 84 when
-        DESER004 learned the other unsafe .NET deserializers (issue #505); the version-3
+        DESER004 learned the other unsafe .NET deserializers (issue #505), and to 86 when
+        MASS001 was ported to JavaScript (issue #843); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 84,
-                         "CACHE_VERSION must be 84 after DESER004 learned "
-                         "the other unsafe .NET deserializers (issue #505) "
-                         "landed on top of the DESER001 C# port (issue #842) "
-                         "landed on top of the CRY007 Ruby port (issue #712) "
-                         "landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 86,
+                         "CACHE_VERSION must be 86 after the MASS001 JavaScript port (issue #843) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "

@@ -297,6 +297,11 @@ CACHE_VERSION = 82
 # LosFormatter/SoapFormatter.Deserialize (issue #505), and
 # Request.InputStream / Request["..."] count as C# taint sources.
 CACHE_VERSION = 84
+# v86: MASS001 now checks JavaScript files (issue #843), so previously
+# silent Express/Mongoose mass assignment (new Model(req.body),
+# Model.create(req.body), Object.assign(model, req.body), {...req.body}
+# spread) is now reported and caches need rescanning.
+CACHE_VERSION = 86
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -16678,6 +16683,29 @@ def _py_call_args_guarded(ctx, start_line, func_pat):
             yield good[m.start()], args
 
 
+def _js_call_args_guarded(ctx, start_line, func_pat):
+    """Yield (callee, args) for func_pat(...) calls starting on
+    start_line, skipping matches inside string literals or comments.
+
+    The JS twin of _py_call_args_guarded: _code_line strips //
+    comments (positions before the comment are unchanged, so the two
+    finditer passes zip onto the same offsets) and _in_string covers
+    string literals (and // comments) for the match start.
+    """
+    line = ctx.lines[start_line - 1]
+    code = _code_line(line, "js")
+    good = {m.start(): m.group(0)
+            for m in re.finditer(func_pat + r"\s*\(", code)
+            if not _in_string(code, m.start(), "js")}
+    if not good:
+        return
+    raw = list(re.finditer(func_pat + r"\s*\(", line))
+    args_list = list(_iter_call_args(ctx.lines, start_line, func_pat))
+    for m, args in zip(raw, args_list):
+        if m.start() in good:
+            yield good[m.start()], args
+
+
 def _go_call_args_guarded(ctx, start_line, func_pat):
     """Yield (callee, args) for func_pat(...) calls starting on
     start_line, skipping matches inside string literals or comments.
@@ -16764,6 +16792,76 @@ def _mass001_go_body_bytes(ctx, expr, lineno):
                 and ".Body" in code):
             return True
     return False
+
+
+# JS mass assignment (issue #843): the whole request body, as a value.
+# A leaf access (req.body.name) names one field, not the body.
+_MASS001_JS_BODY_RE = re.compile(
+    r"^(?:req|request|ctx\.request|ctx)\."
+    r"(?:body|query|params|headers|cookies)$")
+# An allowlist helper: _.pick(req.body, [...]) carries only the listed
+# fields, so the value is not the raw body any more.
+_MASS001_JS_PICK_RE = re.compile(
+    r"^(?:[A-Za-z_$][\w$]*\.)?pick\s*\(")
+# Schema validation: schema.validate(...) / schema.safeParse(...)
+# return validated data, so a value assigned from such a call stays
+# silent — the call may validate, like sanitize(u) in _derived_taint.
+_MASS001_JS_VALIDATED_RE = re.compile(
+    r"(?<![A-Za-z0-9_$])(?:validate|safeParse)\s*\(")
+
+
+def _mass001_js_value_tainted(ctx, value, lineno):
+    """(taint_var, taint_src) for a JS mass-assignment value, or
+    (None, None) when the value is not raw request data.
+
+    A whole request-body reference (req.body) or a bare tainted
+    variable holding one counts; a leaf access (req.body.name) does
+    not — it names one field, not the whole body. An allowlisted
+    value (_.pick(req.body, [...])) and validated input
+    (schema.validate / safeParse) stay silent.
+    """
+    value = value.strip()
+    if _MASS001_JS_PICK_RE.match(value):
+        return None, None
+    taint_var, taint_src = ctx.flow(value, lineno)
+    if not (taint_var or taint_src):
+        return None, None
+    # The taint description is the assignment RHS, which may carry a
+    # trailing ';' (const data = req.body;) — strip it before matching.
+    desc = (taint_src or "").strip().rstrip(";").strip()
+    if _MASS001_JS_VALIDATED_RE.search(desc):
+        return None, None
+    if taint_var:
+        # A bare variable counts only when it holds the whole body:
+        # a tainted leaf (const name = req.query.name) is one field,
+        # not the body.
+        if not _MASS001_JS_BODY_RE.match(desc):
+            return None, None
+    elif not _MASS001_JS_BODY_RE.match(value):
+        # Direct source: the value itself must be the whole body.
+        return None, None
+    return taint_var, taint_src
+
+
+def _mass001_js_spread_tainted(ctx, literal, lineno):
+    """(taint_var, taint_src) for a {...spread} in a JS object literal,
+    or (None, None) when no top-level spread carries raw request data.
+
+    Explicit keys (including shorthand names) choose the fields
+    themselves and stay silent, mirroring the Python **-spread check.
+    """
+    inner = literal.strip()
+    if not (inner.startswith("{") and inner.endswith("}")):
+        return None, None
+    for part in _split_top_level_args(inner[1:-1]):
+        part = part.strip()
+        if not part.startswith("..."):
+            continue
+        taint_var, taint_src = _mass001_js_value_tainted(
+            ctx, part[3:].strip(), lineno)
+        if taint_var or taint_src:
+            return taint_var, taint_src
+    return None, None
 
 
 def rule_MASS001(ctx):
@@ -16915,6 +17013,79 @@ def rule_MASS001(ctx):
                     "the model, never bind the request body straight into "
                     "the model.",
                     taint=_taint_note(None, "request body", sink)))
+        return out
+    if ctx.lang == "js":
+        # JS (issue #843): Express/Mongoose mass assignment — new
+        # Model(req.body), Model.create(req.body),
+        # Object.assign(model, req.body) and {...req.body} spread into
+        # a model constructor. Only the whole request body (or a
+        # tainted variable holding it) counts: explicit-field
+        # construction (new User({ name: req.body.name })) picks the
+        # attributes itself, a literal stays silent, an allowlisted
+        # value (_.pick(req.body, [...])) carries only the listed
+        # fields, and validated input (schema.validate / safeParse)
+        # stays silent. A sink named only in a comment or a string
+        # stays silent.
+        for i, line in enumerate(ctx.lines, 1):
+            for callee, args in _js_call_args_guarded(
+                    ctx, i,
+                    r"(?:\bnew\s+[A-Z][A-Za-z0-9_]*"
+                    r"|\b[A-Z][A-Za-z0-9_]*\.create)"):
+                first = _first_arg(args).strip()
+                if first.startswith("{"):
+                    taint_var, taint_src = _mass001_js_spread_tainted(
+                        ctx, first, i)
+                else:
+                    taint_var, taint_src = _mass001_js_value_tainted(
+                        ctx, first, i)
+                if not (taint_var or taint_src):
+                    continue
+                out.append(ctx.hit(
+                    "MASS001", "high",
+                    "Mass assignment with raw request data", i,
+                    "Passing raw request data straight to a model "
+                    "lets an attacker set any attribute the model "
+                    "accepts — including admin flags — by adding it "
+                    "to the request. Express and Mongoose have no "
+                    "Strong Parameters equivalent, so the model "
+                    "takes every submitted field.",
+                    "Build the model from an explicit allowlist of "
+                    "fields — new User({ name: req.body.name }) — or "
+                    "pass only validated data (a schema's validated "
+                    "output / _.pick(req.body, [...])), never "
+                    "req.body wholesale.",
+                    taint=_taint_note(
+                        taint_var, taint_src,
+                        callee.rstrip("(").strip().lstrip("."))))
+            for _callee, args in _js_call_args_guarded(
+                    ctx, i, r"\bObject\.assign"):
+                parts = _split_top_level_args(args)
+                for part in parts[1:]:
+                    part = part.strip()
+                    if part.startswith("{"):
+                        taint_var, taint_src = _mass001_js_spread_tainted(
+                            ctx, part, i)
+                    else:
+                        taint_var, taint_src = _mass001_js_value_tainted(
+                            ctx, part, i)
+                    if not (taint_var or taint_src):
+                        continue
+                    out.append(ctx.hit(
+                        "MASS001", "high",
+                        "Mass assignment with raw request data", i,
+                        "Passing raw request data straight to a model "
+                        "lets an attacker set any attribute the model "
+                        "accepts — including admin flags — by adding it "
+                        "to the request. Express and Mongoose have no "
+                        "Strong Parameters equivalent, so the model "
+                        "takes every submitted field.",
+                        "Build the model from an explicit allowlist of "
+                        "fields — new User({ name: req.body.name }) — or "
+                        "pass only validated data (a schema's validated "
+                        "output / _.pick(req.body, [...])), never "
+                        "req.body wholesale.",
+                        taint=_taint_note(taint_var, taint_src, "assign")))
+                    break  # one finding per call
         return out
     for i, line in enumerate(ctx.lines, 1):
         for m, args in _rb_call_args(
@@ -18746,7 +18917,7 @@ RULES = [
     ("XSS006", ("py",), rule_XSS006),
     ("DESER003", ("rb",), rule_DESER003),
     ("DESER004", ("cs",), rule_DESER004),
-    ("MASS001", ("rb", "py", "go"), rule_MASS001),
+    ("MASS001", ("rb", "py", "go", "js"), rule_MASS001),
     ("DISP001", ("rb", "php", "py", "go"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
