@@ -64,6 +64,8 @@ public class Clean
 
         var stream = Request.Body;
         var user = JsonSerializer.Deserialize<User>(stream);
+        // DESER004 clean (issue #505): a constant payload is inert
+        var state = new LosFormatter().Deserialize("aGVsbG8=");
 
         // Issue #842: default settings and TypeNameHandling.None stay silent
         var safeDeser = JsonConvert.DeserializeObject<User>(name);

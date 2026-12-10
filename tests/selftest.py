@@ -10986,6 +10986,60 @@ class TestLog001Cs(unittest.TestCase):
         self.assertEqual(got, [])
 
 
+class TestDeser004Cs(unittest.TestCase):
+    """DESER004 on C# (issue #505): every unsafe .NET deserializer,
+    not just BinaryFormatter."""
+
+    def _deser_findings(self, source):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "app.cs")
+            with open(path, "w") as fh:
+                fh.write(source)
+            _, findings = scan(path)
+        return [f for f in findings if f["rule_id"] == "DESER004"]
+
+    def test_net_data_contract_serializer_flagged_high(self):
+        got = self._deser_findings(
+            "var obj = new NetDataContractSerializer()"
+            ".ReadObject(Request.InputStream);\n")
+        self.assertEqual([f["severity"] for f in got], ["high"],
+                         f"expected one high DESER004 (got {got})")
+
+    def test_los_formatter_viewstate_flagged_high(self):
+        got = self._deser_findings(
+            "var obj = new LosFormatter()"
+            ".Deserialize(Request[\"viewstate\"]);\n")
+        self.assertEqual([f["severity"] for f in got], ["high"],
+                         f"expected one high DESER004 (got {got})")
+
+    def test_soap_formatter_variable_flagged_high(self):
+        got = self._deser_findings(
+            "var soap = new SoapFormatter();\n"
+            "var stream = Request.Body;\n"
+            "var obj = soap.Deserialize(stream);\n")
+        self.assertEqual([f["severity"] for f in got], ["high"],
+                         f"expected one high DESER004 (got {got})")
+
+    def test_dynamic_data_flagged_medium(self):
+        got = self._deser_findings(
+            "var data = File.ReadAllBytes(\"data.bin\");\n"
+            "var obj = new LosFormatter()"
+            ".Deserialize(new MemoryStream(data));\n")
+        self.assertEqual([f["severity"] for f in got], ["medium"],
+                         f"expected one medium DESER004 (got {got})")
+
+    def test_constant_payload_not_flagged(self):
+        got = self._deser_findings(
+            "var obj = new LosFormatter().Deserialize(\"aGVsbG8=\");\n")
+        self.assertEqual(got, [])
+
+    def test_safe_serializer_not_flagged(self):
+        got = self._deser_findings(
+            "var stream = Request.Body;\n"
+            "var user = JsonSerializer.Deserialize<User>(stream);\n")
+        self.assertEqual(got, [])
+
+
 class TestXpath001(unittest.TestCase):
     """XPATH001 (issue #161): XPath injection via user input in queries
     (Python lxml, JS document.evaluate, PHP DOMXPath::query, Ruby
@@ -12324,14 +12378,16 @@ class TestCache(unittest.TestCase):
         SES001 was added for PHP session fixation (issue #720), and to
         80 when XSS005 was ported to Ruby (issue #847), and to 81 when
         HDR002 was ported to PHP (issue #853), and to 82 when CRY007 was ported to Ruby (issue #712), and to 83 when
-        DESER001 was ported to C# (issue #842), and to 85 when
+        DESER001 was ported to C# (issue #842), and to 84 when
+        DESER004 learned the other unsafe .NET deserializers (issue #505), and to 86 when
         MASS001 was ported to JavaScript (issue #843); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 85,
-                         "CACHE_VERSION must be 85 after the MASS001 JavaScript port (issue #843) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
-                         "(issue #853) landed on top of the XSS005 Ruby port "                         "(issue #847) landed on top of the SES001 addition "
+        self.assertEqual(loophalt.CACHE_VERSION, 86,
+                         "CACHE_VERSION must be 86 after the MASS001 JavaScript port (issue #843) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+                         "(issue #853) landed on top of the XSS005 Ruby port "
+                         "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
                          "(issue #839) landed on top of the XPATH001 Rust port "
                          "(issue #837) landed on top of the CMP001 C# port "

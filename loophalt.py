@@ -263,12 +263,15 @@ CACHE_VERSION = 82
 # JsonConvert.DeserializeObject / PopulateObject calls with
 # TypeNameHandling switched on are now reported and caches need
 # rescanning.
-CACHE_VERSION = 83
-# v85: MASS001 now checks JavaScript files (issue #843), so previously
+# v84: DESER004 also flags NetDataContractSerializer.ReadObject and
+# LosFormatter/SoapFormatter.Deserialize (issue #505), and
+# Request.InputStream / Request["..."] count as C# taint sources.
+CACHE_VERSION = 84
+# v86: MASS001 now checks JavaScript files (issue #843), so previously
 # silent Express/Mongoose mass assignment (new Model(req.body),
 # Model.create(req.body), Object.assign(model, req.body), {...req.body}
 # spread) is now reported and caches need rescanning.
-CACHE_VERSION = 85
+CACHE_VERSION = 86
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -710,7 +713,10 @@ TAINT_SOURCES = {
     # is the raw query string. `args` only counts when indexed
     # (`args[0]`): a bare parameter named args is not user input.
     "cs": [
-        r"(?<![\w.])Request\.(Query|Form|Headers|Params|Cookies|QueryString|Body)\b",
+        r"(?<![\w.])Request\.(Query|Form|Headers|Params|Cookies|QueryString|Body|InputStream)\b",
+        # Classic ASP.NET indexer: Request["x"] searches QueryString,
+        # Form, Cookies and ServerVariables (issue #505).
+        r"(?<![\w.])Request\s*\[",
         r"HttpContext\.Request\b",
         r"Console\.ReadLine\s*\(",
         r"Environment\.GetCommandLineArgs\s*\(",
@@ -16366,42 +16372,86 @@ def rule_DESER003(ctx):
 
 
 def rule_DESER004(ctx):
-    """C# BinaryFormatter.Deserialize on dynamic data."""
+    """C# unsafe deserializers on dynamic data (issue #505).
+
+    BinaryFormatter, LosFormatter and SoapFormatter expose
+    .Deserialize(); NetDataContractSerializer exposes .ReadObject().
+    All four reconstruct arbitrary object graphs from untrusted
+    input, so all four are DESER004 sinks.
+    """
     out = []
     # Like DESER001's Java branch: the formatter type must be in the
-    # file, then every .Deserialize() call on it is a sink — the
-    # receiver variable itself carries no type information here.
-    if not any("BinaryFormatter" in l for l in ctx.lines):
+    # file, then every sink call on it is a sink — the receiver
+    # variable itself carries no type information here.
+    sinks = {}  # method -> [types present in the file exposing it]
+    for type_name, method in (("BinaryFormatter", "Deserialize"),
+                              ("LosFormatter", "Deserialize"),
+                              ("SoapFormatter", "Deserialize"),
+                              ("NetDataContractSerializer", "ReadObject")):
+        if any(type_name in l for l in ctx.lines):
+            sinks.setdefault(method, []).append(type_name)
+    if not sinks:
         return out
+    # Receiver variables assigned one of the unsafe types, so a
+    # finding can name the actual deserializer (`var soap = new
+    # SoapFormatter(); soap.Deserialize(...)`) even when several
+    # Deserialize types share the file.
+    receivers = {}
+    for l in ctx.lines:
+        m = re.search(
+            r"([A-Za-z_]\w*)\s*=\s*new\s+"
+            r"(BinaryFormatter|LosFormatter|SoapFormatter"
+            r"|NetDataContractSerializer)\s*\(", l)
+        if m:
+            receivers[m.group(1)] = m.group(2)
     for i, line in enumerate(ctx.lines, 1):
         code = _code_line(line, "cs")
-        args = call_args(code, r"\.Deserialize")
-        if args is None:
-            continue
-        first = _first_arg(args).strip()
-        if _is_constant_payload(first):
-            continue  # constant stream: inert
-        taint_var, taint_src = ctx.flow(first, i)
-        if taint_var or taint_src:
-            out.append(ctx.hit(
-                "DESER004", "high",
-                "BinaryFormatter.Deserialize on user-controlled input", i,
-                "BinaryFormatter deserialization of attacker-controlled "
-                "bytes is arbitrary code execution — a crafted payload "
-                "runs code during deserialization, before validation "
-                "can happen.",
-                "Never deserialize untrusted data with BinaryFormatter. "
-                "Use System.Text.Json or another safe format instead.",
-                taint=_taint_note(taint_var, taint_src, "Deserialize")))
-        else:
-            out.append(ctx.hit(
-                "DESER004", "medium",
-                "BinaryFormatter.Deserialize on dynamic data", i,
-                "BinaryFormatter deserialization of data of unknown "
-                "origin is arbitrary code execution if the data is ever "
-                "attacker-controlled.",
-                "Never deserialize untrusted data with BinaryFormatter. "
-                "Use System.Text.Json or another safe format instead."))
+        for method, types in sinks.items():
+            args = call_args(code, r"\." + method)
+            if args is None:
+                continue
+            first = _first_arg(args).strip()
+            if _is_constant_payload(first):
+                continue  # constant payload: inert
+            # Name the type spelled out on the line
+            # (`new LosFormatter().Deserialize(...)`); otherwise fall
+            # back to the only candidate, or a generic label when
+            # several Deserialize types share the file and the
+            # receiver variable carries no type.
+            named = [t for t in types if t in code]
+            recv = re.search(r"([A-Za-z_]\w*)\s*\.\s*" + method
+                             + r"\s*\(", code)
+            if named:
+                label = named[0]
+            elif recv and receivers.get(recv.group(1)) in types:
+                label = receivers[recv.group(1)]
+            elif len(types) == 1:
+                label = types[0]
+            else:
+                label = "Unsafe deserializer"
+            taint_var, taint_src = ctx.flow(first, i)
+            if taint_var or taint_src:
+                out.append(ctx.hit(
+                    "DESER004", "high",
+                    f"{label}.{method} on user-controlled input", i,
+                    f"{label} deserialization of attacker-controlled "
+                    "data is arbitrary code execution — a crafted "
+                    "payload runs code during deserialization, before "
+                    "validation can happen.",
+                    f"Never deserialize untrusted data with {label}. "
+                    "Use System.Text.Json or another safe format "
+                    "instead.",
+                    taint=_taint_note(taint_var, taint_src, method)))
+            else:
+                out.append(ctx.hit(
+                    "DESER004", "medium",
+                    f"{label}.{method} on dynamic data", i,
+                    f"{label} deserialization of data of unknown "
+                    "origin is arbitrary code execution if the data is "
+                    "ever attacker-controlled.",
+                    f"Never deserialize untrusted data with {label}. "
+                    "Use System.Text.Json or another safe format "
+                    "instead."))
     return out
 
 
@@ -19186,6 +19236,17 @@ CATALOGUE_TEXT = {
     "CRY007": {"title": "Weak bcrypt/argon2 cost factor"},
     "SEC007": {"title": "Credential in URL query string"},
     "SSH001": {"title": "SSH host-key verification disabled"},
+    "DESER004": {
+        "title": "Unsafe .NET deserializer on user-controlled input",
+        "why": "Deserialising attacker-controlled data with "
+               "BinaryFormatter, LosFormatter, SoapFormatter or "
+               "NetDataContractSerializer is arbitrary code execution "
+               "— a crafted payload runs code during deserialization, "
+               "before validation can happen.",
+        "fix": "Never deserialize untrusted data with an unsafe .NET "
+               "formatter. Use System.Text.Json or another safe "
+               "format instead.",
+    },
     "EVAL001": {
         "title": "eval()/exec() with dynamic input",
         "why": "Evaluating attacker-controlled strings runs them as code in "
