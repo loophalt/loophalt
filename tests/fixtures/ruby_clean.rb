@@ -308,6 +308,11 @@ class Admin::UsersController < ApplicationController
   end
 end
 
+# --- Issue #712: CRY007 safe counterparts (must stay silent) ---
+strong_hash = BCrypt::Password.create(pw, cost: 12) # CRY007-safe: recommended cost
+default_hash = BCrypt::Password.create(pw) # CRY007-safe: gem default cost (12)
+boundary_hash = BCrypt::Password.create(pw, cost: 10) # CRY007-safe: minimum cost
+var_hash = BCrypt::Password.create(pw, cost: cost) # CRY007-safe: non-numeric cost
 # --- Issue #721: File.open, URI.open, and plain filenames stay silent (CMD008-safe) ---
 File.open("|not_a_shell_pipe", "r")
 URI.open("|not_a_shell_pipe")
@@ -343,3 +348,10 @@ end
 session_id = cookies.encrypted[:token]
 cookies.delete(:session)
 
+# Literal strings marked safe and escape()-wrapped values stay silent (XSS005).
+raw("<b>hi</b>") # safe: literal string marked safe
+"<b>hi</b>".html_safe # safe: literal string marked safe
+raw(escape(params[:name])) # safe: escaped first
+escape(params[:name]).html_safe # safe: escaped first
+# raw(params[:x]) in a comment must stay silent
+example = "raw(params[:x])" # safe: sink named inside a string

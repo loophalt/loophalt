@@ -17,6 +17,33 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   stay silent. C# fixtures extended and covered by selftest;
   `scan --rules` lists ASSERT001 with `py,php,cs`;
 
+- **HDR002 ported to PHP (fixes #853)** — `header("Strict-Transport-Security: max-age=60")`,
+  `header("Content-Security-Policy: default-src 'self' 'unsafe-inline'")` and
+  `header("X-Frame-Options: ALLOWALL")` now fire HDR002 (medium, CWE-693).
+  A strong HSTS max-age, a CSP without 'unsafe-inline'/'unsafe-eval', and
+  X-Frame-Options DENY/SAMEORIGIN stay silent, as does a `Location:`
+  redirect on its own and a header value held in a variable. PHP fixtures
+  extended and covered by selftest; `scan --rules` lists HDR002 with
+  `js,py,go,php`; `CACHE_VERSION` 81.
+- **CRY007 ported to Ruby (fixes #712)** — `BCrypt::Password.create(pw, cost: N)`
+  with `N < 10` now fires CRY007 (high at `N <= 4`, medium at `5–9`,
+  CWE-916), including the `:cost => N` hash-rocket form. `cost: 12`, no
+  `cost:` argument (the gem default is 12), a boundary `cost: 10` and a
+  non-numeric cost stay silent. Ruby fixtures extended and covered by
+  selftest; `scan --rules` lists CRY007 with `js,py,cs,php,go,rb,rs`;
+  `CACHE_VERSION` 82.
+
+
+- **XSS005 ported to Ruby (fixes #847)** — `raw(tainted)` /
+  `tainted.html_safe` in `.rb` and ERB templates (including ERB
+  inside a `render inline:` string) now fire XSS005 (high, CWE-79)
+  when the value is dynamic. A literal string marked safe, a value
+  escaped first (`escape(...)`), a value sanitized first
+  (`sanitize(...)`), and a sink named only in a comment or a plain
+  string stay silent. Ruby fixtures extended and covered by
+  selftest; `scan --rules` lists XSS005 with `js,go,py,rb`;
+  `CACHE_VERSION` 80.
+
 - **PERM001 ported to C# (fixes #839)** — a `FileSystemAccessRule`
   granting `Everyone` / `World` / `BUILTIN\Users` (or
   `WellKnownSidType.WorldSid` / `BuiltinUsersSid`)
@@ -106,8 +133,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   and covered by selftest; `scan --rules` lists DISP001 with
   `rb,php,py,go`; `CACHE_VERSION` 69.
 
-- **CSRF001 ported to Rust (fixes #773)** — a served axum / actix-web app that registers state-changing handlers now fires CSRF001 (medium, CWE-352) once, at the first registration: axum `.route(path, post(h))` / `put` / `patch` / `delete`, a `get(h).post(h)` method-router chain, a bare-handler route, a multi-line `.route(` call, and actix `web::post()` / `web::delete()` routes (including `web::resource(...).route(...)` and `web::route()`). GET-only routes, a file with a token-middleware marker (`CsrfConfig` / any `csrf` crate use) or a `SameSite::Strict` session cookie, a reqwest client `.post()` call, a registration named only in a comment, and a routes file that is never served all stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists CSRF001 with `js,py,go,php,rs`; `CACHE_VERSION` 70.
-- **AUTH001 ported to Rust (fixes #775)** — axum `Router::route` / `.route` and actix-web `web::scope` / `web::resource` routes under /admin (or similar) now fire AUTH001 (medium, CWE-306) when no auth middleware covers them: a route on a plain router, a multi-line chain, a nested router mounted under /admin via `.nest`, and an actix scope/resource all fire. The same route stays silent under an auth layer (chained after or before the route, on the method router, on the router variable, or as a trailing router layer), under an actix `.wrap`, and on a public path; a trailing comment naming auth is not middleware. Rust fixtures extended and covered by selftest; `scan --rules` lists AUTH001 with `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 66.
+- **CSRF001 ported to Rust (fixes #773)** — a served axum / actix-web app that registers state-changing handlers now fires CSRF001 (medium, CWE-352) once, at the first registration: axum `.route(path, post(h))` / `put` / `patch` / `delete`, a `get(h).post(h)` method-router chain, a bare-handler route, a multi-line `.route(` call, and actix `web::post()` / `web::delete()` routes (including `web::resource(...).route(...)` and `web::route()`). GET-only routes, a file with a token-middleware marker (`CsrfConfig` / any `csrf` crate use) or a `SameSite::Strict` session cookie, a reqwest client `.post()` call, a registration named only in a comment, and a routes file that is never served all stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists CSRF001 with `js,py,go,php,rs`; `CACHE_VERSION` 70.- **AUTH001 ported to Rust (fixes #775)** — axum `Router::route` / `.route` and actix-web `web::scope` / `web::resource` routes under /admin (or similar) now fire AUTH001 (medium, CWE-306) when no auth middleware covers them: a route on a plain router, a multi-line chain, a nested router mounted under /admin via `.nest`, and an actix scope/resource all fire. The same route stays silent under an auth layer (chained after or before the route, on the method router, on the router variable, or as a trailing router layer), under an actix `.wrap`, and on a public path; a trailing comment naming auth is not middleware. Rust fixtures extended and covered by selftest; `scan --rules` lists AUTH001 with `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 66.
 - **CORS002 ported to Rust (fixes #782)** — `CorsLayer::permissive()`,
   `allow_origin(Any)` / `AllowOrigin::any()` and
   `allow_origin(AllowOrigin::mirror())` now fire CORS002 (high, CWE-942):
