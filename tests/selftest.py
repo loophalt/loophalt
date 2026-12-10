@@ -338,6 +338,7 @@ EXPECTED = {
                    "CRY003", "CRY004", "XPATH001", "CRY006", "EXTRACT001", "SSH001", "ASSERT001",
                    "CLEAR001", "CRY007", "SEC007", "EXC001", "MASS001", "LIB001", "DISP001", "XSS005"},
     "py_suppress_next.py": {"EVAL001", "SEC001"},
+    "deser_torch_vuln.py": {"DESER001"},
     "mktemp_vuln.py": {"PATH003"},
     "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", },
     "k8s_vuln.yaml": {"KUB001", "KUB002", "KUB003", "KUB004", "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", },
@@ -396,7 +397,7 @@ CLEAN = ["py_concat_clean.py", "php_concat_clean.php",
          "ruby_redirect_clean.rb", "tf_clean.tf", "k8s_clean.yaml",
          "cs_clean.cs",
          "rs_clean.rs", "Dockerfile_clean", "vue_clean.vue",
-         "svelte_clean.svelte"]
+         "svelte_clean.svelte", "deser_torch_clean.py"]
 
 # Rule x language firing matrix (issue #99). The EXPECTED lists above
 # are subset assertions: they cannot notice when a rule stops firing for
@@ -6939,6 +6940,30 @@ class TestFixtures(unittest.TestCase):
         self.assertEqual(by_rule2.get("CMD007"), [18],
                          "CMD007 must fire on a format!-tainted arg")
 
+    def test_deser001_torch_joblib_numpy(self):
+        """DESER001 (Python, issue #479): torch.load / joblib.load on a
+        dynamic path and numpy.load with allow_pickle=True fire (high),
+        including a multi-line numpy.load; literal paths,
+        allow_pickle=False (or unset) and torch.jit.load stay silent."""
+        code, findings = scan(os.path.join(FIX, "deser_torch_vuln.py"))
+        deser = sorted(f["line"] for f in findings
+                       if f["rule_id"] == "DESER001")
+        self.assertEqual(deser, [7, 8, 9, 10, 11],
+                         f"deser_torch_vuln.py: DESER001 lines wrong: {deser}")
+        self.assertEqual(
+            rule_ids(findings), {"DESER001"},
+            f"deser_torch_vuln.py: unexpected rules fired: "
+            f"{sorted(rule_ids(findings))}")
+        self.assertEqual(code, 1,
+                         "deser_torch_vuln.py: exit code should be 1")
+        code, findings = scan(os.path.join(FIX, "deser_torch_clean.py"))
+        self.assertEqual(
+            findings, [],
+            f"deser_torch_clean.py produced findings: "
+            f"{[(f['rule_id'], f['line']) for f in findings]}")
+        self.assertEqual(code, 0,
+                         "deser_torch_clean.py: exit code should be 0")
+
     def test_deser001_php_review_fixes(self):
         """DESER001 (PHP): review fixes on PR #56 — multiline calls,
         allowed_classes values, copied/reassigned taint, taint confined
@@ -12127,12 +12152,16 @@ class TestCache(unittest.TestCase):
         PERM001 was ported to C# (issue #839), and to 79 when
         SES001 was added for PHP session fixation (issue #720), and to
         80 when XSS005 was ported to Ruby (issue #847), and to 81 when
-        HDR002 was ported to PHP (issue #853); the version-3
+        HDR002 was ported to PHP (issue #853), and to 82 when
+        DESER001 was extended to torch.load / joblib.load /
+        numpy.load (issue #479); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 81,
-                         "CACHE_VERSION must be 81 after the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 82,
+                         "CACHE_VERSION must be 82 after the DESER001 "
+                         "extension to torch.load / joblib.load / numpy.load "
+                         "(issue #479) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
