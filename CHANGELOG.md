@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **SSH001 ported to C# (fixes #711)** — an SSH.NET
+  `HostKeyReceived` handler that sets `e.CanTrust = true` with no
+  fingerprint comparison now fires SSH001 (high, CWE-295): trusting
+  any host key lets a man-in-the-middle impersonate the SSH server.
+  A handler that compares `e.FingerPrint` against a pinned value
+  first (if guard, early return, or `CanTrust` assigned the
+  comparison result) stays silent, as do handlers named only in a
+  comment or a string. C# fixtures extended and covered by
+  selftest; `scan --rules` lists SSH001 with
+  `js,py,go,php,rb,rs,cs`; `CACHE_VERSION` 93.
+
 - **DISP001 ported to C# (fixes #846)** — `Type.GetMethod(...)`
   now fires DISP001 (high, CWE-470) when the method name is user
   input: a tainted variable, a direct request source

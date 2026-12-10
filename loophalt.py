@@ -323,6 +323,10 @@ CACHE_VERSION = 91
 # silent Html.Raw() calls wrapping dynamic values are now reported and
 # caches need rescanning.
 CACHE_VERSION = 92
+# v93: SSH001 now checks C# files (issue #711), so a previously silent
+# SSH.NET HostKeyReceived handler setting CanTrust = true without a
+# fingerprint comparison is now reported.
+CACHE_VERSION = 93
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -18127,6 +18131,45 @@ _SSH001_PATS = {
 
 def rule_SSH001(ctx):
     """SSH host-key verification disabled."""
+    if ctx.lang == "cs":
+        # C# (issue #711): SSH.NET verifies host keys through the
+        # HostKeyReceived event; a handler that sets e.CanTrust = true
+        # with no fingerprint comparison in the lines leading up to it
+        # trusts any host key. A handler that compares e.FingerPrint
+        # (or the host key) against a pinned value first — an if guard,
+        # an early return, or a boolean computed from the comparison —
+        # stays silent, as does CanTrust assigned a comparison result
+        # (not the literal true). The HostKeyReceived gate keeps an
+        # unrelated CanTrust property out, and matching on the
+        # comment-stripped line keeps comments/strings silent.
+        out = []
+        code_lines = [_code_line(line, "cs") for line in ctx.lines]
+        if not any("HostKeyReceived" in line for line in code_lines):
+            return out
+        for i, line in enumerate(code_lines, 1):
+            m = re.search(r"\.CanTrust\s*=\s*true\b", line)
+            if not m:
+                continue
+            window = "\n".join(code_lines[max(0, i - 13):i - 1]
+                                + [line[:m.start()]])
+            compared = (
+                re.search(r"FingerPrint|HostKey", window)
+                and re.search(r"SequenceEqual|\.Equals\s*\(|==|!="
+                              r"|\.Contains\s*\(", window))
+            if compared:
+                continue
+            out.append(ctx.hit(
+                "SSH001", "high",
+                "SSH.NET HostKeyReceived handler trusts any host key "
+                "(CanTrust = true)",
+                i,
+                "Setting CanTrust = true without comparing the host "
+                "key fingerprint accepts any SSH server key, so a "
+                "man-in-the-middle can impersonate the server and "
+                "harvest credentials or session content.",
+                "Compare e.FingerPrint against a pinned known-host "
+                "fingerprint and set CanTrust only when it matches."))
+        return out
     if ctx.lang == "rs":
         # Rust (issue #784): the ssh2 crate performs no host-key
         # verification by default — Session::handshake succeeds
@@ -19567,7 +19610,7 @@ RULES = [
     ("SEC007", ("py", "js", "rb"), rule_SEC007),
     ("PERM001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
-    ("SSH001", ("js", "py", "go", "php", "rb", "rs"), rule_SSH001),
+    ("SSH001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_SSH001),
     ("TIMEOUT001", ("py", "rb", "js", "rs", "cs"), rule_TIMEOUT001),
     ("DOS001", ("go",), rule_DOS001),
     ("PLG001", ("go",), rule_PLG001),
