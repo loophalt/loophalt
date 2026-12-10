@@ -6,6 +6,20 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **DISP001 ported to JavaScript (fixes #845)** — `obj[name]()` /
+  `this[name]()` and `obj[name].call(...)` / `.apply(...)` now fire
+  DISP001 (high, CWE-470) when the index is user input: a tainted
+  variable (`const name = req.query.op; handlers[name]()`), a direct
+  source (`handlers[req.query.op]()`), a concatenation or template
+  literal build, optional chaining, and a multi-line index. A literal
+  index, a name checked against an allowlist before the call
+  (`ALLOWED.includes(name)` / `allowed.has(name)` positive and exit
+  guards, equality guards, a literal switch case, a literal-valued
+  map lookup), and a sink named only in a comment or a string stay
+  silent; an allowlist built from user input does not count. JS
+  fixtures extended and covered by selftest; `scan --rules` lists
+  DISP001 with `rb,php,py,go,js`; `CACHE_VERSION` 90.
+
 - **ASSERT001 ported to C# (fixes #851)** — `Debug.Assert(...)` /
   `Trace.Assert(...)` now fire ASSERT001 (medium, CWE-617) when the
   condition guards user input, auth or permissions (`Request`,
