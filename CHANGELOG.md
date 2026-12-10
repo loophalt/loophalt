@@ -17,7 +17,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   only in a comment, a value held in a variable, and the same lines
   outside a Rails controller stay silent. Ruby fixtures extended
   and covered by selftest; `scan --rules` lists HDR002 with
-  `js,py,go,php,rb`; `CACHE_VERSION` 94.
+  `js,py,go,php,rb`; `CACHE_VERSION` 110.
 
 - **DISP001 ported to C# (fixes #846)** — `Type.GetMethod(...)`
   now fires DISP001 (high, CWE-470) when the method name is user
@@ -111,6 +111,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   non-numeric cost stay silent. Ruby fixtures extended and covered by
   selftest; `scan --rules` lists CRY007 with `js,py,cs,php,go,rb,rs`;
   `CACHE_VERSION` 82.
+
+- **XSS005 ported to C# (fixes #848)** — `@Html.Raw(tainted)` /
+  `Html.Raw(...)` in `.cs` files and Razor views (`.cshtml` /
+  `.razor`, now scanned as C#) now fire XSS005 (high, CWE-79) when
+  the argument is dynamic (tainted, a direct request source,
+  an interpolation, or a concatenation). A literal string marked
+  raw, a value encoded first (`HtmlEncode(...)` /
+  `HtmlEncoder.Default.Encode(...)`), and a sink named only in a
+  comment stay silent. C# and Razor fixtures extended and covered
+  by selftest; `scan --rules` lists XSS005 with `js,go,py,rb,cs`;
+  `CACHE_VERSION` 92.
 
 
 - **XSS005 ported to Ruby (fixes #847)** — `raw(tainted)` /

@@ -373,7 +373,8 @@ EXPECTED = {
                      "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "CRY007", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005", "HDR002"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001", "XSS005"},    "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001", "ASSERT001", "DISP001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001", "ASSERT001", "DISP001", "XSS005"},
+    "cs_razor_vuln.cshtml": {"XSS005"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
@@ -393,7 +394,7 @@ CLEAN = ["py_concat_clean.py", "php_concat_clean.php",
          "v2_clean.php", "v2_clean.go", "mktemp_clean.py",
          "go_text_template_clean.go", "ruby_clean.rb", "ruby_clean.erb",
          "ruby_redirect_clean.rb", "tf_clean.tf", "k8s_clean.yaml",
-         "cs_clean.cs",
+         "cs_clean.cs", "cs_razor_clean.cshtml",
          "rs_clean.rs", "Dockerfile_clean", "vue_clean.vue",
          "svelte_clean.svelte"]
 
@@ -503,7 +504,7 @@ PINNED_MATRIX = {
     ("TLS005", "cs"), ("TMO001", "go"), ("UPL001", "cs"), ("UPL001", "go"), ("UPL001", "js"),
     ("UPL001", "php"), ("UPL001", "py"), ("UPL001", "rb"), ("XPATH001", "js"), ("XPATH001", "php"),
     ("XPATH001", "py"), ("XPATH001", "rb"), ("XSS001", "js"), ("XSS002", "js"), ("XSS003", "js"),
-    ("XSS004", "php"), ("XSS005", "go"), ("XSS005", "js"), ("XSS005", "py"), ("XSS005", "rb"), ("XSS006", "py"),
+    ("XSS004", "php"), ("XSS005", "cs"), ("XSS005", "go"), ("XSS005", "js"), ("XSS005", "py"), ("XSS005", "rb"), ("XSS006", "py"),
     ("XSS007", "rb"), ("XSS008", "cs"), ("XXE001", "php"), ("XXE001", "py"), ("XXE002", "js"),
     ("ZIP001", "go"), ("ZIP001", "js"), ("ZIP001", "php"), ("ZIP001", "py"),
     ("ZIP001", "rb"), ("ZIP001", "cs"),
@@ -12687,13 +12688,13 @@ class TestCache(unittest.TestCase):
         (issue #835), and to 89 when ASSERT001 was ported to C#
         (issue #851), and to 90 when
         CLEAR001 was ported to Rust (issue #840), and to 91 when DISP001 was ported to C#
-        (issue #846), and to 94 when HDR002 was ported to Ruby
-        (issue #854); the version-3
-        rejection behaviour is unchanged."""
+        (issue #846), and to 92 when XSS005 was ported to C#
+        (issue #848), and to 110 when HDR002 was ported to Ruby
+        (issue #854); the version-3 rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 94,
-                         "CACHE_VERSION must be 94 after the HDR002 Ruby port (issue #854) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 110,
+                         "CACHE_VERSION must be 110 after the HDR002 Ruby port (issue #854) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
@@ -18521,6 +18522,77 @@ class TestXss005Ruby(unittest.TestCase):
         self.assertEqual(
             {f["severity"] for f in findings
              if f["rule_id"] == "XSS005"}, {"high"})
+
+class TestXss005CSharp(unittest.TestCase):
+    """Issue #848: XSS005 C# Html.Raw() rendering dynamic values
+    without HTML encoding, in .cs and in Razor (.cshtml) views."""
+
+    def _scan(self, src, suffix=".cs"):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=suffix, mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "XSS005"]
+        finally:
+            os.unlink(path)
+
+    def test_dynamic_html_raw_fires_high(self):
+        cases = [
+            ("public class T {\n"
+             "    public void M(string name) {\n"
+             "        var h = Html.Raw(name);\n"
+             "    }\n}\n", ".cs"),
+            ("@model string Name\n"
+             "<h1>@Html.Raw(Model.Name)</h1>\n", ".cshtml"),
+            ("public class T {\n"
+             "    public void M(HttpRequest Request) {\n"
+             "        var h = Html.Raw(Request.Query[\"bio\"]);\n"
+             "    }\n}\n", ".cs"),
+            ("public class T {\n"
+             "    public void M(string name) {\n"
+             "        var h = Html.Raw($\"Hello {name}\");\n"
+             "    }\n}\n", ".cs"),
+            ("public class T {\n"
+             "    public void M(string name) {\n"
+             "        var h = Html.Raw(\"Hello \" + name);\n"
+             "    }\n}\n", ".cs"),
+        ]
+        for src, suffix in cases:
+            hits = self._scan(src, suffix)
+            self.assertEqual(len(hits), 1,
+                             f"expected 1 XSS005 for ({suffix}):\n{src}")
+            self.assertEqual(hits[0].severity, "high")
+
+    def test_literal_and_encoded_stay_silent(self):
+        clean_cs = (
+            "using System.Web;\n"
+            "public class T {\n"
+            "    public void M(string name) {\n"
+            "        var a = Html.Raw(\"<b>static</b>\");\n"
+            "        var b = Html.Raw(HttpUtility.HtmlEncode(name));\n"
+            "        var c = Html.Raw(HtmlEncoder.Default.Encode(name));\n"
+            "    }\n}\n"
+        )
+        self.assertEqual(self._scan(clean_cs, ".cs"), [])
+        clean_cshtml = (
+            "@model string Name\n"
+            "<h1>@Html.Raw(\"static\")</h1>\n"
+            "<h1>@Html.Raw(HtmlEncoder.Default.Encode(Model.Name))</h1>\n"
+            "<h1>@Model.Name</h1>\n"
+        )
+        self.assertEqual(self._scan(clean_cshtml, ".cshtml"), [])
+
+    def test_commented_sink_stays_silent(self):
+        src = ("public class T {\n"
+               "    public void M(string name) {\n"
+               "        // Html.Raw(name);\n"
+               "        var ok = 1;\n"
+               "    }\n}\n")
+        self.assertEqual(self._scan(src, ".cs"), [])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -319,10 +319,14 @@ CACHE_VERSION = 90
 # Type.GetMethod / GetProperty / GetField reflection dispatches on
 # user-controlled names are now reported and caches need rescanning.
 CACHE_VERSION = 91
-# v94: HDR002 now checks Ruby files (issue #854), so previously silent
+# v92: XSS005 now checks C# / Razor files (issue #848), so previously
+# silent Html.Raw() calls wrapping dynamic values are now reported and
+# caches need rescanning.
+CACHE_VERSION = 92
+# v110: HDR002 now checks Ruby files (issue #854), so previously silent
 # weak security headers set via response.headers in a Rails controller
 # are now reported and caches need rescanning.
-CACHE_VERSION = 94
+CACHE_VERSION = 110
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -574,6 +578,7 @@ LANG_BY_EXT = {
     ".vue": "js", ".svelte": "js",      # single-file components: only
     # their <script> blocks are scanned (issue #146)
     ".cs": "cs",                          # C# (issue #42)
+    ".cshtml": "cs", ".razor": "cs",      # Razor views scanned as C# (issue #848)
     ".rs": "rs",                        # Rust (issue #43)
     ".tf": "tf",                          # Terraform (IaC wave, 2026-12-01)
     ".yaml": "yaml", ".yml": "yaml",    # Kubernetes manifests live here
@@ -16916,7 +16921,8 @@ def rule_XXE002(ctx):
 # ---------------------------------------------------------------------------
 # XSS005 — framework HTML-injection sinks beyond innerHTML (JS), plus Go
 # html/template escaping bypass via template.HTML, and text/template
-# rendered into HTTP responses (no escaping at all)
+# rendered into HTTP responses (no escaping at all), plus C# / Razor
+# Html.Raw() escaping bypass (issue #848)
 # ---------------------------------------------------------------------------
 
 def rule_XSS005(ctx):
@@ -16924,8 +16930,39 @@ def rule_XSS005(ctx):
     template.HTML() on dynamic values, and text/template executed into
     an http.ResponseWriter (go); Markup() marking dynamic values as
     trusted HTML (py); raw() / .html_safe marking dynamic values as
-    trusted HTML (rb)."""
+    trusted HTML (rb); Html.Raw() rendering dynamic values without
+    HTML encoding (cs, including .cshtml / .razor views)."""
     out = []
+    if ctx.lang == "cs":
+        cs_why = ("@Html.Raw(...) renders the value without HTML "
+                  "encoding, switching off Razor's automatic escaping. "
+                  "Anything user-controlled flowing into it is "
+                  "stored/reflected XSS — the same hole as "
+                  "template.HTML() in Go (XSS005) through a C# door.")
+        cs_fix = ("Render the value with plain Razor interpolation "
+                  "(@Model.Name) and let Razor escape it; only pass "
+                  "strings you fully control to Html.Raw(), or encode "
+                  "with HtmlEncoder.Default.Encode() first.")
+        for i, line in enumerate(ctx.lines, 1):
+            code = _code_line(line, "cs")
+            for args in call_args_all(code, r"\bHtml\.Raw", lang="cs"):
+                first = _first_arg(args).strip()
+                if not first:
+                    continue
+                if is_single_string_literal(first):
+                    continue  # static HTML string: safe
+                if re.search(
+                        r"\b(HtmlEncode|HtmlEncoder|Sanitize|"
+                        r"GetSafeHtmlFragment)\b", first):
+                    continue  # encoded / sanitized first: safe
+                taint_var, taint_src = ctx.flow(first, i)
+                out.append(ctx.hit(
+                    "XSS005", "high",
+                    "Dynamic content via Html.Raw (escaping bypass)", i,
+                    cs_why, cs_fix,
+                    taint=_taint_note(taint_var, taint_src, "Html.Raw")))
+                break
+        return out
     if ctx.lang == "py":
         py_why = ("Markup() marks a string as trusted HTML, switching "
                   "off Jinja2/MarkupSafe automatic escaping. Anything "
@@ -19531,7 +19568,7 @@ RULES = [
     ("CMP001", ("js", "py", "go", "php", "rb", "cs"), rule_CMP001),
     ("REDIR002", ("js",), rule_REDIR002),
     ("XXE002", ("js",), rule_XXE002),
-    ("XSS005", ("js", "go", "py", "rb"), rule_XSS005),
+    ("XSS005", ("js", "go", "py", "rb", "cs"), rule_XSS005),
     ("DESER002", ("js", "py"), rule_DESER002),
     ("XSS006", ("py",), rule_XSS006),
     ("DESER003", ("rb",), rule_DESER003),

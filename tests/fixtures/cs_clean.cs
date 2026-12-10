@@ -38,6 +38,13 @@ public class Clean
         Response.Write("Hello, world!");
         Response.Write(HttpUtility.HtmlEncode(name));
 
+        // XSS005-safe (issue #848): a literal marked raw, and a value
+        // encoded first, stay silent.
+        var rawLiteral = Html.Raw("<b>static</b>");
+        var rawEncoded = Html.Raw(HttpUtility.HtmlEncode(name));
+        var rawEncoder = Html.Raw(HtmlEncoder.Default.Encode(name));
+        // Html.Raw(name); // XSS005-safe: commented out
+
         var handler = new HttpClientHandler();
         handler.ServerCertificateCustomValidationCallback = (sender, cert, chain, errors) => errors == SslPolicyErrors.None;
 

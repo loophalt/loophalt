@@ -111,7 +111,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | CMP001 | CWE-208 | js,py,go,php,rb,cs |
 | REDIR002 | CWE-601 | js |
 | XXE002 | CWE-611 | js |
-| XSS005 | CWE-79 | js,go,py,rb |
+| XSS005 | CWE-79 | js,go,py,rb,cs |
 | DESER002 | CWE-502 | js,py |
 | XSS006 | CWE-79 | py |
 | DESER003 | CWE-502 | rb |

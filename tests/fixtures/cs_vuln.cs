@@ -58,6 +58,14 @@ public class Vulnerable
         Response.Write("Hello, world!"); // safe: literal
         Response.Write(HttpUtility.HtmlEncode(name)); // safe: encoded
 
+        // --- Issue #848: XSS005 Html.Raw escaping bypass (C# / Razor) ---
+        var rawName = Html.Raw(name); // XSS005 (tainted)
+        var rawInterp = Html.Raw($"Hello {name}"); // XSS005 (interpolation)
+        var rawConcat = Html.Raw("Hello " + name); // XSS005 (concatenation)
+        var rawDirect = Html.Raw(Request.Query["bio"]); // XSS005 (direct source)
+        var rawLiteral = Html.Raw("<b>static</b>"); // safe: literal
+        var rawEncoded = Html.Raw(HttpUtility.HtmlEncode(name)); // safe: encoded
+
         var formatter = new BinaryFormatter();
         var obj = formatter.Deserialize(stream); // DESER004 (tainted)
         var data = File.ReadAllBytes("data.bin");

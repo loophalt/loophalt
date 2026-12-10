@@ -1,0 +1,3 @@
+@* Fixture: vulnerable Razor view (intentionally insecure — scanner must flag) *@
+@model string Name
+<h1>@Html.Raw(Model.Name)</h1>
