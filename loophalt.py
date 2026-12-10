@@ -319,6 +319,9 @@ CACHE_VERSION = 90
 # Type.GetMethod / GetProperty / GetField reflection dispatches on
 # user-controlled names are now reported and caches need rescanning.
 CACHE_VERSION = 91
+# v92: REDOS002 now checks C# files (issue #708), so previously silent
+# new Regex() calls built from user input are now reported.
+CACHE_VERSION = 92
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -4842,6 +4845,19 @@ def _sqli_rb(ctx):
 def _cs_interp_present(text):
     """True when text holds a live C# `$"..."` interpolation."""
     return re.search(r'\$@?"[^"]*\{(?!\{)', text) is not None
+
+
+def _cs_literal_only(text):
+    """True when text is only C# string/char literals joined by `+`.
+
+    Covers the plain, verbatim (@"..."), interpolated ($"...") and
+    combined ($@"..." / @$"...") spellings; callers check live
+    interpolation separately, since an interpolated literal is only
+    fixed when its holes are.
+    """
+    t = re.sub(r'(?:\$@|@\$|@|\$)?"(?:\\.|[^"\\])*"', '""', text)
+    t = re.sub(r"'(?:\\.|[^'\\])'", "''", t)
+    return not t.strip(' \t"+()')
 
 
 def _cs_efcore_placeholder_free(query: str) -> bool:
@@ -13137,7 +13153,7 @@ _REDOS_PY_FUNCS = r"\bre\.(compile|match|search|fullmatch|findall|sub)"
 
 
 def rule_REDOS002(ctx):
-    """new RegExp() constructed from user input (JS/TS); re.compile() etc. (Python); regexp.Compile/MustCompile (Go); preg_*() (PHP); Regexp.new/compile (Ruby)."""
+    """new RegExp() constructed from user input (JS/TS); re.compile() etc. (Python); regexp.Compile/MustCompile (Go); preg_*() (PHP); Regexp.new/compile (Ruby); new Regex() (C#)."""
     out = []
     if ctx.lang == "py":
         for i, line in enumerate(ctx.lines, 1):
@@ -13328,6 +13344,116 @@ def rule_REDOS002(ctx):
                 "Regexp.compile().",
                 taint=_taint_note(taint_var, taint_src,
                                  f"Regexp.{m.group(1)}()")))
+        return out
+    if ctx.lang == "cs":
+        # new Regex(...) built from user input (issue #708): mirror
+        # the Ruby branch — a literal pattern is clean, and
+        # Regex.Escape() is the safe idiom (the C# analogue of
+        # re.escape()). A match timeout (the TimeSpan third argument)
+        # or RegexOptions.NonBacktracking also silences the finding:
+        # both bound the backtracking the rule warns about.
+        for i, line in enumerate(ctx.lines, 1):
+            code = _code_line(line, "cs")
+            for args in call_args_all(
+                    code, r"\bnew\s+(?:[\w.]+\.)?Regex", lang="cs"):
+                parts = [p.strip()
+                         for p in _split_top_level_args(args)]
+                if not parts or not parts[0]:
+                    continue
+                rest = ", ".join(parts[1:])
+                # The only three-argument Regex constructor takes a
+                # TimeSpan match timeout, whatever it is spelled as.
+                if len(parts) >= 3 or "NonBacktracking" in rest \
+                        or "matchTimeout" in rest:
+                    continue  # timeout / non-backtracking: bounded
+                # Remove Regex.Escape(...) spans: what they wrap is
+                # escaped, so only the remainder can carry raw input
+                # ("^" + Regex.Escape(q) + "$" stays silent, while
+                # q + Regex.Escape(other) still fires).
+                f = parts[0]
+                while True:
+                    m_esc = re.search(r"\bRegex\s*\.\s*Escape\s*\(", f)
+                    if not m_esc:
+                        break
+                    # Balanced-paren scan by hand: _call_args_at
+                    # skips matches inside strings, but an escaped
+                    # interpolation hole ($"^{Regex.Escape(q)}$")
+                    # sits inside the string text and must still go.
+                    depth, esc_end, in_str = 0, None, None
+                    j = m_esc.end() - 1
+                    while j < len(f):
+                        ch = f[j]
+                        if in_str:
+                            if ch == "\\":
+                                j += 1
+                            elif ch == in_str:
+                                in_str = None
+                        elif ch in "\"'":
+                            in_str = ch
+                        elif ch == "(":
+                            depth += 1
+                        elif ch == ")":
+                            depth -= 1
+                            if depth == 0:
+                                esc_end = j + 1
+                                break
+                        j += 1
+                    if esc_end is None:
+                        break
+                    f = f[:m_esc.start()] + '""' + f[esc_end:]
+                # $"...{user}..." interpolation is dynamic even though
+                # the literal checks say otherwise; {{ }} are escaped
+                # braces, and an interpolation of a literal (what an
+                # escaped span leaves behind) is not.
+                interp = False
+                if re.search(r'(?:\$@|@\$|\$)"', f):
+                    body = f.replace("{{", "\x00").replace("}}", "\x01")
+                    interp = any(
+                        expr.strip().strip('"+() ')
+                        for expr in re.findall(r"\{([^{}]*)\}", body))
+                if not interp and _cs_literal_only(f):
+                    continue  # fixed literal pattern
+                taint_var, taint_src = ctx.flow(f, i)
+                # string.Format("^{0}$", q) / string.Concat("^", q)
+                # build the pattern from their non-literal arguments;
+                # a Format/Concat of literals alone stays silent.
+                fmt_dynamic = False
+                m_fmt = re.search(
+                    r"\b(?:string|String)\s*\.\s*(Format|Concat)"
+                    r"\s*\(", f)
+                if m_fmt:
+                    fmt_args, _fmt_end = _call_args_at(
+                        f, r"\b(?:string|String)\s*\.\s*"
+                        + m_fmt.group(1), m_fmt.start(), lang="cs")
+                    if fmt_args is not None:
+                        fmt_parts = [p.strip() for p in
+                                     _split_top_level_args(fmt_args)]
+                        if m_fmt.group(1) == "Format":
+                            fmt_parts = fmt_parts[1:]
+                        fmt_dynamic = any(
+                            not _cs_literal_only(p) for p in fmt_parts)
+                dynamic = (
+                    taint_var is not None or taint_src is not None
+                    or interp
+                    or fmt_dynamic
+                    or (re.search(r"\+\s*\"|\"\s*\+", f) is not None
+                        and not _cs_literal_only(f))
+                    or f in ctx.formatted_at(i)
+                )
+                if not dynamic:
+                    continue
+                out.append(ctx.hit(
+                    "REDOS002", "high", "RegExp built from user input", i,
+                    "Building a regular expression out of request data hands the "
+                    "attacker control of a program that runs against server-side "
+                    "strings: a crafted pattern can cause catastrophic backtracking "
+                    "(ReDoS) or match far more than intended.",
+                    "Validate the input against an allowlist, or escape it with "
+                    "Regex.Escape() before passing it to new Regex(); a "
+                    "TimeSpan match timeout or RegexOptions.NonBacktracking "
+                    "also bounds the backtracking.",
+                    taint=_taint_note(taint_var, taint_src, "new Regex()")))
+                break
         return out
     for i, line in enumerate(ctx.lines, 1):
         m = re.search(r"\bnew\s+RegExp\s*\(", line)
@@ -19496,7 +19622,7 @@ RULES = [
     ("CSRF002", ("rb",), rule_CSRF002),
     ("UPL001", ("js", "py", "php", "go", "rb", "cs"), rule_UPL001),
     ("REDOS001", ("js", "py", "go", "php", "rb", "rs"), rule_REDOS001),
-    ("REDOS002", ("js", "py", "go", "php", "rb"), rule_REDOS002),
+    ("REDOS002", ("js", "py", "go", "php", "rb", "cs"), rule_REDOS002),
     ("JWT002", ("js", "py", "php", "go", "rb", "rs", "cs"), rule_JWT002),
     ("TLS002", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_TLS002),
     ("CRY005", ("js", "py", "php", "go", "cs", "rs"), rule_CRY005),

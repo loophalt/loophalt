@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **REDOS002 ported to C# (fixes #708)** — `new Regex(...)` now
+  fires REDOS002 (high, CWE-1333) when the pattern is built from
+  user input: a direct `Request.Query[...]` use, a tainted
+  variable, `"^" + pattern + "$"` concatenation, `$"^{pattern}$"`
+  interpolation or `string.Format(...)`. A fixed literal (plain or
+  verbatim `@"..."`), a `Regex.Escape(...)`-wrapped value, a
+  `TimeSpan` match timeout and `RegexOptions.NonBacktracking`
+  stay silent, as do a sink named only in a comment or a string.
+  C# fixtures extended and covered by selftest; `scan --rules`
+  lists REDOS002 with `js,py,go,php,rb,cs`; `CACHE_VERSION` 92.
+
 - **DISP001 ported to C# (fixes #846)** — `Type.GetMethod(...)`
   now fires DISP001 (high, CWE-470) when the method name is user
   input: a tainted variable, a direct request source
