@@ -315,6 +315,10 @@ CACHE_VERSION = 89
 # FtpStream::connect(...) uses are now reported and caches need
 # rescanning.
 CACHE_VERSION = 90
+# v91: EVAL001 now checks Rust files (issue #914), so previously silent
+# rhai Engine eval / eval_expression / run / compile calls with a
+# dynamic script argument are now reported and caches need rescanning.
+CACHE_VERSION = 91
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -7440,8 +7444,204 @@ def rule_CRY004(ctx):
 # EVAL — dynamic code execution
 # ---------------------------------------------------------------------------
 
+# rhai engine variables: `let engine = Engine::new()` bindings, and
+# parameters / annotations typed `&rhai::Engine` / `Engine`.
+_RS_EVAL_GATE_RE = re.compile(r"\brhai\b")
+_RS_EVAL_ENGINE_PARAM_RE = re.compile(
+    r"([A-Za-z_]\w*)\s*:\s*&?(?:mut\s+)?(?:rhai\s*::\s*)?Engine\b")
+_RS_EVAL_ENGINE_NEW_RE = re.compile(
+    r"let\s+(?:mut\s+)?([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*[^;]*?"
+    r"(?:rhai\s*::\s*)?Engine\s*::\s*new\s*\(")
+_RS_EVAL_SINK_RE = re.compile(
+    r"([A-Za-z_]\w*)\s*\.\s*(eval_expression|eval|run|compile)"
+    r"\s*(?:::\s*<[^>]*>)?\s*\(")
+_RS_EVAL_CHAIN_RE = re.compile(
+    r"(?:rhai\s*::\s*)?Engine\s*::\s*new\s*\(\s*\)\s*\.\s*"
+    r"(eval_expression|eval|run|compile)\s*(?:::\s*<[^>]*>)?\s*\(")
+
+
+def _eval_rs(ctx):
+    """Rust rhai code injection (issue #914).
+
+    Sinks are `eval` / `eval_expression` / `run` / `compile` calls on
+    a rhai `Engine` — a variable bound from `Engine::new()`, a
+    parameter typed `&rhai::Engine` / `Engine`, or an inline
+    `Engine::new()` chain. The file must use rhai first, so an
+    unrelated `.run(` elsewhere never counts. The judgement mirrors
+    _xpath_rs: a literal (plain, raw, literal-only concatenation, or
+    a format! with no interpolation), or a variable holding one,
+    stays silent; a tainted variable, a format!-built script, a
+    +-concatenated one, a direct source, or any other non-literal
+    script argument fires — the script is code, so anything but a
+    fixed string is dynamic input.
+    """
+    out = []
+    rs_code = [_code_line(l, "rs") for l in ctx.lines]
+    if not any(_RS_EVAL_GATE_RE.search(l) for l in rs_code):
+        return out
+    engine_vars = set()
+    for cl in rs_code:
+        for m in _RS_EVAL_ENGINE_PARAM_RE.finditer(cl):
+            engine_vars.add(m.group(1))
+        for m in _RS_EVAL_ENGINE_NEW_RE.finditer(cl):
+            engine_vars.add(m.group(1))
+
+    def literal_expr(text, literal_vars):
+        """True if text is a fixed string: a literal, a literal-only
+        concatenation, a format! with no interpolation, or a variable
+        holding one."""
+        t = text.strip().rstrip(";").strip().lstrip("&").strip()
+        if t.startswith("*"):
+            t = t[1:].strip()
+        m_view = re.match(
+            r"^([A-Za-z_]\w*)\s*\.\s*(?:as_str|as_ref)\s*\(\s*\)$", t)
+        if m_view:
+            t = m_view.group(1)
+        if re.fullmatch(r"[A-Za-z_]\w*", t):
+            return t in literal_vars
+        if re.fullmatch(r"'(?:\\.|[^'\\])'", t):
+            return True
+        m_fmt = re.match(
+            r"format!\s*\(\s*r?(#*)\"((?:[^\"\\]|\\.)*)\"", t)
+        if m_fmt is not None and "{" not in m_fmt.group(2):
+            return True
+        fixed = re.sub(r"\.(?:to_string|to_owned)\s*\(\s*\)", "", t)
+        return ((is_string_literal(t) and is_single_string_literal(t))
+                or _RS_RAW_STR_RE.match(t) is not None
+                or _fixed_string_expression(fixed, "rs"))
+
+    def literal_vars_asof(lineno, sink_start):
+        """Vars holding a string literal at the sink.
+
+        Replays assignments in order: an assignment to a literal (or
+        to another literal var) marks the var literal, any other
+        assignment clears it. The sink line itself counts only up to
+        the sink, so a same-line assignment before the sink is
+        honoured.
+        """
+        literal_vars = set()
+        upto = rs_code[:lineno - 1] + [rs_code[lineno - 1][:sink_start]]
+        for code in upto:
+            for pat in ASSIGN_PATTERNS["rs"]:
+                m = _assign_match(code, pat, "rs")
+                if not m:
+                    continue
+                var, rhs = m.group(1), m.group(2)
+                if literal_expr(rhs, literal_vars):
+                    literal_vars.add(var)
+                else:
+                    literal_vars.discard(var)
+                break
+        return literal_vars
+
+    def judge(first, lineno, sink_start):
+        """(fires, taint_var, taint_src) for one script argument."""
+        bare = first.strip().lstrip("&").strip()
+        if bare.startswith("*"):
+            bare = bare[1:].strip()
+        # Parentheses around the whole expression (&(expr)) hide both
+        # the variable and the literal-only shape; unwrap them (depth
+        # counted on string-stripped text).
+        while bare.startswith("(") and bare.endswith(")"):
+            depth = 0
+            wraps = True
+            stripped = _strip_strings(bare)
+            for pos, ch in enumerate(stripped):
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0 and pos < len(stripped) - 1:
+                        wraps = False
+                        break
+            if not wraps or depth != 0:
+                break
+            bare = bare[1:-1].strip().lstrip("&").strip()
+        m_view = re.match(
+            r"^([A-Za-z_]\w*)\s*\.\s*(?:as_str|as_ref)\s*\(\s*\)$",
+            bare)
+        if m_view:
+            bare = m_view.group(1)
+        if literal_expr(bare, literal_vars_asof(lineno, sink_start)):
+            return False, None, None
+        taint_var, taint_src = ctx.flow(first, lineno)
+        # A direct format! counts only when it interpolates or takes
+        # tainted input; format!("...") with no {} is a fixed script.
+        fmt_direct = False
+        if "format!" in first:
+            m_fmt = re.search(
+                r'format!\s*\(\s*r?(#*)"((?:[^"\\]|\\.)*)"', first)
+            fmt_direct = (m_fmt is None
+                          or "{" in m_fmt.group(2)
+                          or taint_var is not None
+                          or taint_src is not None)
+        dynamic = (fmt_direct
+                   or re.search(
+                       r'"\s*\+\s*|\+\s*"|'
+                       r'\.(?:to_string|to_owned)\s*\(\s*\)\s*\+',
+                       first) is not None
+                   or bare in ctx.formatted_asof(lineno))
+        if dynamic or taint_var or taint_src:
+            return True, taint_var, taint_src
+        # Anything else that is not a literal is dynamic input: a bare
+        # variable, a function parameter, a method result — the script
+        # is code, so only a fixed string is safe (mirrors the generic
+        # EVAL001 rule, which fires on any identifier argument).
+        if re.search(r"[A-Za-z_]", bare) is not None:
+            return True, taint_var, taint_src
+        return False, None, None
+
+    hit_lines = set()
+    for i, code in enumerate(rs_code, 1):
+        if i in hit_lines:
+            continue
+        calls = []
+        for m in _RS_EVAL_SINK_RE.finditer(code):
+            if _in_string(code, m.start(), "rs"):
+                continue
+            recv, method = m.group(1), m.group(2)
+            if recv not in engine_vars:
+                continue
+            calls.append((m.start(), method,
+                          re.escape(recv) + r"\s*\.\s*" + method
+                          + r"(?:\s*::\s*<[^>]*>)?"))
+        for m in _RS_EVAL_CHAIN_RE.finditer(code):
+            if _in_string(code, m.start(), "rs"):
+                continue
+            calls.append((m.start(), m.group(1),
+                          r"(?:rhai\s*::\s*)?Engine\s*::\s*new\s*\(\s*\)"
+                          r"\s*\.\s*" + m.group(1)
+                          + r"(?:\s*::\s*<[^>]*>)?"))
+        for sink_start, method, pat in calls:
+            if i in hit_lines:
+                break
+            for args in _iter_call_args(ctx.lines, i, pat):
+                first = _first_arg(args).strip()
+                if not first:
+                    continue
+                fires, taint_var, taint_src = judge(first, i, sink_start)
+                if fires:
+                    out.append(ctx.hit(
+                        "EVAL001", "critical",
+                        f"{method}() with dynamic input", i,
+                        "A rhai Engine executes the script string as "
+                        "code with whatever functions the host "
+                        "registered — a user-controlled script is "
+                        "arbitrary code execution.",
+                        "Never pass dynamic input to a rhai Engine "
+                        "eval / run / compile call. Evaluate only "
+                        "fixed scripts, or parse and validate the "
+                        "input against an allowlist first.",
+                        taint=_taint_note(taint_var, taint_src, method)))
+                    hit_lines.add(i)
+                    break
+    return out
+
+
 def rule_EVAL001(ctx):
-    """eval() / exec() / compile() with dynamic input (exec/compile: Python only)."""
+    """eval() / exec() / compile() with dynamic input (exec/compile: Python only; Rust: rhai Engine eval/run/compile)."""
+    if ctx.lang == "rs":
+        return _eval_rs(ctx)
     out = []
     # eval() everywhere; exec()/compile() are Python builtins — in JS exec
     # means child_process (CMD001's territory) and PHP has no such builtins.
@@ -14097,6 +14297,8 @@ _RS_XPATH_FACTORY_VAR_RE = re.compile(
     r"\blet\s+(?:mut\s+)?([A-Za-z_]\w*)\s*(?::[^=;]+)?=\s*"
     r"(?:sxd_xpath\s*::\s*)?Factory\s*::\s*new\s*\(")
 _RS_XPATH_RAW_STR_RE = re.compile(r'r(#*)"(?:[^"]|"(?!#))*"#*\Z', re.S)
+# Shared Rust raw-string literal shape (also used by _eval_rs).
+_RS_RAW_STR_RE = _RS_XPATH_RAW_STR_RE
 
 
 def _xpath_rs(ctx):
@@ -18980,7 +19182,7 @@ RULES = [
     ("CRY007", ("js", "py", "cs", "php", "go", "rb", "rs"), rule_CRY007),
     ("CRY003", ("js", "py", "go", "php", "cs"), rule_CRY003),
     ("CRY004", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY004),
-    ("EVAL001", ("js", "py", "go", "php"), rule_EVAL001),
+    ("EVAL001", ("js", "py", "go", "php", "rs"), rule_EVAL001),
     ("EVAL002", ("js",), rule_EVAL002),
     ("EVAL003", ("php",), rule_EVAL003),
     ("EVAL004", ("rb",), rule_EVAL004),

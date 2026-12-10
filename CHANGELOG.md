@@ -6,6 +6,19 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **EVAL001 ported to Rust (fixes #914)** — rhai `Engine::eval` /
+  `eval_expression` / `run` / `compile` calls now fire EVAL001
+  (critical, CWE-95) when the script argument is dynamic — a function
+  parameter, a tainted variable, a `format!`-built script, a
+  `+`-concatenated script, a direct source, a multi-line call, or an
+  inline `Engine::new()` chain — while a literal script (plain or raw
+  string), a variable holding a literal, and a `format!` with no
+  interpolation stay silent, as do eval-shaped calls on a receiver
+  that is not a rhai Engine and sinks named only in a comment or a
+  string. Rust fixtures extended and covered by selftest;
+  `scan --rules` lists EVAL001 with `js,py,go,php,rs`;
+  `CACHE_VERSION` 91.
+
 - **CLEAR001 ported to Rust (fixes #840)** — `FtpStream::connect(...)`
   (the `ftp` / `suppaftp` crates, including fully-qualified
   `suppaftp::FtpStream::connect(...)`) now fires CLEAR001 (medium,

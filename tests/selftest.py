@@ -377,7 +377,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005", "TLS002", "CLEAR001", "XPATH001"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005", "TLS002", "CLEAR001", "XPATH001", "EVAL001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -455,6 +455,7 @@ PINNED_MATRIX = {
     ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("PLG001", "go"),
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
+    ("EVAL001", "rs"),
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
     ("EVAL006", "py"), ("EVAL007", "rb"), ("EVAL008", "js"), ("EVAL009", "php"), ("LIB001", "py"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
@@ -12519,12 +12520,13 @@ class TestCache(unittest.TestCase):
         (issue #903), and to 86 when CRY005 was ported to Rust
         (issue #835), and to 89 when ASSERT001 was ported to C#
         (issue #851), and to 90 when
-        CLEAR001 was ported to Rust (issue #840); the version-3
+        CLEAR001 was ported to Rust (issue #840), and to 91 when
+        EVAL001 was ported to Rust (issue #914); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 90,
-                         "CACHE_VERSION must be 90 after the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 91,
+                         "CACHE_VERSION must be 91 after the EVAL001 Rust port (issue #914) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
@@ -14614,6 +14616,130 @@ class TestCry005Rust(unittest.TestCase):
         self.assertEqual([f for f in findings if f["rule_id"] == "CRY005"],
                          [],
                          "CRY005 must stay silent on rs_clean.rs")
+
+
+class TestEval001Rust(unittest.TestCase):
+    """Issue #914: EVAL001 ported to Rust — rhai Engine eval /
+    eval_expression / run / compile on a dynamic script argument.
+    """
+
+    def _eval001_lines(self, src):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "script.rs")
+            with open(path, "w") as fh:
+                fh.write(src)
+            _, findings = scan(path)
+        return sorted(f["line"] for f in findings
+                      if f["rule_id"] == "EVAL001"), findings
+
+    def test_issue_example_flagged_literal_silent(self):
+        # The issue's verified example: the param-script call fires,
+        # the literal-script call stays silent.
+        src = (
+            "use rhai::Engine;\n"                                                # 1
+            "\n"                                                                   # 2
+            "fn run(engine: &rhai::Engine, code: String) { engine.eval::<i64>(&code).unwrap(); }\n"  # 3
+            "\n"                                                                   # 4
+            "fn safe(engine: &rhai::Engine) { engine.eval::<i64>(\"40 + 2\").unwrap(); }\n"  # 5
+        )
+        lines, findings = self._eval001_lines(src)
+        self.assertEqual(lines, [3])
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "EVAL001"}, {"critical"})
+
+    def test_all_four_methods_and_dynamic_shapes_flagged(self):
+        src = (
+            "use rhai::Engine;\n"                                                 # 1
+            "fn f(engine: &rhai::Engine, code: String) {\n"                       # 2
+            "    let _a = engine.eval::<i64>(&code).unwrap();\n"                  # 3
+            "    let _b = engine.run(&code).unwrap();\n"                          # 4
+            "    let _c = engine.compile(&code).unwrap();\n"                      # 5
+            "    let _d = engine.eval_expression::<i64>(&code).unwrap();\n"      # 6
+            "    let tainted = std::env::args().nth(1).unwrap();\n"              # 7
+            "    let _e = engine.eval::<String>(&tainted).unwrap();\n"            # 8
+            "    let _f = engine.eval::<i64>(&format!(\"1 + {}\", tainted)).unwrap();\n"  # 9
+            "    let script = format!(\"1 + {}\", tainted);\n"                    # 10
+            "    let _g = engine.eval::<i64>(&script).unwrap();\n"               # 11
+            "    let _h = engine.eval::<i64>(&(\"1 + \".to_string() + &tainted)).unwrap();\n"  # 12
+            "    let _i = engine.eval::<i64>(&std::env::args().nth(2).unwrap()).unwrap();\n"  # 13
+            "    let _j = engine.eval::<i64>(\n"                                 # 14
+            "        &code,\n"                                                    # 15
+            "    ).unwrap();\n"                                                   # 16
+            "    let _k = engine.eval::<i64>(&code.as_str()).unwrap();\n"        # 17
+            "    let _l = rhai::Engine::new().eval::<i64>(&code).unwrap();\n"    # 18
+            "    let _ = (_a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l);\n"  # 19
+            "}\n"                                                                 # 20
+            "fn owned() {\n"                                                     # 21
+            "    use rhai::Engine;\n"                                            # 22
+            "    let mut engine = Engine::new();\n"                              # 23
+            "    let code = std::env::args().nth(3).unwrap();\n"                 # 24
+            "    let _a = engine.eval::<i64>(&code).unwrap();\n"                 # 25
+            "}\n"                                                                 # 26
+        )
+        lines, _ = self._eval001_lines(src)
+        self.assertEqual(lines, [3, 4, 5, 6, 8, 9, 11, 12, 13, 14, 17, 18, 25])
+
+    def test_fixed_scripts_and_non_rhai_receivers_stay_clean(self):
+        src = (
+            "use rhai::Engine;\n"                                                 # 1
+            "fn f(engine: &rhai::Engine) {\n"                                     # 2
+            "    let _a = engine.eval::<i64>(\"40 + 2\").unwrap();\n"             # 3
+            "    let _b = engine.eval::<i64>(r#\"40 + 2\"#).unwrap();\n"          # 4
+            "    let fixed = \"40 + 2\";\n"                                       # 5
+            "    let _c = engine.eval::<i64>(&fixed).unwrap();\n"                # 6
+            "    let _d = engine.eval::<i64>(&format!(\"40 + 2\")).unwrap();\n"   # 7
+            "    let from_fmt = format!(\"40 + 2\");\n"                           # 8
+            "    let _e = engine.eval::<i64>(&from_fmt).unwrap();\n"             # 9
+            "    let _f = engine.run(\"40 + 2\").unwrap();\n"                     # 10
+            "    let _g = engine.compile(\"40 + 2\").unwrap();\n"                 # 11
+            "    let _h = engine.eval_expression::<i64>(\"40 + 2\").unwrap();\n"  # 12
+            "    let _ = (_a, _b, _c, _d, _e, _f, _g, _h);\n"                    # 13
+            "}\n"                                                                 # 14
+            "fn other(code: String) {\n"                                         # 15
+            "    let _a = some_engine.eval(&code);\n"                            # 16
+            "    let _b = runner.run(&code);\n"                                  # 17
+            "    // engine.eval(&code) in a comment is not code\n"               # 18
+            "    let _doc = \"call engine.eval(code) to run a script\";\n"       # 19
+            "    let _ = (_a, _b, _doc);\n"                                      # 20
+            "}\n"                                                                 # 21
+        )
+        lines, _ = self._eval001_lines(src)
+        self.assertEqual(lines, [])
+
+    def test_no_rhai_in_file_stays_clean(self):
+        src = (
+            "fn f(engine: &Engine, code: String) {\n"                             # 1
+            "    let _a = engine.eval(&code);\n"                                 # 2
+            "}\n"                                                                 # 3
+        )
+        lines, _ = self._eval001_lines(src)
+        self.assertEqual(lines, [])
+
+    def test_rs_eval001_fixture_lines(self):
+        """Issue #914: every EVAL001-marked line in rs_vuln.rs fires
+        EVAL001, and no other line in the fixture does.
+        """
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        hit_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "EVAL001"}
+        with open(os.path.join(FIX, "rs_vuln.rs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if re.search(r"//.*\bEVAL001\b", line)
+        }
+        self.assertEqual(
+            hit_lines, expected_lines,
+            "rs_vuln.rs: EVAL001 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - hit_lines)}, "
+            f"extra {sorted(hit_lines - expected_lines)}")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "EVAL001"}, {"critical"})
+        _code, findings = scan(os.path.join(FIX, "rs_clean.rs"))
+        self.assertEqual([f for f in findings if f["rule_id"] == "EVAL001"],
+                         [],
+                         "EVAL001 must stay silent on rs_clean.rs")
 
 
 class TestDbg001Ruby(unittest.TestCase):
