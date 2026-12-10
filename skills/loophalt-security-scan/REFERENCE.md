@@ -23,7 +23,7 @@ itself (`loophalt scan --rules`); regenerate after any rule change.
 Exit codes: `0` clean at the `--fail-on` threshold, `1` findings at or
 above it, `2` usage/environment errors (missing path, bad git ref).
 
-## Rules (124)
+## Rules (125)
 | Rule | CWE | Languages |
 | --- | --- | --- |
 | SEC001 | CWE-798 | js,py,go,php,cs,rs,rb,tf,yaml,docker |
@@ -68,6 +68,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | EVAL004 | CWE-95 | rb |
 | EVAL005 | CWE-95 | js |
 | EVAL006 | CWE-706 | py |
+| EVAL007 | CWE-706 | rb |
 | EVAL008 | CWE-706 | js |
 | LIB001 | CWE-829 | py |
 | EVAL009 | CWE-94 | php |
@@ -79,7 +80,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | DBG001 | CWE-489 | js,py,go,php,rb,cs |
 | ERR001 | CWE-209 | js,py,go,php,rb |
 | PROTO001 | CWE-1321 | js |
-| DESER001 | CWE-502 | js,py,php |
+| DESER001 | CWE-502 | js,py,php,cs |
 | NOSQL001 | CWE-943 | js,py,php,go,cs,rs |
 | XXE001 | CWE-611 | py,php,cs |
 | REDIR001 | CWE-601 | js,py,go,php,rb,cs |
@@ -91,7 +92,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | REDOS002 | CWE-1333 | js,py,go,php,rb |
 | JWT002 | CWE-347 | js,py,php,go,rb,rs,cs |
 | TLS002 | CWE-327 | js,py,go,php,rb,cs,rs |
-| CRY005 | CWE-327 | js,py,php,go,cs |
+| CRY005 | CWE-327 | js,py,php,go,cs,rs |
 | LOG001 | CWE-532 | js,py,go,php,rb,cs |
 | LOG002 | CWE-117 | js,py,go,php,rb,cs |
 | LDAP001 | CWE-90 | js,py,php,rb,cs,rs |
@@ -116,7 +117,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | DESER003 | CWE-502 | rb |
 | DESER004 | CWE-502 | cs |
 | MASS001 | CWE-915 | rb,py,go |
-| DISP001 | CWE-470 | rb,php,py,go |
+| DISP001 | CWE-470 | rb,php,py,go,cs |
 | SEC006 | CWE-798 | js,py,go,php,rb,cs,rs,tf,yaml,docker |
 | SEC007 | CWE-598 | py,js,rb |
 | PERM001 | CWE-732 | js,py,go,php,rb,rs,cs |
@@ -126,8 +127,8 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | DOS001 | CWE-400 | go |
 | PLG001 | CWE-829 | go |
 | EXC001 | CWE-703 | py,js,php,go,cs |
-| ASSERT001 | CWE-617 | py,php |
-| CLEAR001 | CWE-319 | js,py,go,php,rb,cs |
+| ASSERT001 | CWE-617 | py,php,cs |
+| CLEAR001 | CWE-319 | js,py,go,php,rb,cs,rs |
 | DOCK001 | CWE-250 | docker |
 | DOCK002 | CWE-829 | docker |
 | DOCK003 | CWE-798 | docker |

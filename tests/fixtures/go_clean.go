@@ -27,6 +27,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,6 +48,12 @@ func getUser(id string) {
 func handle(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("id") // tainted but safely parameterized
 	db.QueryRow("SELECT * FROM t WHERE id = $1", id)
+}
+
+// Issue #903: a scalar cast makes the value inert for SQLI003.
+func castQuery(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.Atoi(r.URL.Query().Get("id"))
+	db.Query("SELECT * FROM t WHERE id = " + strconv.Itoa(id)) // SQLI003-safe: Atoi/Itoa cast
 }
 
 func runIt() {

@@ -6,6 +6,83 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **DISP001 ported to C# (fixes #846)** — `Type.GetMethod(...)`
+  now fires DISP001 (high, CWE-470) when the method name is user
+  input: a tainted variable, a direct request source
+  (`type.GetMethod(Request.Query["method"])`), a concatenation, or an
+  interpolated `$"Run_{name}"` build. `GetMethod` turns a string into
+  a method call, so a user-controlled name hands the attacker every
+  public method on the type. `GetProperty(...)` / `GetField(...)`
+  with a tainted name also fire when the result is used for a set
+  (`.SetValue(...)`); a read (`GetValue`) stays silent. A literal
+  name stays silent, as does a name checked against an allowlist
+  before the sink — a `Contains` / `ContainsKey` / `TryGetValue` /
+  `Array.IndexOf` guard, an enclosing positive guard, an exit guard,
+  a `switch` with a literal case, or an equality check against a
+  literal. A sink inside the rejection branch, a guard after the
+  sink, a reassignment after the guard, an allowlist built from
+  request input, and `||` / `&&`-weakened guards still fire. C#
+  fixtures extended and covered by selftest; `scan --rules` lists
+  DISP001 with `rb,php,py,go,cs`; `CACHE_VERSION` 91.
+
+- **CLEAR001 ported to Rust (fixes #840)** — `FtpStream::connect(...)`
+  (the `ftp` / `suppaftp` crates, including fully-qualified
+  `suppaftp::FtpStream::connect(...)`) now fires CLEAR001 (medium,
+  CWE-319): plain FTP sends credentials and data in cleartext. The
+  explicit-TLS variant `FtpStream::connect_secure(...)` and an SFTP
+  session via `ssh2` stay silent. Rust fixtures extended and covered
+  by selftest; `scan --rules` lists CLEAR001 with
+  `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 90.
+
+- **ASSERT001 ported to C# (fixes #851)** — `Debug.Assert(...)` /
+  `Trace.Assert(...)` now fire ASSERT001 (medium, CWE-617) when the
+  condition guards user input, auth or permissions (`Request`,
+  `user`, `auth`, `token`, `permission`, `role`, `session` and
+  friends), mirroring the Python and PHP branches: `Debug.Assert`
+  is stripped from Release builds, so such a check silently
+  disappears in production. A `Debug.Assert` on a pure internal
+  invariant, a real `if`/`throw` check, and assert-shaped text in a
+  comment or a string stay silent. C# fixtures extended and covered
+  by selftest; `scan --rules` lists ASSERT001 with `py,php,cs`;
+
+- **CRY005 ported to Rust (fixes #835)** — a zero IV (an all-zero
+  array repeat such as `GenericArray::from_slice(&[0u8; 16])`,
+  `&[0; 16]` or `vec![0; 16]`) now fires CRY005 (medium, CWE-327)
+  when it reaches the IV argument of a `cbc::Encryptor` /
+  `Decryptor` construction — built in a `let` binding and passed
+  later, inline, or across lines — as does ECB mode via
+  `ecb::Encryptor` / `ecb::Decryptor` / `Ecb<...>`. The IV variable is
+  resolved at its use site, so an `iv` filled from `OsRng` in one
+  function does not hide a zero `iv` in another. A random IV
+  (`OsRng`-filled), a variable IV and GCM constructions stay silent.
+  Rust fixtures extended and covered by selftest; `scan --rules`
+  lists CRY005 with `js,py,php,go,cs,rs`; `CACHE_VERSION` 86.
+
+
+- **EVAL007 (fixes #367)** — new rule: Ruby `require` / `require_relative` / `load` with a user-controlled path now fire EVAL007 (critical, CWE-706) — a tainted variable (`plugin = params[:plugin]; require plugin`), a direct source (`require params[:plugin]`), or live `#{...}` interpolation of user input (`load "lib/#{params[:file]}.rb"`) — while literal paths (`require "json"`, `load "lib/tasks.rake"`) and interpolation of constants stay silent. Ruby fixtures extended and covered by selftest; 125 rules total.
+
+- **SQLI001–SQLI004 stop flagging scalar-cast values (fixes #903)** —
+  a value that passes through a scalar cast — PHP `(int)$_GET['id']` /
+  `intval(...)`, Python `int(...)`, Go `strconv.Atoi` / `strconv.Itoa`
+  and numeric conversions, JS `Number(...)` / `parseInt(...)` /
+  `parseFloat(...)` — no longer fires SQLI001–SQLI004 (high, CWE-89):
+  a numeric cast cannot carry SQL syntax, so the old HIGH finding on
+  the normal, recommended way of making an ID safe was a false
+  positive. The same code without the cast still fires, as does a cast
+  value mixed with raw input. One regression fixture per language
+  added and covered by selftest; `CACHE_VERSION` 85. (The BENCHMARK.md
+  staleness mentioned in the issue is a separate follow-up, not done
+  here.)
+- **DESER001 ported to C# (fixes #842)** — `JsonConvert.DeserializeObject`
+  / `PopulateObject` on dynamic data now fires DESER001 (high when the
+  payload is user-controlled, medium for dynamic data of unknown origin,
+  CWE-502) when the call runs under `TypeNameHandling.All` / `Auto` /
+  `Arrays` / `Objects` — via a settings variable, a later property
+  assignment, or an inline settings object. A plain call with default
+  settings, `TypeNameHandling.None`, a constant payload, and a sink named
+  only in a comment stay silent. C# fixtures extended and covered by
+  selftest; `scan --rules` lists DESER001 with `js,py,php,cs`;
+  `CACHE_VERSION` 83.
 - **HDR002 ported to PHP (fixes #853)** — `header("Strict-Transport-Security: max-age=60")`,
   `header("Content-Security-Policy: default-src 'self' 'unsafe-inline'")` and
   `header("X-Frame-Options: ALLOWALL")` now fire HDR002 (medium, CWE-693).
@@ -100,6 +177,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   a non-sensitive query parameter and a POST-body credential stay
   silent. Ruby fixtures extended and covered by selftest;
   `scan --rules` lists SEC007 with `py,js,rb`; `CACHE_VERSION` 73.
+
+- **DESER004 covers every unsafe .NET deserializer (fixes #505)** —
+  `LosFormatter` / `SoapFormatter` `.Deserialize(...)` and
+  `NetDataContractSerializer.ReadObject(...)` now fire DESER004
+  (high, CWE-502) alongside `BinaryFormatter`, with the finding
+  naming the deserializer used; a constant payload stays silent and
+  dynamic data of unknown origin is medium. `Request.InputStream`
+  and the classic ASP.NET `Request["..."]` indexer count as C#
+  taint sources so those shapes report high. C# fixtures extended
+  and covered by selftest; `CACHE_VERSION` 84.
 
 - **DISP001 ported to Go (fixes #716)** — reflect `MethodByName(...)`
   now fires DISP001 (high, CWE-470) when the method name is user input:
@@ -880,6 +967,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   (`os.system(\n "ls")`) or clean multi-line assignment stays
   silent. Covered by `TestIssue574MultilineSinkCalls` in selftest;
   `CACHE_VERSION` 88.
+- **README: HDR001 PHP branch is not entrypoint-gated (fixes #904)** —
+  the HDR001 rule-table row listed PHP in the same parenthetical as
+  the entrypoint-gated languages, so a reader could transfer the
+  app-entrypoint gate to PHP and read a single-file PHP finding as a
+  false positive. The row now mirrors CSRF001's wording
+  ("entrypoint files only except PHP") and spells out that PHP fires
+  on any request-handling file, with no entrypoint gate.
+  Documentation only; no rule behaviour changes, so no
+  `CACHE_VERSION` bump.
 
 - **CMD003 stays silent on literal-assigned command variables (fixes #391)** — `exec.Command("sh", "-c", cmd)` fired whenever the last argument was a variable, even when that variable only ever held a string literal (`cmd := "ls"`), while the Python half (`x = "safe"; os.system(x)`) was already silent via the `shlex.quote()` helper (issue #385). The Go rule now resolves a same-file, single-assignment string literal for the trailing variable and treats it as a fixed command; a later reassignment to a source (`cmd = os.Args[1]`) or an augmented assignment (`cmd += os.Args[1]`) still fires, and the Python shell-safe check now treats a later augmented assignment the same way. Py/Go fixtures extended and covered by selftest; `CACHE_VERSION` is 67 in the merged tree so caches written before this fix are rescanned.
 

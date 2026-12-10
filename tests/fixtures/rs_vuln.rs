@@ -247,7 +247,7 @@ fn connect_unverified() {
 fn fixed_iv_cbc(key: &GenericArray<u8, U16>) {
     let _e1 = cbc::Encryptor::new(key, GenericArray::from_slice(b"1234567890123456")); // CRY004
     let _e2 = cbc::Decryptor::new(key, b"1234567890123456".into()); // CRY004
-    let _e3 = Encryptor::new(key, [0u8; 16].into()); // CRY004
+    let _e3 = Encryptor::new(key, [0u8; 16].into()); // CRY004, CRY005
     let _e4 = cbc::Encryptor::new_from_slices(key, b"1234567890123456"); // CRY004
     let _e5 = Encryptor::new(key, [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8].into()); // CRY004
 }
@@ -326,6 +326,17 @@ fn cors_credentials_wildcard() {
         .allow_credentials(true); // CORS002
 }
 
+// CLEAR001 (issue #840): cleartext FTP via the ftp / suppaftp crates.
+fn cleartext_ftp() {
+    let mut ftp = FtpStream::connect("ftp.example.com:21").unwrap(); // CLEAR001
+    ftp.login("user", "secret").unwrap();
+}
+
+fn cleartext_ftp_qualified() {
+    let mut ftp = suppaftp::FtpStream::connect("ftp.example.com:21").unwrap(); // CLEAR001
+    let _ = ftp;
+}
+
 // XPath injection via sxd-xpath (issue #837): expressions built from
 // user input reach evaluate_xpath / Factory builds.
 fn xpath_user_lookup(doc: &sxd_document::dom::Document, user: &str) {
@@ -340,4 +351,24 @@ fn xpath_user_lookup(doc: &sxd_document::dom::Document, user: &str) {
     built.push_str(user);
     let _v4 = sxd_xpath::evaluate_xpath(doc, &built).unwrap(); // XPATH001 (push_str build)
     let _ = (_v, _v2, _v3, _e, _v4);
+}
+
+// Issue #835: a zero IV into cbc::Encryptor / Decryptor — built in a
+// `let` binding and passed later, inline, via vec! / a slice, or
+// across lines — and ECB mode via the ecb crate.
+fn zero_iv_and_ecb(key: &GenericArray<u8, U16>) {
+    let iv = GenericArray::from_slice(&[0u8; 16]);
+    let _c1 = Encryptor::<Aes256>::new(&key.into(), iv); // CRY005
+    let _c2 = cbc::Encryptor::new(&key.into(), GenericArray::from_slice(&[0u8; 16])); // CRY004, CRY005
+    let zero = vec![0; 16];
+    let _c3 = cbc::Decryptor::new(&key.into(), zero.as_slice()); // CRY005
+    let slice_iv: &[u8] = &[0; 16];
+    let _c4 = cbc::Encryptor::new_from_slices(&key[..], slice_iv); // CRY005
+    let _c5 = cbc::Encryptor::<Aes256>::new( // CRY005
+        &key.into(),
+        iv,
+    );
+    let _c6 = ecb::Encryptor::<Aes256>::new(&key.into()); // CRY005
+    let _c7 = Ecb::<Aes256, U16>::new(&key.into()); // CRY005
+    let _ = (_c1, _c2, _c3, _c4, _c5, _c6, _c7);
 }

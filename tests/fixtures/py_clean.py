@@ -46,6 +46,12 @@ def get_order(oid):
     cursor.execute("SELECT * FROM orders WHERE id = %s", (oid,))
 
 
+# Issue #903: a scalar cast makes the value inert for SQLI002.
+def get_item_cast(request):
+    n = int(request.args.get('n'))
+    cursor.execute("SELECT * FROM t WHERE id = " + str(n))  # SQLI002-safe: int() cast
+
+
 @app.route('/run')
 def run():
     subprocess.run(["/usr/bin/ping", "-c1", "example.com"], shell=False)

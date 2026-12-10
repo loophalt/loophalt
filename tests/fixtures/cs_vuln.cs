@@ -15,6 +15,7 @@ using System.Text;
 using System.Web;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using Newtonsoft.Json;
 
 public class Vulnerable
 {
@@ -61,6 +62,24 @@ public class Vulnerable
         var obj = formatter.Deserialize(stream); // DESER004 (tainted)
         var data = File.ReadAllBytes("data.bin");
         var obj2 = formatter.Deserialize(new MemoryStream(data)); // DESER004 (dynamic data, medium)
+        // Issue #505: the other unsafe .NET deserializers
+        var obj3 = new NetDataContractSerializer().ReadObject(Request.InputStream); // DESER004 (tainted)
+        var obj4 = new LosFormatter().Deserialize(Request["viewstate"]); // DESER004 (tainted)
+        var soap = new SoapFormatter();
+        var obj5 = soap.Deserialize(stream); // DESER004 (tainted)
+        var obj6 = new LosFormatter().Deserialize("aGVsbG8="); // safe: constant payload
+
+        // Issue #842: Json.NET with TypeNameHandling.All
+        var userJson = Request.Query["json"]; // tainted
+        var settings = new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.All };
+        var deserObj = JsonConvert.DeserializeObject<object>(userJson, settings); // DESER001
+        JsonConvert.DeserializeObject<object>(Request.Query["payload"], settings); // DESER001
+        var payload = File.ReadAllText("data.json");
+        var deserObj3 = JsonConvert.DeserializeObject<object>(payload, settings); // DESER001
+        var deserModel = new User();
+        JsonConvert.PopulateObject(userJson, deserModel, settings); // DESER001
+        var deserObj4 = JsonConvert.DeserializeObject<object>( // DESER001
+            userJson, settings);
 
         var handler = new HttpClientHandler();
         handler.ServerCertificateCustomValidationCallback = (sender, cert, chain, errors) => true; // TLS005
@@ -328,7 +347,7 @@ public bool CheckToken(string providedToken, string storedToken, string apiKey, 
     if (apiKey.Equals(storedKey)) { return true; } // CMP001
     if (string.Equals(providedToken, storedToken)) { return true; } // CMP001
     return false;
-
+}
 // --- Issue #839: PERM001 Everyone granted FullControl via ACL ---
 public void GrantEveryone(string path)
 {
@@ -338,4 +357,30 @@ public void GrantEveryone(string path)
     var security = new FileSecurity();
     security.AddAccessRule(rule);
     File.SetAccessControl(path, security);
+// --- Issue #851: ASSERT001 Debug.Assert / Trace.Assert as runtime validation ---
+public void Transfer(Account account, decimal amount, HttpRequest Request, string currentUser, string token)
+{
+    Debug.Assert(account.Owner == currentUser); // ASSERT001
+    Debug.Assert(Request.Query["role"] == "admin"); // ASSERT001
+    Debug.Assert(token == "expected"); // ASSERT001
+    Trace.Assert(User.Identity.IsAuthenticated); // ASSERT001
+    Debug.Assert(Request.Form["amount"] == amount.ToString()); // ASSERT001
 }
+
+// --- Issue #846: DISP001 dynamic dispatch via reflection (C#) ---
+public object DispatchMethod(HttpRequest Request, object target, object obj, Type type, object value)
+{
+    var methodName = Request.Query["method"]; // tainted
+    var m = target.GetType().GetMethod(methodName); // DISP001
+    var result = m.Invoke(target, null);
+    var direct = type.GetMethod(Request.Query["method"]).Invoke(obj, null); // DISP001 (direct source)
+    var concat = target.GetType().GetMethod("Do" + methodName).Invoke(target, null); // DISP001 (concatenation)
+    var interp = target.GetType().GetMethod($"Run_{methodName}"); // DISP001 (interpolation)
+    var multi = target.GetType().GetMethod( // DISP001 (multi-line call)
+        methodName).Invoke(target, null);
+    var propName = Request.Query["prop"]; // tainted
+    target.GetType().GetProperty(propName).SetValue(target, value); // DISP001 (property set)
+    var fieldName = Request.Query["field"]; // tainted
+    var field = target.GetType().GetField(fieldName); // DISP001 (field set)
+    field.SetValue(target, value);
+    return result;}

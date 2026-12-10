@@ -79,6 +79,10 @@ $uid = (int) $_GET['id'];
 $users->find(['_id' => $uid]);
 $users->updateOne(['age' => (int) $_POST['age']], ['$set' => ['seen' => true]]);
 
+// Issue #903: scalar-cast values are inert for SQLI004 (must stay silent).
+$castId = (int) $_GET['id'];
+mysqli_query($conn, "SELECT * FROM users WHERE id = $castId"); // SQLI004-safe: (int) cast
+
 
 // --- Issue #263: escapeshellarg() sanitises shell arguments (must stay silent) ---
 $imgCmd = "convert " . escapeshellarg($_GET["file"]) . " out.png";
