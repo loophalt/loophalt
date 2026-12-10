@@ -5677,6 +5677,36 @@ class TestFixtures(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_deser001_torch_joblib_numpy(self):
+        """DESER001 (Python, issue #479): torch.load / joblib.load on a
+        non-constant argument and numpy.load / np.load with
+        allow_pickle=True fire at high (with a taint note on
+        user-controlled input); literal paths, allow_pickle=False,
+        a missing allow_pickle, and torch.jit.load stay silent."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        all_findings = loophalt.scan_file(
+            os.path.join(FIX, "deser_torch.py"))
+        self.assertEqual(len(all_findings), 6,
+                         "deser_torch.py: exactly six findings expected")
+        findings = [f for f in all_findings
+                    if f.rule_id == "DESER001"]
+        self.assertEqual(len(findings), 6,
+                         "deser_torch.py: all findings should be DESER001")
+        by_line = {f.line: f for f in findings}
+        self.assertEqual(sorted(by_line), [13, 14, 15, 16, 17, 20],
+                         "deser_torch.py: only the six pickle-backed "
+                         "loads should fire")
+        for ln in (13, 14, 15, 16, 17, 20):
+            self.assertEqual(by_line[ln].severity, "high",
+                             f"line {ln}: pickle-backed load should be high")
+            self.assertTrue(by_line[ln].taint,
+                            f"line {ln}: finding should carry a taint note")
+        self.assertIn("sys.argv", by_line[13].taint,
+                      "line 13: taint note should name the sys.argv source")
+        self.assertIn("path", by_line[20].taint,
+                      "line 20: taint note should name the path variable")
+
     def test_issue102_koa_fastify_flows(self):
         """Issue #102: each new Koa/Fastify source must independently
         reach a taint-aware sink — rule IDs alone would pass even if a
@@ -12136,12 +12166,12 @@ class TestCache(unittest.TestCase):
         PERM001 was ported to C# (issue #839), and to 79 when
         SES001 was added for PHP session fixation (issue #720), and to
         80 when XSS005 was ported to Ruby (issue #847), and to 81 when
-        HDR002 was ported to PHP (issue #853), and to 82 when CRY007 was ported to Ruby (issue #712); the version-3
+        HDR002 was ported to PHP (issue #853), and to 82 when CRY007 was ported to Ruby (issue #712), and to 83 when DESER001 was extended to torch.load / joblib.load / numpy.load with allow_pickle=True (issue #479); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 82,
-                         "CACHE_VERSION must be 82 after the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 83,
+                         "CACHE_VERSION must be 83 after the DESER001 torch/joblib/numpy extension (issue #479) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "                         "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
                          "(issue #839) landed on top of the XPATH001 Rust port "
