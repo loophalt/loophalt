@@ -25,6 +25,12 @@ app.get('/search', requireAuth, (req, res) => {
   });
 });
 
+// --- Issue #903: scalar-cast values are inert for SQLI001 (must stay silent) ---
+app.get('/item-cast', (req, res) => {
+  const id = Number(req.query.n);
+  db.query("SELECT * FROM t WHERE id = " + id); // SQLI001-safe: Number() cast
+});
+
 app.get('/admin/users', requireAuth, (req, res) => {
   res.json([]);
 });

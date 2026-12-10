@@ -35,6 +35,14 @@ eval(expr) # EVAL004 critical
 eval("1+1") # safe: literal
 instance_eval(params[:code]) # EVAL004
 
+plugin = params[:plugin]
+require plugin # EVAL007 (tainted var)
+require params[:plugin] # EVAL007 (direct source)
+load "lib/#{params[:file]}.rb" # EVAL007 (interpolation)
+require_relative "plugins/#{params[:name]}" # EVAL007 (interpolation)
+require("plugins/#{params[:mod]}") # EVAL007 (parenthesised)
+Kernel.require params[:plugin] # EVAL007 (Kernel. prefix)
+
 obj = Marshal.load(params[:data]) # DESER003 (tainted)
 stored = File.read('data.bin')
 obj2 = Marshal.load(stored) # DESER003 (dynamic data, medium)

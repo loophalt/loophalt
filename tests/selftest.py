@@ -368,16 +368,16 @@ EXPECTED = {
     "v2_vuln.php": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
                     "CMP001", "RAND004", "HDR001"},
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005", "HDR002"},
-    "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
+    "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "EVAL007", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
                      "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "CRY007", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001", "XSS005"},    "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001", "ASSERT001", "DISP001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "TLS002", "XPATH001"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005", "TLS002", "CLEAR001", "XPATH001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -423,9 +423,9 @@ PINNED_MATRIX = {
     ("SEC003", "docker"), ("SEC004", "tf"), ("SEC004", "yaml"), ("SEC004", "docker"),
     ("SEC005", "tf"), ("SEC005", "yaml"), ("SEC005", "docker"), ("SEC006", "tf"),
     ("SEC006", "yaml"), ("SEC006", "docker"),
-    ("ASSERT001", "php"), ("ASSERT001", "py"), ("AUTH001", "cs"), ("AUTH001", "go"), ("AUTH001", "js"), ("AUTH001", "php"), ("AUTH001", "py"), ("AUTH001", "rb"), ("AUTH001", "rs"),
+    ("ASSERT001", "php"), ("ASSERT001", "py"), ("ASSERT001", "cs"), ("AUTH001", "cs"), ("AUTH001", "go"), ("AUTH001", "js"), ("AUTH001", "php"), ("AUTH001", "py"), ("AUTH001", "rb"), ("AUTH001", "rs"),
     ("BIND001", "cs"), ("BIND001", "rb"), ("BIND001", "rs"), ("CLEAR001", "go"), ("CLEAR001", "js"), ("CLEAR001", "php"),
-    ("CLEAR001", "py"), ("CLEAR001", "rb"), ("CLEAR001", "cs"), ("CMD001", "js"), ("CMD002", "py"),
+    ("CLEAR001", "py"), ("CLEAR001", "rb"), ("CLEAR001", "cs"), ("CLEAR001", "rs"), ("CMD001", "js"), ("CMD002", "py"),
     ("CMD003", "go"), ("CMD004", "php"), ("CMD005", "rb"), ("CMD006", "cs"),
     ("CMD007", "rs"), ("CMD008", "rb"), ("CMP001", "go"), ("CMP001", "js"), ("CMP001", "php"),
     ("CMP001", "py"), ("CMP001", "rb"), ("CMP001", "cs"), ("COOKIE001", "js"), ("COOKIE001", "php"), ("COOKIE001", "py"), ("COOKIE001", "rb"), ("COOKIE001", "rs"),
@@ -444,18 +444,19 @@ PINNED_MATRIX = {
     ("CRY004", "cs"), ("CRY004", "js"), ("CRY004", "php"), ("CRY004", "py"), ("CRY004", "rb"),
     ("CRY004", "rs"),
     ("CRY005", "cs"), ("CRY005", "go"),
-    ("CRY005", "js"), ("CRY005", "php"), ("CRY005", "py"), ("CRY006", "cs"),
+    ("CRY005", "js"), ("CRY005", "php"), ("CRY005", "py"), ("CRY005", "rs"),
+    ("CRY006", "cs"),
     ("CRY006", "go"), ("CRY006", "js"), ("CRY006", "php"), ("CRY006", "py"),
     ("CRY006", "rb"), ("CRY006", "rs"), ("CRY007", "cs"), ("CRY007", "go"), ("CRY007", "js"),
     ("CRY007", "php"), ("CRY007", "py"), ("CRY007", "rb"), ("CRY007", "rs"), ("CSRF001", "go"), ("CSRF001", "js"),
-    ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"),
+    ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"), ("DESER001", "cs"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
-    ("DISP001", "go"), ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
+    ("DISP001", "cs"), ("DISP001", "go"), ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
     ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("PLG001", "go"),
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
-    ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("LIB001", "py"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
+    ("EVAL006", "py"), ("EVAL007", "rb"), ("EVAL008", "js"), ("EVAL009", "php"), ("LIB001", "py"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
     ("HDR001", "cs"), ("HDR001", "rs"),
     ("HDR002", "go"), ("HDR002", "js"), ("HDR002", "py"), ("HDR002", "php"), ("JWT001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
@@ -1029,6 +1030,54 @@ class TestFixtures(unittest.TestCase):
         self.assertEqual({f["severity"] for f in findings
                           if f["rule_id"] == "TLS002"}, {"medium"})
 
+    def test_clear001_rust(self):
+        """CLEAR001 (issue #840): Rust plain-FTP `FtpStream::connect`
+        fires — the issue's snippet, and the fully-qualified
+        `suppaftp::FtpStream::connect` — while the explicit-TLS
+        `connect_secure` (FTPS) and an SFTP session via ssh2 with a
+        verified host key stay silent. The url here is a fixed
+        literal, so SSRF001 stays silent on every line too."""
+        code = (
+            "use suppaftp::FtpStream;\n"                                # 1
+            "fn main() {\n"                                             # 2
+            "    let mut ftp = FtpStream::connect(\"ftp.example.com:21\").unwrap();\n"  # 3 CLEAR001
+            "    ftp.login(\"user\", \"secret\").unwrap();\n"              # 4
+            "    let mut ftp2 = suppaftp::FtpStream::connect(\"ftp.example.com:21\").unwrap();\n"  # 5 CLEAR001
+            "    let mut ftps = FtpStream::connect_secure(\"ftp.example.com:21\").unwrap();\n"  # 6 silent (FTPS)
+            "    ftps.login(\"user\", \"secret\").unwrap();\n"             # 7
+            "    let tcp = std::net::TcpStream::connect(\"example.com:22\").unwrap();\n"  # 8
+            "    let mut sess = ssh2::Session::new().unwrap();\n"      # 9 silent (SFTP)
+            "    sess.handshake(&tcp).unwrap();\n"                      # 10
+            "    let mut known_hosts = sess.knownhosts().unwrap();\n"   # 11
+            "    known_hosts.read_file(\"known_hosts\").unwrap();\n"     # 12
+            "    let (key, _) = sess.host_key().unwrap();\n"            # 13
+            "    known_hosts.check(\"example.com\", key).unwrap();\n"     # 14
+            "    let _ = (ftp2, ftps, sess);\n"                         # 15
+            "}\n"                                                       # 16
+        )
+        findings = self._scan_source(code, ".rs")
+        by_rule = {}
+        for f in findings:
+            by_rule.setdefault(f["rule_id"], []).append(f["line"])
+        self.assertEqual(sorted(by_rule.get("CLEAR001", [])), [3, 5])
+        flagged = {line for lines in by_rule.values() for line in lines}
+        self.assertFalse(flagged & {1, 2, 4, 6, 7, 8, 9, 10, 11, 12, 13,
+                                    14, 15, 16},
+                         f"clean lines flagged: {by_rule}")
+        # Fixture lines marked CLEAR001 must fire on their own line.
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        hits = {f["line"] for f in findings if f["rule_id"] == "CLEAR001"}
+        with open(os.path.join(FIX, "rs_vuln.rs"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if line.rstrip().endswith("// CLEAR001")
+        }
+        self.assertTrue(expected_lines.issubset(hits),
+                        f"CLEAR001 missing from fixture lines {sorted(expected_lines - hits)}")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "CLEAR001"}, {"medium"})
+
     def test_ruby_path001(self):
         """PATH001 (issue #206): Ruby file sinks fire on a tainted path
         (variable, direct source, interpolation, concat, command-style
@@ -1480,8 +1529,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 124, "SARIF should list all 124 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 124,
+        self.assertEqual(len(rules), 125, "SARIF should list all 125 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 125,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -1784,7 +1833,7 @@ class TestFixtures(unittest.TestCase):
         validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 124 rules with full        descriptions and help links (issue #7), and the empty document
+        """A clean scan (0 results) still lists all 125 rules with full        descriptions and help links (issue #7), and the empty document
         validates — zero results is a valid SARIF document, not a
         defect (Sourcery follow-up to PRs #65/#67)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
@@ -1792,7 +1841,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 124)
+        self.assertEqual(len(rules), 125)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -2201,7 +2250,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("124 rules total", proc.stdout)
+        self.assertIn("125 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2542,8 +2591,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 124,
-                         "--rules should list 124 rule IDs")
+        self.assertEqual(len(ids), 125,
+                         "--rules should list 125 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -4253,6 +4302,114 @@ class TestFixtures(unittest.TestCase):
                     want, hit_line,
                     "ZIP001 hit the wrong line "
                     f"(want {want!r} on {hit_line!r}):\n{source}")
+
+    def test_csharp_deser001_fixture_lines(self):
+        """Issue #842: every DESER001-marked line in cs_vuln.cs fires
+        DESER001, and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "cs_vuln.cs"))
+        deser_lines = {f["line"] for f in findings
+                       if f["rule_id"] == "DESER001"}
+        with open(os.path.join(FIX, "cs_vuln.cs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// DESER001" in line
+        }
+        self.assertEqual(
+            deser_lines, expected_lines,
+            "DESER001 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - deser_lines)}, "
+            f"extra {sorted(deser_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "DESER001"}, {"high", "medium"})
+
+    def test_deser001_cs(self):
+        """DESER001 (C#): JsonConvert calls fire only when the call runs
+        under dangerous settings — a tracked settings variable, an
+        inline settings object, or a later property assignment.
+        Default settings, None, a constant payload and a sink named
+        only in a comment stay silent (issue #842)."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "using Newtonsoft.Json;\n"                                  # 1
+            "var userJson = Request.Query[\"json\"];\n"                  # 2
+            "var settings = new JsonSerializerSettings "                # 3
+            "{ TypeNameHandling = TypeNameHandling.All };\n"
+            "var a = JsonConvert.DeserializeObject<object>(userJson, settings);\n"  # 4
+            "var b = JsonConvert.DeserializeObject<object>(\n"          # 5
+            "    Request.Query[\"p\"], settings);\n"                     # 6
+            "var c = JsonConvert.DeserializeObject<object>(\n"          # 7
+            "    \"{\\\"x\\\": 1}\", settings);\n"                       # 8
+            "var d = JsonConvert.DeserializeObject<object>(userJson);\n"  # 9
+            "// JsonConvert.DeserializeObject<object>(userJson, settings);\n"  # 10
+            "var auto = new JsonSerializerSettings "                    # 11
+            "{ TypeNameHandling = TypeNameHandling.Auto };\n"
+            "var e = JsonConvert.DeserializeObject<object>(userJson, auto);\n"  # 12
+            "var none = new JsonSerializerSettings "                    # 13
+            "{ TypeNameHandling = TypeNameHandling.None };\n"
+            "var f = JsonConvert.DeserializeObject<object>(userJson, none);\n"  # 14
+            "var g = JsonConvert.DeserializeObject<object>(userJson,\n"  # 15
+            "    new JsonSerializerSettings\n"                         # 16
+            "    { TypeNameHandling = TypeNameHandling.Arrays });\n"   # 17
+            "var late = new JsonSerializerSettings();\n"               # 18
+            "late.TypeNameHandling = TypeNameHandling.Objects;\n"      # 19
+            "var h = JsonConvert.DeserializeObject<object>(userJson, late);\n"  # 20
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "DESER001"]
+            by_line = {f.line: f for f in findings}
+            # Lines 4 (tainted, high), 5 (multi-line, high),
+            # 12 (Auto setting, high), 15 (inline Arrays settings,
+            # high) and 20 (late Objects assignment, high) fire.
+            # Lines 7-8 (constant payload), 9 (no settings argument —
+            # default settings), 10 (comment) and 14 (None settings)
+            # stay silent.
+            self.assertEqual(sorted(by_line), [4, 5, 12, 15, 20],
+                             "DESER001 C# lines mismatch: "
+                             f"{sorted(by_line)}")
+            for ln in (4, 5, 12, 15, 20):
+                self.assertEqual(by_line[ln].severity, "high",
+                                 f"line {ln}: tainted DeserializeObject "
+                                 "should be high")
+            self.assertTrue(by_line[4].taint,
+                            "line 4: finding should carry a taint note")
+        finally:
+            os.unlink(path)
+
+    def test_deser001_cs_default_settings_silent(self):
+        """DESER001 (C#): with no dangerous TypeNameHandling in the
+        file, plain JsonConvert calls stay silent — including a
+        TypeNameHandling.None settings object (issue #842)."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "using Newtonsoft.Json;\n"
+            "var userJson = Request.Query[\"json\"];\n"
+            "var a = JsonConvert.DeserializeObject<User>(userJson);\n"
+            "var none = new JsonSerializerSettings "
+            "{ TypeNameHandling = TypeNameHandling.None };\n"
+            "var b = JsonConvert.DeserializeObject<object>(userJson, none);\n"
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "DESER001"]
+            self.assertEqual(findings, [],
+                             "DESER001 must stay silent without a "
+                             "dangerous TypeNameHandling setting")
+        finally:
+            os.unlink(path)
 
     def test_csharp_zip001_fixture_lines(self):
         """Issue #474: every ZIP001-marked line in cs_vuln.cs fires
@@ -7827,6 +7984,127 @@ class TestFixtures(unittest.TestCase):
             {f["severity"] for f in findings
              if f["rule_id"] == "MASS001"}, {"high"})
 
+    def test_eval007_ruby_require_load(self):
+        """EVAL007 (issue #367): Ruby require / require_relative / load
+        with a user-controlled path fires; literal paths, constant
+        interpolation and a literal variable stay silent, as do a sink
+        named inside a string or a comment."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "plugin = params[:plugin]\n"                        # 1
+            "require plugin\n"                                  # 2 EVAL007
+            "require params[:plugin]\n"                          # 3 EVAL007
+            "load \"lib/#{params[:file]}.rb\"\n"               # 4 EVAL007
+            "require_relative \"plugins/#{params[:name]}\"\n"  # 5 EVAL007
+            "require(\"plugins/#{params[:mod]}\")\n"           # 6 EVAL007
+            "Kernel.require params[:plugin]\n"                   # 7 EVAL007
+            "require \"json\"\n"                               # 8 silent
+            "load \"lib/tasks.rake\"\n"                        # 9 silent
+            "require_relative \"lib/helper\"\n"                # 10 silent
+            "PLUGIN = \"json\"\n"                              # 11
+            "require \"plugins/#{PLUGIN}.rb\"\n"               # 12 silent
+            "clean = \"json\"\n"                               # 13
+            "require clean\n"                                   # 14 silent
+            "s = \"require plugin\"\n"                         # 15 silent
+            "# require plugin\n"                                # 16 silent
+            "require 'json'\n"                                  # 17 silent
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".rb", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophalt.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            for ln in (2, 3, 4, 5, 6, 7):
+                self.assertIn(("EVAL007", ln), by_key,
+                              f"EVAL007 line {ln} missing")
+                self.assertEqual(by_key[("EVAL007", ln)].severity, "critical")
+            self.assertIn("plugin", by_key[("EVAL007", 2)].taint)
+            self.assertIn("params", by_key[("EVAL007", 4)].taint)
+            for ln in (8, 9, 10, 12, 14, 15, 16, 17):
+                self.assertNotIn(ln, {f.line for f in findings},
+                                 f"line {ln}: safe counterpart flagged")
+            self.assertEqual(
+                [f.rule_id for f in findings if f.line == 8], [])
+        finally:
+            os.unlink(path)
+
+    def test_issue903_sqli_scalar_cast(self):
+        """Issue #903: a value that passes through a scalar cast is
+        inert for SQLI001-SQLI004 — a numeric cast cannot carry SQL
+        syntax — so the cast shapes stay silent while the same code
+        without the cast still fires high, including a cast value
+        mixed with raw input and an inline cast of a source."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def sqli(source, suffix):
+            with tempfile.NamedTemporaryFile(
+                    suffix=suffix, mode="w", delete=False) as tmp:
+                tmp.write(source)
+                path = tmp.name
+            try:
+                return {f.rule_id for f in loophalt.scan_file(path)
+                        if f.rule_id.startswith("SQLI")}
+            finally:
+                os.unlink(path)
+
+        cases = [
+            # (suffix, cast source, raw source, rule)
+            (".php",
+             "<?php\n$id = (int)$_GET['id'];\n"
+             "mysqli_query($conn, \"SELECT * FROM users WHERE id = $id\");\n",
+             "<?php\n$id = $_GET['id'];\n"
+             "mysqli_query($conn, \"SELECT * FROM users WHERE id = $id\");\n",
+             "SQLI004"),
+            (".py",
+             "n = int(request.args.get('n'))\n"
+             "cur.execute(\"SELECT * FROM t WHERE id = \" + str(n))\n",
+             "n = request.args.get('n')\n"
+             "cur.execute(\"SELECT * FROM t WHERE id = \" + str(n))\n",
+             "SQLI002"),
+            (".go",
+             "package main\n\nimport \"strconv\"\n\n"
+             "func f(r *http.Request, db *sql.DB) {\n"
+             "\tid, _ := strconv.Atoi(r.URL.Query().Get(\"id\"))\n"
+             "\tdb.Query(\"SELECT * FROM t WHERE id = \" + strconv.Itoa(id))\n"
+             "}\n",
+             "package main\n\n"
+             "func f(r *http.Request, db *sql.DB) {\n"
+             "\tid := r.URL.Query().Get(\"id\")\n"
+             "\tdb.Query(\"SELECT * FROM t WHERE id = \" + id)\n"
+             "}\n",
+             "SQLI003"),
+            (".js",
+             "const id = Number(req.query.n);\n"
+             "db.query(\"SELECT * FROM t WHERE id = \" + id);\n",
+             "const id = req.query.n;\n"
+             "db.query(\"SELECT * FROM t WHERE id = \" + id);\n",
+             "SQLI001"),
+        ]
+        for suffix, cast, raw, rule in cases:
+            self.assertEqual(
+                sqli(cast, suffix), set(),
+                f"{suffix}: scalar-cast SQL must stay silent")
+            self.assertEqual(
+                sqli(raw, suffix), {rule},
+                f"{suffix}: same code without the cast must fire {rule}")
+        # A cast value mixed with raw input still fires.
+        self.assertEqual(
+            sqli("const id = Number(req.query.n);\n"
+                 "db.query(\"SELECT * FROM t WHERE id = \" + id "
+                 "+ req.query.name);\n", ".js"),
+            {"SQLI001"},
+            "cast value mixed with raw input must still fire")
+        # An inline cast of a source stays silent too.
+        self.assertEqual(
+            sqli("db.query(\"SELECT * FROM t WHERE id = \" "
+                 "+ Number(req.query.n));\n", ".js"),
+            set(),
+            "inline Number() cast must stay silent")
+
     def test_disp001_ruby_dynamic_dispatch(self):
         """DISP001 (issue #215): send / public_send / __send__ with a
         tainted method name and .constantize on a tainted class name
@@ -8141,6 +8419,110 @@ class TestFixtures(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_disp001_csharp_dynamic_dispatch(self):
+        """DISP001 (issue #846): Type.GetMethod with a tainted method
+        name fires — tainted variable, direct source, concatenation,
+        interpolation and a multi-line call — as do GetProperty /
+        GetField with a tainted name used for a set; literal names,
+        fixed concatenations, allowlisted names (enclosing positive
+        guard, exit guard, literal switch case, equality guard),
+        a GetProperty/GetField read and string/comment mentions stay
+        silent. A sink inside the rejection branch, a guard after the
+        sink, a reassignment after the guard, an allowlist built from
+        request input, and `||` / `&&`-weakened guards still fire."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "using System;\n"                                              # 1
+            "public class Dispatch {\n"                                     # 2
+            "    public object Run(HttpRequest Request, object target, object value) {\n"  # 3
+            "        var allowed = new[] { \"Save\", \"Load\" };\n"          # 4
+            "        var built = new[] { Request.Query[\"x\"] };\n"          # 5
+            "        var methodName = Request.Query[\"method\"];\n"          # 6
+            "        var m = target.GetType().GetMethod(methodName);\n"      # 7 DISP001
+            "        return m.Invoke(target, null);\n"                       # 8
+            "        var direct = target.GetType().GetMethod(Request.Query[\"method\"]);\n"  # 9 DISP001
+            "        var concat = target.GetType().GetMethod(\"Do\" + methodName);\n"  # 10 DISP001
+            "        var interp = target.GetType().GetMethod($\"Run_{methodName}\");\n"  # 11 DISP001
+            "        var lit = target.GetType().GetMethod(\"Save\");\n"      # 12 silent
+            "        var fixedLit = target.GetType().GetMethod(\"Do\" + \"Save\");\n"  # 13 silent
+            "        var multi = target.GetType().GetMethod(\n"             # 14 DISP001
+            "            methodName);\n"                                     # 15
+            "        if (allowed.Contains(methodName)) {\n"                  # 16
+            "            var g1 = target.GetType().GetMethod(methodName);\n" # 17 silent
+            "        }\n"                                                    # 18
+            "        if (built.Contains(methodName)) {\n"                    # 19
+            "            var g2 = target.GetType().GetMethod(methodName);\n" # 20 DISP001
+            "        }\n"                                                    # 21
+            "        var op = Request.Query[\"op\"];\n"                      # 22
+            "        if (!allowed.Contains(op)) return null;\n"              # 23
+            "        var g3 = target.GetType().GetMethod(op);\n"             # 24 silent
+            "        var action = Request.Query[\"action\"];\n"              # 25
+            "        switch (action) {\n"                                    # 26
+            "            case \"Save\":\n"                                   # 27
+            "                var g4 = target.GetType().GetMethod(action);\n" # 28 silent
+            "                break;\n"                                      # 29
+            "            default:\n"                                        # 30
+            "                var g5 = target.GetType().GetMethod(action);\n" # 31 DISP001
+            "                break;\n"                                      # 32
+            "        }\n"                                                    # 33
+            "        var propName = Request.Query[\"prop\"];\n"              # 34
+            "        target.GetType().GetProperty(propName).SetValue(target, value);\n"  # 35 DISP001
+            "        var prop2 = target.GetType().GetProperty(propName);\n"  # 36 silent (read)
+            "        var cur = prop2.GetValue(target);\n"                    # 37
+            "        var fieldName = Request.Query[\"field\"];\n"            # 38
+            "        var field = target.GetType().GetField(fieldName);\n"    # 39 DISP001
+            "        field.SetValue(target, value);\n"                       # 40
+            "        var litProp = target.GetType().GetProperty(\"Name\");\n" # 41 silent
+            "        var s = \"target.GetType().GetMethod(methodName)\";\n"   # 42 silent
+            "        // target.GetType().GetMethod(methodName);\n"           # 43 silent
+            "        var other = Request.Query[\"other\"];\n"                # 44
+            "        if (allowed.Contains(other)) {\n"                       # 45
+            "            other = Request.Query[\"evil\"];\n"                 # 46
+            "            var g6 = target.GetType().GetMethod(other);\n"      # 47 DISP001
+            "        }\n"                                                    # 48
+            "        var choice = Request.Query[\"choice\"];\n"              # 49
+            "        if (choice == \"Save\" || choice == \"Load\") {\n"       # 50
+            "            var g7 = target.GetType().GetMethod(choice);\n"     # 51 DISP001
+            "        }\n"                                                    # 52
+            "        var cmd = Request.Query[\"cmd\"];\n"                    # 53
+            "        if (!allowed.Contains(cmd) && !allowed.Contains(cmd)) {\n"  # 54
+            "            return null;\n"                                     # 55
+            "        }\n"                                                    # 56
+            "        var g8 = target.GetType().GetMethod(cmd);\n"            # 57 DISP001
+            "        if (methodName == \"Save\") {\n"                        # 58
+            "            var g9 = target.GetType().GetMethod(methodName);\n" # 59 silent
+            "        }\n"                                                    # 60
+            "        return null;\n"                                        # 61
+            "    }\n"                                                        # 62
+            "}\n"                                                            # 63
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophalt.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            for ln in (7, 9, 10, 11, 14, 20, 31, 35, 39, 47, 51, 57):
+                self.assertIn(("DISP001", ln), by_key,
+                              f"DISP001 line {ln} missing")
+                self.assertEqual(by_key[("DISP001", ln)].severity, "high")
+            self.assertIn("methodName", by_key[("DISP001", 7)].taint)
+            self.assertIn("Request.Query",
+                          by_key[("DISP001", 9)].taint)
+            self.assertIn("propName", by_key[("DISP001", 35)].taint)
+            self.assertIn("fieldName", by_key[("DISP001", 39)].taint)
+            for ln in (12, 13, 15, 17, 24, 28, 36, 40, 41, 42, 43, 59):
+                self.assertNotIn(ln, {f.line for f in findings},
+                                 f"line {ln}: safe counterpart flagged")
+            # only DISP001 flags on the tainted dispatch line
+            self.assertEqual(
+                [f.rule_id for f in findings if f.line == 7],
+                ["DISP001"])
+        finally:
+            os.unlink(path)
+
     def test_assert001_php(self):
         """ASSERT001 (issue #363): PHP assert() guarding auth / request
         data fires; a real if/throw check, internal-invariant asserts,
@@ -8179,6 +8561,50 @@ class TestFixtures(unittest.TestCase):
                 [f.rule_id for f in findings if f.line == 1],
                 ["ASSERT001"])
             for ln in (9, 10, 11, 12, 13):
+                self.assertNotIn(ln, {f.line for f in findings},
+                                 f"line {ln}: safe counterpart flagged")
+        finally:
+            os.unlink(path)
+
+    def test_assert001_cs(self):
+        """ASSERT001 (issue #851): C# Debug.Assert / Trace.Assert guarding
+        user input, auth or permissions fires; a real if/throw check,
+        internal-invariant asserts, and assert-shaped text in strings
+        or comments stay silent."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "using System.Diagnostics;\n"                             # 1 silent
+            "public void Transfer(Account a, decimal amount, string currentUser, string token)\n"  # 2 silent
+            "{\n"                                                     # 3 silent
+            "    Debug.Assert(a.Owner == currentUser);\n"           # 4 ASSERT001
+            "    Debug.Assert(Request.Query[\"role\"] == \"admin\");\n"  # 5 ASSERT001
+            "    Trace.Assert(User.Identity.IsAuthenticated);\n"     # 6 ASSERT001
+            "    Debug.Assert(token == expected);\n"                 # 7 ASSERT001
+            "    if (a.Owner != currentUser) throw new UnauthorizedAccessException();\n"  # 8 silent
+            "    Debug.Assert(amount > 0);\n"                       # 9 silent
+            "    Debug.Assert(a != null);\n"                        # 10 silent
+            "    // Debug.Assert(User.Identity.IsAuthenticated);\n"  # 11 silent
+            "    var s = \"Debug.Assert(User.Identity.IsAuthenticated)\";\n"  # 12 silent
+            "    Debug.Assert(Request.Query[\"x\"] == \"y\");\n"        # 13 ASSERT001
+            "}\n"                                                    # 14 silent
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophalt.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            for ln in (4, 5, 6, 7, 13):
+                self.assertIn(("ASSERT001", ln), by_key,
+                              f"ASSERT001 line {ln} missing")
+                self.assertEqual(by_key[("ASSERT001", ln)].severity,
+                                 "medium")
+            self.assertEqual(
+                [f.rule_id for f in findings if f.line == 4],
+                ["ASSERT001"])
+            for ln in (8, 9, 10, 11, 12):
                 self.assertNotIn(ln, {f.line for f in findings},
                                  f"line {ln}: safe counterpart flagged")
         finally:
@@ -10834,6 +11260,60 @@ class TestLog001Cs(unittest.TestCase):
         self.assertEqual(got, [])
 
 
+class TestDeser004Cs(unittest.TestCase):
+    """DESER004 on C# (issue #505): every unsafe .NET deserializer,
+    not just BinaryFormatter."""
+
+    def _deser_findings(self, source):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "app.cs")
+            with open(path, "w") as fh:
+                fh.write(source)
+            _, findings = scan(path)
+        return [f for f in findings if f["rule_id"] == "DESER004"]
+
+    def test_net_data_contract_serializer_flagged_high(self):
+        got = self._deser_findings(
+            "var obj = new NetDataContractSerializer()"
+            ".ReadObject(Request.InputStream);\n")
+        self.assertEqual([f["severity"] for f in got], ["high"],
+                         f"expected one high DESER004 (got {got})")
+
+    def test_los_formatter_viewstate_flagged_high(self):
+        got = self._deser_findings(
+            "var obj = new LosFormatter()"
+            ".Deserialize(Request[\"viewstate\"]);\n")
+        self.assertEqual([f["severity"] for f in got], ["high"],
+                         f"expected one high DESER004 (got {got})")
+
+    def test_soap_formatter_variable_flagged_high(self):
+        got = self._deser_findings(
+            "var soap = new SoapFormatter();\n"
+            "var stream = Request.Body;\n"
+            "var obj = soap.Deserialize(stream);\n")
+        self.assertEqual([f["severity"] for f in got], ["high"],
+                         f"expected one high DESER004 (got {got})")
+
+    def test_dynamic_data_flagged_medium(self):
+        got = self._deser_findings(
+            "var data = File.ReadAllBytes(\"data.bin\");\n"
+            "var obj = new LosFormatter()"
+            ".Deserialize(new MemoryStream(data));\n")
+        self.assertEqual([f["severity"] for f in got], ["medium"],
+                         f"expected one medium DESER004 (got {got})")
+
+    def test_constant_payload_not_flagged(self):
+        got = self._deser_findings(
+            "var obj = new LosFormatter().Deserialize(\"aGVsbG8=\");\n")
+        self.assertEqual(got, [])
+
+    def test_safe_serializer_not_flagged(self):
+        got = self._deser_findings(
+            "var stream = Request.Body;\n"
+            "var user = JsonSerializer.Deserialize<User>(stream);\n")
+        self.assertEqual(got, [])
+
+
 class TestXpath001(unittest.TestCase):
     """XPATH001 (issue #161): XPath injection via user input in queries
     (Python lxml, JS document.evaluate, PHP DOMXPath::query, Ruby
@@ -12171,16 +12651,23 @@ class TestCache(unittest.TestCase):
         PERM001 was ported to C# (issue #839), and to 79 when
         SES001 was added for PHP session fixation (issue #720), and to
         80 when XSS005 was ported to Ruby (issue #847), and to 81 when
-        HDR002 was ported to PHP (issue #853), and to 82 when CRY007 was ported to Ruby (issue #712), and to 87 when
-        SEC007 was ported to Go (issue #717); the version-3
+        HDR002 was ported to PHP (issue #853), and to 82 when CRY007 was ported to Ruby (issue #712), and to 83 when
+        DESER001 was ported to C# (issue #842), and to 84 when
+        DESER004 learned the other unsafe .NET deserializers (issue #505), and to 85 when
+        SQLI001-SQLI004 stopped flagging scalar-cast values
+        (issue #903), and to 86 when CRY005 was ported to Rust
+        (issue #835), and to 89 when ASSERT001 was ported to C#
+        (issue #851), and to 90 when
+        CLEAR001 was ported to Rust (issue #840), and to 91 when DISP001 was ported to C#
+        (issue #846), and to 92 when SEC007 was ported to Go
+        (issue #717); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 87,
-                         "CACHE_VERSION must be 87 after the SEC007 Go port "
-                         "(issue #717) landed on top of the CRY007 Ruby port "
-                         "(issue #712) landed on top of the HDR002 PHP port "
-                         "(issue #853) landed on top of the XSS005 Ruby port "                         "(issue #847) landed on top of the SES001 addition "
+        self.assertEqual(loophalt.CACHE_VERSION, 92,
+                         "CACHE_VERSION must be 92 after the SEC007 Go port (issue #717) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+                         "(issue #853) landed on top of the XSS005 Ruby port "
+                         "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
                          "(issue #839) landed on top of the XPATH001 Rust port "
                          "(issue #837) landed on top of the CMP001 C# port "
@@ -14159,6 +14646,117 @@ class TestCry004Rust(unittest.TestCase):
         self.assertEqual(lines, [])
 
 
+class TestCry005Rust(unittest.TestCase):
+    """Issue #835: CRY005 ported to Rust — a zero IV (all-zero array
+    repeat) passed to cbc::Encryptor / Decryptor construction, or ECB
+    mode via the ecb crate.
+    """
+
+    def _cry005_lines(self, src):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "cipher.rs")
+            with open(path, "w") as fh:
+                fh.write(src)
+            _, findings = scan(path)
+        return sorted(f["line"] for f in findings
+                      if f["rule_id"] == "CRY005"), findings
+
+    def test_zero_iv_variable_and_inline_flagged(self):
+        src = (
+            "use aes::Aes256;\n"
+            "use cbc::{Encryptor, cipher::{KeyIvInit, BlockEncryptMut}};\n"
+            "fn f(key: &[u8; 32]) {\n"
+            "    let iv = GenericArray::from_slice(&[0u8; 16]);\n"
+            "    let _c1 = Encryptor::<Aes256>::new(&key.into(), iv);\n"
+            "    let _c2 = cbc::Encryptor::new(&key.into(), GenericArray::from_slice(&[0u8; 16]));\n"
+            "    let zero = vec![0; 16];\n"
+            "    let _c3 = cbc::Decryptor::new(&key.into(), zero.as_slice());\n"
+            "    let slice_iv: &[u8] = &[0; 16];\n"
+            "    let _c4 = cbc::Encryptor::new_from_slices(&key[..], slice_iv);\n"
+            "}\n"
+        )
+        lines, _ = self._cry005_lines(src)
+        self.assertEqual(lines, [5, 6, 8, 10])
+
+    def test_ecb_flagged(self):
+        src = (
+            "fn f(key: &[u8; 32]) {\n"
+            "    let _e1 = ecb::Encryptor::<Aes256>::new(&key.into());\n"
+            "    let _e2 = Ecb::<Aes256, U16>::new(&key.into());\n"
+            "    let _e3 = ecb::Decryptor::<Aes256>::new(&key.into());\n"
+            "}\n"
+        )
+        lines, _ = self._cry005_lines(src)
+        self.assertEqual(lines, [2, 3, 4])
+
+    def test_multiline_call_flagged_on_opening_line(self):
+        src = (
+            "fn f(key: &[u8; 32]) {\n"
+            "    let iv = GenericArray::from_slice(&[0u8; 16]);\n"
+            "    let _c = cbc::Encryptor::<Aes256>::new(\n"
+            "        &key.into(),\n"
+            "        iv,\n"
+            "    );\n"
+            "}\n"
+        )
+        lines, _ = self._cry005_lines(src)
+        self.assertEqual(lines, [3])
+
+    def test_random_iv_gcm_and_variable_iv_stay_clean(self):
+        src = (
+            "fn f(key: &[u8; 32], iv: &[u8; 16]) {\n"
+            "    let mut rng_iv = [0u8; 16];\n"
+            "    OsRng.fill_bytes(&mut rng_iv);\n"
+            "    let _ok1 = cbc::Encryptor::<Aes256>::new(&key.into(), rng_iv.into());\n"
+            "    let _ok2 = Aes256Gcm::new(key.into());\n"
+            "    let _ok3 = cbc::Encryptor::<Aes256>::new(&key.into(), iv.into());\n"
+            "    let _ok4 = cbc::Encryptor::<Aes256>::new(&key.into(), [1u8; 16].into());\n"
+            "}\n"
+        )
+        lines, _ = self._cry005_lines(src)
+        self.assertEqual(lines, [])
+
+    def test_comment_and_string_stay_clean(self):
+        src = (
+            "fn f(key: &[u8; 32]) {\n"
+            "    // ecb::Encryptor::<Aes256>::new(&key.into()) in a comment is not code\n"
+            "    let note = \"ecb::Encryptor::<Aes256>::new(&key.into()) in a string is not code\";\n"
+            "    let _ = note;\n"
+            "}\n"
+        )
+        lines, _ = self._cry005_lines(src)
+        self.assertEqual(lines, [])
+
+    def test_rs_cry005_fixture_lines(self):
+        """Issue #835: every CRY005-marked line in rs_vuln.rs fires
+        CRY005, and no other line in the fixture does. The `_e3` /
+        `_c2` lines carry a dual `CRY004, CRY005` marker because an
+        inline zero repeat is both rules' case, so the marker match is
+        a trailing-comment search rather than an exact `// CRY005`.
+        """
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        hit_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "CRY005"}
+        with open(os.path.join(FIX, "rs_vuln.rs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if re.search(r"//.*\bCRY005\b", line)
+        }
+        self.assertEqual(
+            hit_lines, expected_lines,
+            "rs_vuln.rs: CRY005 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - hit_lines)}, "
+            f"extra {sorted(hit_lines - expected_lines)}")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "CRY005"}, {"medium"})
+        _code, findings = scan(os.path.join(FIX, "rs_clean.rs"))
+        self.assertEqual([f for f in findings if f["rule_id"] == "CRY005"],
+                         [],
+                         "CRY005 must stay silent on rs_clean.rs")
+
+
 class TestDbg001Ruby(unittest.TestCase):
     """Issue #295: DBG001 ported to Ruby — Rails debug pages left on
     and debugger calls left in shipped code."""
@@ -15827,6 +16425,68 @@ class TestIssue141LongLines(unittest.TestCase):
         for text, expected in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(loophalt._strip_strings(text), expected)
+
+
+
+
+class TestPrecompiledPatterns(unittest.TestCase):
+    """Issue #142: rule pattern tables are compiled once at import."""
+
+    def _module(self):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        return loophalt
+
+    def _all_patterns(self, table):
+        groups = table.values() if isinstance(table, dict) else [table]
+        for group in groups:
+            yield from group
+
+    def test_rule_pattern_tables_are_compiled(self):
+        mod = self._module()
+        tables = [(k, v) for k, v in vars(mod).items()
+                  if k.endswith("_PATS")]
+        self.assertTrue(tables, "no _*_PATS tables found")
+        for name, table in tables:
+            for pat in self._all_patterns(table):
+                self.assertIsInstance(pat, re.Pattern, name)
+
+    def test_shared_pattern_tables_are_compiled(self):
+        mod = self._module()
+        for table in (mod.ASSIGN_PATTERNS, mod._REDIR_SINKS):
+            for pat in self._all_patterns(table):
+                self.assertIsInstance(pat, re.Pattern)
+        for table in (mod._NOSQL_SINKS, mod._CORS_REFLECT,
+                      mod._CORS_CRED, mod._CORS_WILD, mod._LDAP_SINKS):
+            for pat in table.values():
+                self.assertIsInstance(pat, re.Pattern)
+
+    def test_regex_rule_compiled_and_string_patterns_agree(self):
+        mod = self._module()
+        src = ('api_key = "abcdefghijklmnop"\n'
+               'password = "hunter2"\n')
+        for lang in ("py", "js"):
+            ctx = mod.Ctx(f"t.{lang}", lang, src.splitlines())
+            for table in (mod._SEC001_PATS, mod._SEC002_PATS):
+                got_compiled = [(f.rule_id, f.line) for f in
+                                mod.regex_rule(ctx, "X", "high", "t",
+                                             table, "w", "f")]
+                string_table = {k: [p.pattern for p in v]
+                                for k, v in table.items()}
+                got_string = [(f.rule_id, f.line) for f in
+                              mod.regex_rule(ctx, "X", "high", "t",
+                                           string_table, "w", "f")]
+                self.assertEqual(got_compiled, got_string)
+                self.assertTrue(got_compiled, "expected findings")
+
+    def test_scan_is_deterministic(self):
+        mod = self._module()
+        path = os.path.join(FIX, "py_vuln.py")
+        first = [(f.rule_id, f.line) for f in mod.scan_file(path)]
+        second = [(f.rule_id, f.line) for f in mod.scan_file(path)]
+        self.assertEqual(first, second)
+        self.assertTrue(first, "expected findings on py_vuln.py")
+
 
 
 class TestIssue489AssignPatternLongLine(unittest.TestCase):

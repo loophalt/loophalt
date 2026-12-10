@@ -15,6 +15,7 @@ using System.Web;
 using Microsoft.IdentityModel.Tokens;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using Newtonsoft.Json;
 
 public class Clean
 {
@@ -63,6 +64,14 @@ public class Clean
 
         var stream = Request.Body;
         var user = JsonSerializer.Deserialize<User>(stream);
+        // DESER004 clean (issue #505): a constant payload is inert
+        var state = new LosFormatter().Deserialize("aGVsbG8=");
+
+        // Issue #842: default settings and TypeNameHandling.None stay silent
+        var safeDeser = JsonConvert.DeserializeObject<User>(name);
+        var noneSettings = new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.None };
+        var safeDeser2 = JsonConvert.DeserializeObject<object>(name, noneSettings);
+        var safeDeser3 = JsonConvert.DeserializeObject<object>("{\"name\": \"x\"}", noneSettings);
 
         var input = Console.ReadLine();
         var first = args[0];
@@ -323,7 +332,7 @@ public bool CheckTokenSafe(string providedToken, string storedToken, string apiK
     if (name == "admin") { return false; } // CMP001-safe: non-secret comparison
     if (apiKey.Equals("")) { return false; } // CMP001-safe: literal
     return false;
-
+}
 // --- Issue #839: PERM001-safe narrow ACLs ---
 public void GrantServiceAccount(string path)
 {
@@ -332,4 +341,37 @@ public void GrantServiceAccount(string path)
     var denied = new FileSystemAccessRule("Everyone", FileSystemRights.FullControl, AccessControlType.Deny); // PERM001-safe: deny rule
     // var commented = new FileSystemAccessRule("Everyone", FileSystemRights.FullControl, AccessControlType.Allow); // PERM001-safe: commented out
     var quoted = "new FileSystemAccessRule(\"Everyone\", FileSystemRights.FullControl, AccessControlType.Allow)"; // PERM001-safe: string literal
+// --- Issue #851: ASSERT001-safe internal-invariant asserts and real checks ---
+public void TransferChecked(Account account, decimal amount, string currentUser)
+{
+    Debug.Assert(amount > 0); // ASSERT001-safe: internal invariant, no user/auth value
+    Debug.Assert(account != null); // ASSERT001-safe: null check on a local object
+    if (account.Owner != currentUser) throw new UnauthorizedAccessException(); // ASSERT001-safe: real check
+    // Debug.Assert(User.Identity.IsAuthenticated); // ASSERT001-safe: commented out
+    var s = "Debug.Assert(User.Identity.IsAuthenticated)"; // ASSERT001-safe: inside a string
 }
+
+// --- Issue #846: DISP001-safe reflection dispatch (C#) ---
+public object DispatchMethodSafely(HttpRequest Request, object target, object value)
+{
+    var methodName = Request.Query["method"]; // tainted
+    var allowed = new[] { "Save", "Load" };
+    if (allowed.Contains(methodName)) // DISP001-safe: allowlisted
+    {
+        var m = target.GetType().GetMethod(methodName);
+        return m.Invoke(target, null);
+    }
+    var literal = target.GetType().GetMethod("Save"); // DISP001-safe: literal
+    var guarded = Request.Query["op"]; // tainted
+    if (!allowed.Contains(guarded)) return null; // DISP001-safe: exit guard
+    var g = target.GetType().GetMethod(guarded);
+    var propName = Request.Query["prop"]; // tainted
+    var prop = target.GetType().GetProperty(propName);
+    var current = prop.GetValue(target); // DISP001-safe: read, not a set
+    switch (methodName) // DISP001-safe: literal switch case
+    {
+        case "Save":
+            return target.GetType().GetMethod(methodName).Invoke(target, null);
+        default:
+            return null;
+    }}

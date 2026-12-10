@@ -248,6 +248,20 @@ fn state_changing_routes_safe() {
     let _ = (_app, _actix_submit, _cookie);
 }
 
+// CLEAR001 clean (issue #840): FTPS via connect_secure and SFTP via ssh2
+// stay silent — the credentials travel encrypted.
+fn secure_ftp() {
+    let mut ftps = FtpStream::connect_secure("ftp.example.com:21").unwrap(); // CLEAR001-safe: explicit TLS
+    ftps.login("user", "secret").unwrap();
+    let tcp = std::net::TcpStream::connect("example.com:22").unwrap();
+    let mut sess = ssh2::Session::new().unwrap();
+    sess.handshake(&tcp).unwrap();
+    let mut known_hosts = sess.knownhosts().unwrap();
+    known_hosts.read_file("known_hosts").unwrap();
+    let (key, _) = sess.host_key().unwrap();
+    known_hosts.check("example.com", key).unwrap();
+}
+
 // XPath with fixed expressions (issue #837): literal, literal-var,
 // placeholder-free format!, bound-variable and match-allowlisted
 // expressions stay silent, as does one reassigned to a constant.
@@ -265,4 +279,19 @@ fn xpath_fixed_lookup(doc: &sxd_document::dom::Document, user: &str) {
     reassigned = "//user".to_string();
     let _v5 = sxd_xpath::evaluate_xpath(doc, &reassigned).unwrap();
     let _ = (_v, _v2, _v3, _e, _v4, _v5);
+}
+
+// CRY005 clean (issue #835): a random IV, a GCM construction, a
+// variable IV, and an ECB sink named only in a comment or a string
+// stay silent.
+fn cry005_safe(key: &GenericArray<u8, U16>, iv: &GenericArray<u8, U16>) {
+    let mut rng_iv = [0u8; 16];
+    OsRng.fill_bytes(&mut rng_iv);
+    let _ok1 = cbc::Encryptor::<Aes256>::new(&key.into(), rng_iv.into());
+    let _ok2 = Aes256Gcm::new(key.into());
+    let _ok3 = cbc::Encryptor::<Aes256>::new(&key.into(), iv.into());
+    // ecb::Encryptor::<Aes256>::new(&key.into()) in a comment is not code
+    let note = "ecb::Encryptor::<Aes256>::new(&key.into()) in a string is not code";
+    let _ = note;
+    let _ = (_ok1, _ok2, _ok3);
 }
