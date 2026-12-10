@@ -382,3 +382,19 @@ public object DispatchMethodSafely(HttpRequest Request, object target, object va
         default:
             return null;
     }}
+
+// --- Issue #858: LIB002-safe native library loads (C#) ---
+public Assembly LoadFixed()
+{
+    return Assembly.LoadFrom("C:\\plugins\\fixed.dll"); // LIB002-safe: literal path
+}
+
+public void LoadFixedDir(HttpRequest Request)
+{
+    var name = Request.Query["name"]; // tainted
+    var lib = NativeLibrary.Load(Path.Combine("C:\\plugins", name)); // LIB002-safe: resolved against a fixed directory
+    var lib2 = NativeLibrary.Load(Path.Join("C:\\plugins", name)); // LIB002-safe: Path.Join, fixed directory
+    var fromBytes = Assembly.Load(File.ReadAllBytes("C:\\plugins\\fixed.dll")); // LIB002-safe: byte array, not a path
+    var byName = Assembly.Load("System.Text.Json"); // LIB002-safe: literal assembly name
+    var qualified = System.Reflection.Assembly.LoadFrom(@"C:\plugins\fixed.dll"); // LIB002-safe: verbatim literal path
+}
