@@ -457,7 +457,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-cmd008"></a>CMD008 | critical | Ruby `open("\|…")` / `Kernel.open("\|…")` pipe command execution or dynamic `open()` with tainted input |
 | <a name="rule-path001"></a>PATH001 | high | File operation on user-influenced path (JS/TS, Python `open()` / Flask `send_file` / `send_from_directory`, Go, PHP, Ruby `File.read`/`File.open`/`IO.read`/`send_file`, Rust `fs::read`/`File::open`) |
 | <a name="rule-path002"></a>PATH002 | medium | `..` traversal combined with user input |
-| <a name="rule-path003"></a>PATH003 | high | Predictable temp file name via `tempfile.mktemp()` (Python), a `/tmp/` path built from `Math.random()`/`Date.now()`/`process.pid` and written with `fs` (JS), or a `sys_get_temp_dir()` path built from `uniqid()`/`rand()`/`time()` and written with `file_put_contents`/`fopen` (PHP) |
+| <a name="rule-path003"></a>PATH003 | high | Predictable temp file name via `tempfile.mktemp()` (Python), a `/tmp/` path built from `Math.random()`/`Date.now()`/`process.pid` and written with `fs` (JS), or a `sys_get_temp_dir()` path built from `uniqid()`/`rand()`/`time()` and written with `file_put_contents`/`fopen` (PHP), or an `env::temp_dir()` path built from `process::id()`/rand/time or a fixed name and written without atomic creation (Rust) |
 | <a name="rule-rand001"></a>RAND001 | medium | `Math.random()` for tokens/secrets (JS) |
 | <a name="rule-rand002"></a>RAND002 | medium | `random` module for secrets (Python) |
 | <a name="rule-rand003"></a>RAND003 | medium | `math/rand` for secrets (Go; `crypto/rand` aware) |

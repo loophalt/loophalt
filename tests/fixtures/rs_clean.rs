@@ -369,3 +369,20 @@ fn commented_and_quoted_dbg(x: u32) {
     // dbg!(x); — removed before shipping.
     let _example = "dbg!(x)";
 }
+
+// --- Issue #968: PATH003 Rust port — atomic creation stays silent ---
+fn path003_named_temp_file(data: &[u8]) {
+    let mut f = tempfile::NamedTempFile::new().unwrap();
+    use std::io::Write;
+    f.write_all(data).unwrap();
+}
+
+fn path003_create_new(data: &[u8]) {
+    let p = std::env::temp_dir().join("upload.dat");
+    let _f = std::fs::OpenOptions::new().write(true).create_new(true).open(p).unwrap();
+}
+
+fn path003_unknown_suffix(data: &[u8], suffix: &str) {
+    let p = std::env::temp_dir().join(format!("up-{}", suffix));
+    std::fs::write(p, data).unwrap();
+}
