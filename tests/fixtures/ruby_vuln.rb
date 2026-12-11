@@ -488,3 +488,12 @@ class ApiHeadersController < ActionController::API
     response.headers["X-Frame-Options"] = "ALLOWALL" # HDR002 (not DENY/SAMEORIGIN)
   end
 end
+
+# Predictable temp file names (PATH003, issue #967): a Dir.tmpdir//tmp
+# path built from Process.pid/rand/Time.now, or a fixed name, written
+# without File::EXCL can be squatted by a pre-created symlink.
+path003_p = File.join(Dir.tmpdir, "up-#{Process.pid}-#{rand(100000)}")
+File.write(path003_p, data) # PATH003 (pid + rand)
+File.write(File.join(Dir.tmpdir, 'fixed-upload.txt'), data) # PATH003 (fixed name)
+path003_t = "/tmp/report-#{Time.now.to_i}.txt"
+File.open(path003_t, 'w') { |f| f.write(data) } # PATH003 (Time.now)

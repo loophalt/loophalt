@@ -385,6 +385,11 @@ CACHE_VERSION = 139
 # RazorLight / Scriban / RazorEngine renders of a user-controlled
 # template string are now reported.
 CACHE_VERSION = 140
+# v141: PATH003 now checks Ruby files (issue #967), so previously
+# silent Dir.tmpdir//tmp paths built from Process.pid/rand/Time.now
+# (or a fixed name) and written without File::EXCL are now reported
+# and caches need rescanning.
+CACHE_VERSION = 141
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -7112,12 +7117,208 @@ def _path003_js(ctx):
     return out
 
 
+# PATH003 — Ruby (issue #967): a Dir.tmpdir (or /tmp/) path built from
+# Process.pid/rand/Time.now, or a fixed name, is guessable, so a local
+# attacker can pre-create a symlink at that path and redirect the
+# write. Tempfile.create / Dir.mktmpdir create atomically with O_EXCL
+# and stay silent, as do File.open with 'wx'/File::EXCL, a
+# SecureRandom suffix, a dynamic suffix, and commented-out code.
+_PATH003_RB_PREDICTABLE = re.compile(
+    r"Process\.pid\b|\$\$|(?<![\w.:])rand\s*\(|Kernel\.rand\b"
+    r"|Random\.rand\b|Time\.now\b|DateTime\.now\b")
+_PATH003_RB_TMPDIR = re.compile(r"Dir\.tmpdir\b|/tmp(?=/|['\"])")
+_PATH003_RB_SINK = re.compile(
+    r"(?:(?<![\w.:])(?:File|IO)\.(?:write|binwrite)\b"
+    r"|(?<![\w.:])File\.(?:open|new)\b)")
+_PATH003_RB_AUGASSIGN = re.compile(
+    r"(?<!\w)([@$]{0,2}[A-Za-z_]\w*)\s*\+=\s*(.+)")
+_PATH003_RB_EXCL = re.compile(
+    r"::EXCL\b|(['\"])[rwa+bx]*x[rwa+bx]*\1")
+_PATH003_RB_WRITE_MODE = re.compile(
+    r"(['\"])[rwa+bx]*[wax+][rwa+bx]*\1"
+    r"|::(?:WRONLY|RDWR|CREAT|APPEND)\b")
+
+
+def _path003_rb_classify(expr, tmp_vars, pred_vars, fixed_vars):
+    """(is_tmp, is_predictable, is_fixed, marker) for a Ruby path expr.
+
+    A path is a temp path when it names Dir.tmpdir or /tmp/ directly
+    or builds on a variable that does, predictable when it reads
+    Process.pid/$$, calls rand, reads Time.now, or builds on a
+    predictable variable, and fixed when it is a temp path with no
+    dynamic part at all (only literals, File.join/Dir.tmpdir and
+    already-fixed variables) — a dynamic suffix such as
+    SecureRandom.hex or an unknown variable is neither predictable
+    nor fixed and stays silent.
+    """
+    tmp = bool(_PATH003_RB_TMPDIR.search(expr))
+    marker = _PATH003_RB_PREDICTABLE.search(expr)
+    pred = bool(marker)
+    known = tmp_vars | pred_vars | fixed_vars
+    if not tmp:
+        tmp = any(re.search(r"(?<![\w@$])" + re.escape(v) + r"\b", expr)
+                  for v in tmp_vars)
+    if not pred:
+        pred = any(re.search(r"(?<![\w@$])" + re.escape(v) + r"\b", expr)
+                   for v in pred_vars)
+    fixed = False
+    if tmp and not pred:
+        # Building on a temp variable that is neither predictable
+        # nor fixed (a SecureRandom/dynamic suffix) stays dynamic.
+        dynamic = any(
+            re.search(r"(?<![\w@$])" + re.escape(v) + r"\b", expr)
+            for v in tmp_vars - fixed_vars - pred_vars)
+        # Interpolation of anything but a literal or a known fixed
+        # variable is a dynamic part.
+        for interp in re.findall(r"#\{([^}]*)\}", expr):
+            inner = interp.strip()
+            if inner in fixed_vars or re.fullmatch(r"[\d_]+", inner):
+                continue
+            dynamic = True
+            break
+        if not dynamic:
+            rest = re.sub(r"'(?:[^'\\]|\\.)*'", "''", expr)
+            rest = re.sub(r'"(?:[^"\\]|\\.)*"', '""', rest)
+            rest = rest.replace("Dir.tmpdir", "").replace("File.join", "")
+            for v in sorted(known, key=len, reverse=True):
+                rest = re.sub(r"(?<![\w@$])" + re.escape(v) + r"\b",
+                              "", rest)
+            dynamic = bool(re.search(r"[A-Za-z_@$]", rest))
+        fixed = not dynamic
+    return tmp, pred, fixed, marker
+
+
+def _path003_rb(ctx):
+    """Predictable temp path written with File/IO (Ruby, issue #967).
+
+    A Dir.tmpdir (or /tmp/) path built from Process.pid, $$, rand or
+    Time.now — or a fixed name — is guessable: a local attacker can
+    pre-create a symlink at that path and redirect the write through
+    it. The build may sit in a variable (tracked forward in file
+    order, so a reassignment to a safe value clears it), arrive
+    across += statements, wrap across lines, or sit inline in the
+    sink's first argument. Tempfile.create / Dir.mktmpdir create
+    atomically, File.open with 'wx' or File::EXCL cannot follow a
+    pre-created symlink, a SecureRandom or otherwise dynamic suffix
+    is not guessable, a read-only File.open does not write, and
+    commented-out or quoted sink text is stripped first — all stay
+    silent.
+    """
+    if ctx._rb_code_lines is None:
+        ctx._rb_code_lines = [_code_line(line, "rb") for line in ctx.lines]
+    code_lines = ctx._rb_code_lines
+    tmp_vars, pred_vars, fixed_vars = set(), set(), set()
+    out = []
+    for i, code in enumerate(code_lines, 1):
+        # Assignments on this line first, so a build and its write on
+        # the same line still connect.
+        seen = set()
+        for pat in ASSIGN_PATTERNS["rb"]:
+            for m in pat.finditer(code):
+                name, rhs = m.group(1), m.group(2)
+                if name in seen or rhs.lstrip().startswith("="):
+                    continue
+                if _in_string(code, m.start(), "rb"):
+                    continue
+                # A build may wrap: File.join(Dir.tmpdir,\n "up-...")
+                j = i
+                while (rhs.count("(") > rhs.count(")")
+                       and j < len(code_lines) and j < i + 5):
+                    rhs += "\n" + code_lines[j]
+                    j += 1
+                seen.add(name)
+                tmp, pred, fixed, _marker = _path003_rb_classify(
+                    rhs, tmp_vars, pred_vars, fixed_vars)
+                for varset, flag in ((tmp_vars, tmp), (pred_vars, pred),
+                                     (fixed_vars, fixed)):
+                    if flag:
+                        varset.add(name)
+                    else:
+                        varset.discard(name)
+        # `p += <predictable>` after `p = '/tmp/...'`: the pieces of
+        # the name may arrive in separate statements, and += never
+        # clears a flag the variable already has; a dynamic += does
+        # clear fixedness.
+        m = _PATH003_RB_AUGASSIGN.search(code)
+        if m and not _in_string(code, m.start(), "rb"):
+            name, rhs = m.group(1), m.group(2)
+            tmp, pred, fixed, _marker = _path003_rb_classify(
+                rhs, tmp_vars, pred_vars, fixed_vars)
+            if name in tmp_vars or tmp:
+                tmp_vars.add(name)
+                if pred or name in pred_vars:
+                    pred_vars.add(name)
+                    fixed_vars.discard(name)
+                elif fixed or (name in fixed_vars
+                               and not re.search(r"[A-Za-z_@$]", re.sub(
+                                   r"'(?:[^'\\]|\\.)*'"
+                                   r'|"(?:[^"\\]|\\.)*"', "", rhs))):
+                    fixed_vars.add(name)
+                else:
+                    fixed_vars.discard(name)
+        matches = list(re.finditer(_PATH003_RB_SINK.pattern + r"\s*\(",
+                                   code))
+        real = [j for j, m in enumerate(matches)
+                if not _in_string(code, m.start(), "rb")]
+        if not real:
+            continue
+        yields = list(_iter_call_args(code_lines, i,
+                                      _PATH003_RB_SINK.pattern))
+        for j in real:
+            if j >= len(yields):
+                continue
+            args = yields[j]
+            first = _first_arg(args).strip()
+            if not first:
+                continue
+            sink = re.sub(r"\s*\($", "", matches[j].group(0))
+            rest = args[len(_first_arg(args)):]
+            if _PATH003_RB_EXCL.search(rest):
+                continue
+            # File.open/File.new default to reading; only a write
+            # mode or write flags make it a write sink.
+            if sink.endswith((".open", ".new")) \
+                    and not _PATH003_RB_WRITE_MODE.search(rest):
+                continue
+            tmp, pred, fixed, marker = _path003_rb_classify(
+                first, tmp_vars, pred_vars, fixed_vars)
+            if not tmp or not (pred or fixed):
+                continue
+            if marker:
+                taint = _taint_note(None, marker.group(0), sink + "()")
+            else:
+                var = next((v for v in sorted(pred_vars | fixed_vars)
+                            if re.search(r"(?<![\w@$])" + re.escape(v)
+                                         + r"\b", first)), None)
+                taint = _taint_note(
+                    var,
+                    "predictable temp path" if pred else "fixed temp path",
+                    sink + "()")
+            out.append(ctx.hit(
+                "PATH003", "high",
+                "Predictable temporary file name "
+                "(predictable temp path written with " + sink + ")",
+                i,
+                "A Dir.tmpdir//tmp path built from Process.pid, rand "
+                "or Time.now — or a fixed name — is guessable, so a "
+                "local attacker can pre-create a symlink at that "
+                "path and redirect the write through it.",
+                "Create the file atomically with Tempfile.create or "
+                "Dir.mktmpdir, or open with File.open(path, 'wx') / "
+                "File::EXCL so a pre-created symlink cannot be "
+                "followed.",
+                taint=taint))
+    return out
+
+
 def rule_PATH003(ctx):
     """tempfile.mktemp() returns a predictable name (race/symlink attack).
 
     Python: tempfile.mktemp(). JavaScript (issue #923): a /tmp/ (or
     os.tmpdir()) path built from Math.random()/Date.now()/process.pid
-    and written with fs.
+    and written with fs. Ruby (issue #967): a Dir.tmpdir//tmp path
+    built from Process.pid/rand/Time.now, or a fixed name, written
+    with File/IO without File::EXCL.
     """
     if ctx.lang == "py":
         imported = _py_imports_module(ctx.lines, "tempfile") or any(
@@ -7144,6 +7345,8 @@ def rule_PATH003(ctx):
         return out
     if ctx.lang == "js":
         return _path003_js(ctx)
+    if ctx.lang == "rb":
+        return _path003_rb(ctx)
     return []
 
 
@@ -21342,7 +21545,7 @@ RULES = [
     ("CMD008", ("rb",), rule_CMD008),
     ("PATH001", ("js", "py", "go", "php", "rb", "rs"), rule_PATH001),
     ("PATH002", ("js", "py", "go", "php", "rs", "cs"), rule_PATH002),
-    ("PATH003", ("py", "js"), rule_PATH003),
+    ("PATH003", ("py", "js", "rb"), rule_PATH003),
     ("RAND001", ("js",), rule_RAND001),
     ("RAND002", ("py",), rule_RAND002),
     ("RAND003", ("go",), rule_RAND003),

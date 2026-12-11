@@ -375,7 +375,7 @@ EXPECTED = {
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005", "HDR002"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "EVAL007", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
-                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "CRY007", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005", "HDR002"},
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "CRY007", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005", "HDR002", "PATH003"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001", "XSS005"},    "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001", "ASSERT001", "DISP001", "XSS005", "DOS001", "SSH001", "CORS002", "SSTI001"},
@@ -476,7 +476,7 @@ PINNED_MATRIX = {
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
     ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
-    ("PATH002", "py"), ("PATH002", "rs"), ("PATH003", "py"), ("PATH003", "js"), ("PERM001", "rs"), ("PERM001", "cs"),
+    ("PATH002", "py"), ("PATH002", "rs"), ("PATH003", "py"), ("PATH003", "js"), ("PATH003", "rb"), ("PERM001", "rs"), ("PERM001", "cs"),
     ("PPROF001", "go"), ("PROTO001", "js"), ("RAND001", "js"), ("RAND002", "py"),
     ("RAND003", "go"), ("RAND004", "php"), ("RAND005", "rb"), ("REDIR001", "go"),
     ("REDIR001", "js"), ("REDIR001", "php"), ("REDIR001", "py"), ("REDIR001", "rb"),
@@ -691,6 +691,74 @@ class TestFixtures(unittest.TestCase):
                         "const path = require('path');\n"
                         "const crypto = require('crypto');\n" + body)
                 findings = self._scan_source(code, ".js")
+                self.assertNotIn("PATH003", rule_ids(findings), name)
+
+    def test_path003_rb_predictable_temp_path(self):
+        """PATH003 flags a Dir.tmpdir//tmp path built from
+        Process.pid/rand/Time.now, or a fixed name, written with
+        File/IO without File::EXCL (issue #967); Tempfile.create /
+        Dir.mktmpdir, 'wx'/EXCL opens, SecureRandom suffixes and
+        commented-out code stay silent."""
+        vuln = {
+            "issue snippet":
+                'p = File.join(Dir.tmpdir, "up-#{Process.pid}-#{rand(100000)}")\n'
+                "File.write(p, data)\n",
+            "fixed name inline":
+                "File.write(File.join(Dir.tmpdir, 'fixed.txt'), data)\n",
+            "fixed name var":
+                "p = '/tmp/fixed.txt'\nFile.write(p, data)\n",
+            "Time.now + File.open w":
+                'p = "/tmp/report-#{Time.now.to_i}.txt"\n'
+                "File.open(p, 'w') { |f| f.write(data) }\n",
+            "inline pid":
+                'File.binwrite("/tmp/inline-#{$$}", data)\n',
+            "+= across statements":
+                "p = '/tmp/part-'\np += rand(1000).to_s\n"
+                "IO.write(p, data)\n",
+            "wrapped build":
+                "p = File.join(Dir.tmpdir,\n"
+                '              "up-#{Process.pid}")\n'
+                "File.write(p, data)\n",
+        }
+        for name, body in vuln.items():
+            with self.subTest(case=name):
+                findings = self._scan_source(body, ".rb")
+                self.assertIn("PATH003", rule_ids(findings), name)
+        clean = {
+            "Tempfile.create":
+                "Tempfile.create('up-') { |f| f.write(data) }\n",
+            "Dir.mktmpdir":
+                "Dir.mktmpdir { |d| File.write(File.join(d, 'o.txt'), data) }\n",
+            "SecureRandom suffix":
+                'p = File.join(Dir.tmpdir, "up-#{SecureRandom.hex(8)}")\n'
+                "File.write(p, data)\n",
+            "dynamic suffix":
+                "p = File.join(Dir.tmpdir, name)\nFile.write(p, data)\n",
+            "wx open":
+                'p = File.join(Dir.tmpdir, "up-#{Process.pid}")\n'
+                "File.open(p, 'wx') { |f| f.write(data) }\n",
+            "EXCL flags":
+                'p = File.join(Dir.tmpdir, "up-#{Process.pid}")\n'
+                "File.open(p, File::WRONLY | File::CREAT | File::EXCL) "
+                "{ |f| f.write(data) }\n",
+            "read-only open":
+                'p = File.join(Dir.tmpdir, "up-#{Process.pid}")\n'
+                "File.open(p, 'r') { |f| f.read }\n",
+            "no sink":
+                'p = File.join(Dir.tmpdir, "up-#{rand(1000)}")\n',
+            "non-tmp directory":
+                'p = "/var/log/app-#{Time.now.to_i}"\nFile.write(p, data)\n',
+            "reassigned to Tempfile":
+                'p = File.join(Dir.tmpdir, "up-#{rand(1000)}")\n'
+                "p = Tempfile.create('up-').path\nFile.write(p, data)\n",
+            "line comment":
+                '# File.write(File.join(Dir.tmpdir, "up-#{rand(1000)}"), data)\n',
+            "sink named in a string":
+                "s = 'File.write(\"/tmp/x-#{Process.pid}\", data)'\n",
+        }
+        for name, body in clean.items():
+            with self.subTest(case=name):
+                findings = self._scan_source(body, ".rb")
                 self.assertNotIn("PATH003", rule_ids(findings), name)
 
     def test_vulnerable_fixtures(self):
@@ -13140,12 +13208,13 @@ class TestCache(unittest.TestCase):
         by the maintainer for this PR), and to 135 for the new
         Kubernetes checks, and to 139 when CORS002 was ported
         to C# (issue #781), and to 140 when SSTI001 was ported
-        to C# (issue #705); the version-3
+        to C# (issue #705), and to 141 when PATH003 was ported
+        to Ruby (issue #967); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 140,
-                         "CACHE_VERSION must be 140 after the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 141,
+                         "CACHE_VERSION must be 141 after the PATH003 Ruby port (issue #967) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "

@@ -381,3 +381,15 @@ class ApiSecureHeadersController < ActionController::API
     response.headers["X-Frame-Options"] = "DENY" # HDR002-safe: DENY
   end
 end
+
+# Safe temp creation (PATH003-safe, issue #967): Tempfile/Dir.mktmpdir
+# create atomically, a SecureRandom suffix is not guessable, and
+# File.open with 'wx' cannot follow a pre-created symlink.
+Tempfile.create('up-') { |f| f.write(data) }
+Dir.mktmpdir { |d| File.write(File.join(d, 'out.txt'), data) }
+path003_safe = File.join(Dir.tmpdir, "up-#{SecureRandom.hex(8)}")
+File.write(path003_safe, data)
+path003_excl = File.join(Dir.tmpdir, "up-#{Process.pid}")
+File.open(path003_excl, 'wx') { |f| f.write(data) }
+# File.write(File.join(Dir.tmpdir, "up-#{rand(1000)}"), data) # commented out
+path003_str = 'File.write("/tmp/x-#{Process.pid}", data)' # sink in a string
