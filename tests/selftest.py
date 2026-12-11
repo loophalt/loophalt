@@ -371,7 +371,7 @@ EXPECTED = {
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005", "HDR002"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "EVAL007", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
-                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "CRY007", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005", "HDR002"},
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "CRY007", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005", "HDR002", "SES001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001", "XSS005"},    "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001", "ASSERT001", "DISP001", "XSS005"},
@@ -490,7 +490,7 @@ PINNED_MATRIX = {
     ("SEC006", "cs"), ("SEC006", "go"), ("SEC006", "js"), ("SEC006", "php"),
     ("SEC006", "py"), ("SEC006", "rb"), ("SEC006", "rs"),
     ("SEC007", "js"), ("SEC007", "py"), ("SEC007", "rb"),
-    ("SES001", "php"),
+    ("SES001", "php"), ("SES001", "rb"),
     ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
     ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSH001", "py"),
     ("SSH001", "rs"),
@@ -12883,13 +12883,13 @@ class TestCache(unittest.TestCase):
         (issue #848), to 93 when MASS001 was ported to Rust
         (issue #915), to 101 when HDR002 was ported to Ruby
         (issue #854), to 111 when DOS001 was ported to Python
-        (issue #916), and to 98 when XSS005 was ported to PHP /
-        Laravel Blade (issue #913); the version-3
-        rejection behaviour is unchanged."""
+        (issue #916), to 98 when XSS005 was ported to PHP /
+        Laravel Blade (issue #913), and to 112 when SES001 was ported to Ruby
+        (issue #926); the version-3 rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 98,
-                         "CACHE_VERSION must be 98 after the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 112,
+                         "CACHE_VERSION must be 112 after the SES001 Ruby port (issue #926) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
@@ -18636,6 +18636,82 @@ class TestIssue720Ses001(unittest.TestCase):
         )
         self.assertEqual(self._ses001(code), [],
                          "safe session_id() forms should stay silent")
+
+class TestIssue926Ses001Ruby(unittest.TestCase):
+    """SES001 ported to Ruby (issue #926): a Rails login action that
+    assigns session[:user_id] without reset_session first."""
+
+    @staticmethod
+    def _scan_rb(code):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(suffix=".rb", mode="w",
+                                         delete=False) as tmp:
+            tmp.write(code)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "SES001"]
+        finally:
+            os.unlink(path)
+
+    def test_login_without_reset_session_fires(self):
+        cases = [
+            # The issue example: authenticate, then assign, no reset.
+            ("class SessionsController < ApplicationController\n"
+             "  def create\n"
+             "    user = User.authenticate(params[:email], "
+             "params[:password])\n"
+             "    session[:user_id] = user.id\n"
+             "    redirect_to root_path\n"
+             "  end\n"
+             "end\n"),
+            # Login-named action, string key, similar identity key.
+            ("def login\n"
+             "  session[\"current_user_id\"] = user.id\n"
+             "end\n"),
+            # A reset only after the assignment is too late, and a
+            # reset in a different action does not cover this one.
+            ("def create\n"
+             "  user = User.authenticate(params[:email], "
+             "params[:password])\n"
+             "  session[:user_id] = user.id\n"
+             "  reset_session\n"
+             "end\n"
+             "def destroy\n"
+             "  reset_session\n"
+             "end\n"),
+        ]
+        for src in cases:
+            hits = self._scan_rb(src)
+            self.assertEqual(len(hits), 1, src)
+            self.assertEqual(hits[0].severity, "medium")
+            self.assertEqual(hits[0].cwe, "CWE-384")
+
+    def test_safe_forms_stay_silent(self):
+        clean = (
+            "class SessionsController < ApplicationController\n"
+            "  def create\n"
+            "    user = User.authenticate(params[:email], "
+            "params[:password])\n"
+            "    reset_session\n"
+            "    session[:user_id] = user.id\n"
+            "  end\n"
+            "  def destroy\n"
+            "    session[:user_id] = nil\n"
+            "    reset_session\n"
+            "  end\n"
+            "end\n"
+            "# session[:user_id] = user.id (commented out)\n"
+            "note = \"session[:user_id] = user.id\"\n"
+            "session[:cart_id] = cart.id\n"
+        )
+        self.assertEqual(self._scan_rb(clean), [])
+        # No login evidence in the action: not flagged without it.
+        self.assertEqual(
+            self._scan_rb("def show\n  session[:user_id] = user.id\nend\n"),
+            [])
+
 
 class TestXss005Ruby(unittest.TestCase):
     """Issue #847: XSS005 Ruby raw() / html_safe marking user input

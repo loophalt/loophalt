@@ -480,3 +480,12 @@ class HeadersController < ApplicationController
     headers["X-Frame-Options"] = "ALLOWALL" # HDR002 (not DENY/SAMEORIGIN)
   end
 end
+
+# --- Issue #926: login assigns session[:user_id] with no reset_session ---
+class SessionsController < ApplicationController
+  def create
+    user = User.authenticate(params[:email], params[:password])
+    session[:user_id] = user.id # SES001 (no reset_session before assignment)
+    redirect_to root_path
+  end
+end

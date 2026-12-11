@@ -373,3 +373,22 @@ class HeadersController < ApplicationController
     headers["X-Frame-Options"] = "DENY" # HDR002-safe: DENY
   end
 end
+
+# --- Issue #926: reset_session before the identity assignment is safe ---
+class SessionsController < ApplicationController
+  def create
+    user = User.authenticate(params[:email], params[:password])
+    reset_session # SES001-safe: rotate before assigning the identity
+    session[:user_id] = user.id
+    redirect_to root_path
+  end
+
+  def destroy
+    session[:user_id] = nil # SES001-safe: logout clears the identity
+    reset_session
+    redirect_to root_path
+  end
+end
+# session[:user_id] = user.id in a comment must stay silent (SES001-safe)
+ses001_note = "session[:user_id] = user.id" # SES001-safe: inside a string
+session[:cart_id] = cart.id # SES001-safe: non-identity key
