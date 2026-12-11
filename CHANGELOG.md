@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **SES001 ported to JavaScript (fixes #964)** — an Express login
+  handler that assigns `req.session.userId` (or `user_id` / `user` /
+  `authenticated` / `role`, dot or bracket notation) without calling
+  `req.session.regenerate()` anywhere in the handler now fires SES001
+  (medium, CWE-384): a session ID planted before login stays valid
+  after it. A handler that regenerates before or after the write, a
+  non-identity write (`req.session.cart = ...`), an identity write in
+  a non-login handler, and a write named only in a comment or a string
+  stay silent. JS fixtures, `REFERENCE.md`, and selftest updated;
+  `CACHE_VERSION` 140.
+
 - **CORS002 ported to C# (fixes #781)** — ASP.NET Core CORS policies
   calling `AllowAnyOrigin().AllowCredentials()` or
   `SetIsOriginAllowed(_ => true)` / `SetIsOriginAllowed(origin => true)`

@@ -213,3 +213,17 @@ app.post('/upload-capped', (req, res) => {
 app.use(express.json({ limit: '100kb' })); // DOS001-safe: finite limit
 app.use(bodyParser.json({ limit: '10kb' })); // DOS001-safe: finite limit
 req.on('data', (chunk) => { uploadSink.write(chunk); }); // streamed, not buffered
+
+// --- Issue #964: SES001 safe counterparts (must stay silent) ---
+app.post('/login', (req, res) => {
+  req.session.regenerate(() => {
+    req.session.userId = req.body.userId;
+    res.redirect('/');
+  });
+});
+app.post('/cart', (req, res) => {
+  req.session.cart = req.body.cart;
+  res.send('ok');
+});
+// req.session.userId = req.body.userId;
+const sesNote = "req.session.userId = req.body.userId";

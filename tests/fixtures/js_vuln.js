@@ -330,3 +330,14 @@ app.post('/upload-raw', (req, res) => {
 const bodyChunks = [];
 request.on('data', (chunk) => { bodyChunks.push(chunk); }); // DOS001
 app.use(express.json({ limit: Infinity })); // DOS001
+
+// --- Issue #964: SES001 Express login without session regeneration ---
+app.post('/login', (req, res) => {
+  req.session.userId = req.body.userId; // SES001
+  res.redirect('/');
+});
+function handleLogin(req, res) {
+  req.session.userId = req.body.userId; // SES001
+  res.redirect('/');
+}
+app.post('/login', handleLogin);
