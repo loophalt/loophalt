@@ -532,7 +532,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-plg001"></a>PLG001 | high | Go `plugin.Open` on a user-controlled plugin path — loading a native plugin from a path the user controls runs arbitrary code |
 | <a name="rule-lib002"></a>LIB002 | high | Rust `libloading::Library::new` on a user-controlled library path — loading a native library from a path the user controls runs arbitrary code |
 | <a name="rule-exc001"></a>EXC001 | medium | Exception silently swallowed: Python `except: pass`, JavaScript empty `catch` blocks and `.catch()` handlers, PHP empty `catch` blocks, Go empty `if err != nil {}` blocks, and C# empty `catch` blocks |
-| <a name="rule-assert001"></a>ASSERT001 | medium | `assert` used as runtime validation — Python `assert` (stripped under `-O`), PHP `assert()` (compiled out when `zend.assertions=-1`) and C# `Debug.Assert` / `Trace.Assert` (stripped from Release builds) guarding user input, auth or permissions |
+| <a name="rule-assert001"></a>ASSERT001 | medium | `assert` used as runtime validation — Python `assert` (stripped under `-O`), PHP `assert()` (compiled out when `zend.assertions=-1`), C# `Debug.Assert` / `Trace.Assert` (stripped from Release builds) and JS `console.assert()` (only logs, execution continues) guarding user input, auth or permissions |
 | <a name="rule-clear001"></a>CLEAR001 | medium | Cleartext FTP/Telnet protocol use |
 | <a name="rule-dock001"></a>DOCK001 | medium | Dockerfile with no `USER` (container runs as root) |
 | <a name="rule-dock002"></a>DOCK002 | medium | Base image unpinned or `:latest` |

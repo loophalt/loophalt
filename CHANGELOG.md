@@ -6,6 +6,19 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **ASSERT001 ported to JavaScript (fixes #969)** — Node's
+  `console.assert(...)` now fires ASSERT001 (medium, CWE-617) when
+  the condition guards user input, auth or permissions (`req`,
+  `user`, `auth`, `token`, `permission`, `role`, `session`, `input`
+  and friends), mirroring the Python, PHP and C# branches:
+  `console.assert` only logs to stderr and execution continues, so
+  such a check is no guard at all. A `console.assert` on a pure
+  internal invariant, `node:assert` / `assert.ok()` (which throw),
+  a real `if`/`throw` check, and assert-shaped text in a comment
+  or a string stay silent. JS fixtures extended and covered by
+  selftest; `scan --rules` lists ASSERT001 with `py,php,cs,js`;
+  `CACHE_VERSION` 149.
+
 - **LIB001 ported to PHP (fixes #924)** — `dl(...)` with a
   user-controlled extension path now fires LIB001 (high, CWE-829):
   `dl()` loads a shared extension at runtime and runs its
