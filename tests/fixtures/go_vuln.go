@@ -31,6 +31,7 @@ import (
 	"reflect"
 	"regexp"
 	texttemplate "text/template"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/reiver/go-telnet" // CLEAR001: cleartext Telnet client (issue #497)
@@ -493,4 +494,55 @@ func dispHandler(w http.ResponseWriter, r *http.Request) {
 	v.MethodByName(name).Call(nil)                    // DISP001
 	m, _ := reflect.TypeOf(dispSvc{}).MethodByName(action) // DISP001
 	_ = m
+}
+
+// --- Issue #965: PATH003 Go port — predictable temp path written
+// without O_EXCL ---
+func path003RandWrite(data []byte) {
+	p := filepath.Join(os.TempDir(), fmt.Sprintf("up-%d", rand.Int())) // PATH003
+	os.WriteFile(p, data, 0644)
+}
+
+func path003TimeWrite(data []byte) {
+	p := filepath.Join(os.TempDir(), fmt.Sprintf("up-%d", time.Now().Unix())) // PATH003
+	os.WriteFile(p, data, 0644)
+}
+
+func path003PidCreate(data []byte) {
+	p := os.TempDir() + "/up-" + fmt.Sprintf("%d", os.Getpid()) // PATH003
+	f, _ := os.Create(p)
+	defer f.Close()
+	_, _ = f.Write(data)
+}
+
+func path003FixedWrite(data []byte) {
+	p := filepath.Join(os.TempDir(), "up-fixed") // PATH003
+	os.WriteFile(p, data, 0644)
+}
+
+func path003InlineWrite(data []byte) {
+	os.WriteFile(filepath.Join(os.TempDir(), fmt.Sprintf("up-%d", rand.Int())), data, 0644) // PATH003
+}
+
+func path003TmpLiteralOpen(data []byte) {
+	p := "/tmp/up-" + fmt.Sprintf("%d", rand.Int()) // PATH003
+	f, _ := os.OpenFile(p, os.O_CREATE|os.O_WRONLY, 0644)
+	defer f.Close()
+	_, _ = f.Write(data)
+}
+
+func path003AugAssign(data []byte) {
+	p := os.TempDir() + "/part-"
+	p += fmt.Sprintf("%d", rand.Int()) // PATH003
+	os.WriteFile(p, data, 0644)
+}
+
+func path003SameLine(data []byte) {
+	p := filepath.Join(os.TempDir(), fmt.Sprintf("up-%d", rand.Int())); os.WriteFile(p, data, 0644) // PATH003
+}
+
+func path003TempDirVar(data []byte) {
+	dir := os.TempDir()
+	p := filepath.Join(dir, fmt.Sprintf("up-%d", rand.Int())) // PATH003
+	os.WriteFile(p, data, 0644)
 }

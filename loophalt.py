@@ -385,6 +385,11 @@ CACHE_VERSION = 139
 # RazorLight / Scriban / RazorEngine renders of a user-controlled
 # template string are now reported.
 CACHE_VERSION = 140
+# v142: PATH003 now checks Go files (issue #965), so previously silent
+# temp-dir paths built from rand.*/time.Now()/os.Getpid() or a fixed
+# name and written with os.WriteFile/os.Create/os.OpenFile without
+# os.O_EXCL are now reported and caches need rescanning.
+CACHE_VERSION = 142
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -7117,7 +7122,10 @@ def rule_PATH003(ctx):
 
     Python: tempfile.mktemp(). JavaScript (issue #923): a /tmp/ (or
     os.tmpdir()) path built from Math.random()/Date.now()/process.pid
-    and written with fs.
+    and written with fs. Go (issue #965): a path under os.TempDir()
+    (or a /tmp/ literal) built from rand.*/time.Now()/os.Getpid() or
+    a fixed name and written with os.WriteFile/os.Create/os.OpenFile
+    without os.O_EXCL.
     """
     if ctx.lang == "py":
         imported = _py_imports_module(ctx.lines, "tempfile") or any(
@@ -7144,7 +7152,177 @@ def rule_PATH003(ctx):
         return out
     if ctx.lang == "js":
         return _path003_js(ctx)
+    if ctx.lang == "go":
+        return _path003_go(ctx)
     return []
+
+
+# PATH003 — Go (issue #965): a temp-dir path built from rand.*,
+# time.Now(), os.Getpid() or a fixed name and written with
+# os.WriteFile/os.Create/os.OpenFile without os.O_EXCL is guessable,
+# so a local attacker can pre-create a symlink at that path and
+# redirect the write. os.CreateTemp/ioutil.TempFile create the file
+# atomically with O_EXCL and stay silent, as does OpenFile with
+# O_EXCL, a path outside the temp dir, and commented-out code.
+_PATH003_GO_PREDICTABLE = re.compile(
+    r"rand\.(?:Int|Intn|Int63|Int63n|Uint64|Float64)\s*\(|"
+    r"time\.Now\s*\(\)|os\.Getpid\s*\(\)")
+_PATH003_GO_TMPDIR = re.compile(
+    r"os\.TempDir\s*\(\)|/tmp(?=/|['\"`])")
+_PATH003_GO_SINK_PATS = (
+    re.compile(r"(?<![\w$.])(?:os|ioutil)\.WriteFile\b"),
+    re.compile(r"(?<![\w$.])os\.Create\b"),
+    re.compile(r"(?<![\w$.])os\.OpenFile\b"),
+)
+# Identifiers that may appear in a temp-path expression without making
+# the name dynamic: the temp-dir scaffolding itself.
+_PATH003_GO_FIXED_OK = frozenset(
+    {"os", "filepath", "fmt", "TempDir", "Join", "Sprintf"})
+
+
+def _path003_go_fixed(expr, tmp_vars):
+    """True when `expr` builds a temp path from a fixed name only.
+
+    String literals are blanked first, so a literal name contributes
+    no identifier; every remaining identifier must be temp-dir
+    scaffolding (os.TempDir, filepath.Join, fmt.Sprintf) or a variable
+    already known to hold a temp-dir path. Any other identifier (a
+    variable name, another call) means the name is dynamic, not
+    fixed.
+    """
+    stripped = _strip_strings(expr)
+    idents = set(re.findall(r"[A-Za-z_]\w*", stripped))
+    return idents <= (_PATH003_GO_FIXED_OK | tmp_vars)
+
+
+def _path003_go_track(name, rhs, tmp_vars, pred_vars):
+    """(Re)compute whether `name` holds a /tmp/ path and/or a
+    predictable part, from an assignment RHS.
+
+    A variable counts as a temp path when the RHS names os.TempDir()
+    or /tmp/ directly or builds on a variable that does, and as
+    predictable when the RHS calls rand.*/time.Now()/os.Getpid(),
+    builds on a predictable variable, or is a fixed temp name.
+    Reassignment to a value with neither part clears both flags.
+    """
+    tmp = bool(_PATH003_GO_TMPDIR.search(rhs))
+    pred = bool(_PATH003_GO_PREDICTABLE.search(rhs))
+    if not tmp:
+        tmp = any(re.search(r"\b" + re.escape(v) + r"\b", rhs)
+                  for v in tmp_vars)
+    if not pred:
+        pred = any(re.search(r"\b" + re.escape(v) + r"\b", rhs)
+                   for v in pred_vars)
+    if tmp and not pred:
+        pred = _path003_go_fixed(rhs, tmp_vars)
+    if tmp:
+        tmp_vars.add(name)
+    else:
+        tmp_vars.discard(name)
+    if pred:
+        pred_vars.add(name)
+    else:
+        pred_vars.discard(name)
+
+
+def _path003_go(ctx):
+    """Predictable temp path written with os (Go, issue #965).
+
+    A path under os.TempDir() (or a /tmp/ literal) built from
+    rand.*/time.Now()/os.Getpid() or a fixed name is guessable: a
+    local attacker can pre-create a symlink at that path and redirect
+    the write. The build may sit in a variable (tracked forward in
+    file order, so a reassignment to a safe value clears it), arrive
+    across += statements, or sit inline in the sink's first argument.
+    os.CreateTemp/ioutil.TempFile create the file atomically with
+    O_EXCL, OpenFile with O_EXCL stays silent, a path outside the
+    temp dir stays silent, and commented-out code is stripped first —
+    all stay silent.
+    """
+    blanked = _go_blank_multiline("\n".join(ctx.lines))
+    code_lines = [_code_line(line, "go") for line in blanked.split("\n")]
+    tmp_vars = set()
+    pred_vars = set()
+    out = []
+    for i, code in enumerate(code_lines, 1):
+        # Assignments on this line first, so a build and its write on
+        # the same line still connect.
+        seen = set()
+        for m in ASSIGN_PATTERNS["go"][0].finditer(code):
+            if m.group(1) in seen or _in_string(code, m.start(), "go"):
+                continue
+            # avoid `==`, `!=`, `<=`, `>=` false matches (same guard
+            # as the interprocedural taint walk)
+            before = code[m.start():]
+            if re.match(r"[A-Za-z_]\w*\s*[=!<>]=\s*", before):
+                continue
+            seen.add(m.group(1))
+            _path003_go_track(m.group(1), m.group(2),
+                              tmp_vars, pred_vars)
+        # `p += <predictable>` after `p = os.TempDir() + ...`: the
+        # pieces of the name may arrive in separate statements, and +=
+        # never clears a flag the variable already has.
+        m = _AUGASSIGN_PATTERNS["go"].search(code)
+        if m and not _in_string(code, m.start(), "go"):
+            name, rhs = m.group(1), m.group(2)
+            if name in tmp_vars or _PATH003_GO_TMPDIR.search(rhs):
+                tmp_vars.add(name)
+            if name in pred_vars or _PATH003_GO_PREDICTABLE.search(rhs):
+                pred_vars.add(name)
+        for pat in _PATH003_GO_SINK_PATS:
+            matches = list(re.finditer(pat.pattern + r"\s*\(", code))
+            # _iter_call_args yields one argument string per match in
+            # order, including matches inside strings — keep only the
+            # yields of matches that are real code (issue #151).
+            real = [j for j, m in enumerate(matches)
+                    if not _in_string(code, m.start(), "go")]
+            if not real:
+                continue
+            yields = list(_iter_call_args(code_lines, i, pat.pattern))
+            for j in real:
+                if j >= len(yields):
+                    continue
+                args = yields[j]
+                first = _first_arg(args)
+                if first is None:
+                    continue
+                first = first.strip()
+                if not first:
+                    continue
+                sink = re.sub(r"\s*\($", "", matches[j].group(0))
+                if "OpenFile" in sink and "O_EXCL" in args:
+                    continue  # atomic create: no symlink race
+                marker = _PATH003_GO_PREDICTABLE.search(first)
+                if (_PATH003_GO_TMPDIR.search(first) and marker):
+                    taint = _taint_note(None, marker.group(0),
+                                        sink + "()")
+                elif (_PATH003_GO_TMPDIR.search(first)
+                        and _path003_go_fixed(first, tmp_vars)):
+                    taint = _taint_note(None, "fixed temp name",
+                                        sink + "()")
+                else:
+                    var = next((v for v in sorted(tmp_vars & pred_vars)
+                                if re.search(r"\b" + re.escape(v) + r"\b",
+                                             first)), None)
+                    if var is None:
+                        continue
+                    taint = _taint_note(var, "predictable /tmp/ path",
+                                        sink + "()")
+                out.append(ctx.hit(
+                    "PATH003", "high",
+                    "Predictable temporary file name "
+                    "(predictable /tmp/ path written with os)",
+                    i,
+                    "A path under os.TempDir() built from rand.*, "
+                    "time.Now(), os.Getpid() or a fixed name is "
+                    "guessable, so a local attacker can pre-create a "
+                    "symlink at that path and redirect the write "
+                    "through it.",
+                    "Create the file atomically with os.CreateTemp, "
+                    "which opens with O_EXCL, or open with "
+                    "os.OpenFile and os.O_CREATE|os.O_EXCL.",
+                    taint=taint))
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -21342,7 +21520,7 @@ RULES = [
     ("CMD008", ("rb",), rule_CMD008),
     ("PATH001", ("js", "py", "go", "php", "rb", "rs"), rule_PATH001),
     ("PATH002", ("js", "py", "go", "php", "rs", "cs"), rule_PATH002),
-    ("PATH003", ("py", "js"), rule_PATH003),
+    ("PATH003", ("py", "js", "go"), rule_PATH003),
     ("RAND001", ("js",), rule_RAND001),
     ("RAND002", ("py",), rule_RAND002),
     ("RAND003", ("go",), rule_RAND003),

@@ -457,7 +457,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-cmd008"></a>CMD008 | critical | Ruby `open("\|…")` / `Kernel.open("\|…")` pipe command execution or dynamic `open()` with tainted input |
 | <a name="rule-path001"></a>PATH001 | high | File operation on user-influenced path (JS/TS, Python `open()` / Flask `send_file` / `send_from_directory`, Go, PHP, Ruby `File.read`/`File.open`/`IO.read`/`send_file`, Rust `fs::read`/`File::open`) |
 | <a name="rule-path002"></a>PATH002 | medium | `..` traversal combined with user input |
-| <a name="rule-path003"></a>PATH003 | high | Predictable temp file name via `tempfile.mktemp()` (Python) or a `/tmp/` path built from `Math.random()`/`Date.now()`/`process.pid` and written with `fs` (JS) |
+| <a name="rule-path003"></a>PATH003 | high | Predictable temp file name via `tempfile.mktemp()` (Python), a `/tmp/` path built from `Math.random()`/`Date.now()`/`process.pid` and written with `fs` (JS), or a path under `os.TempDir()` built from `rand.*`/`time.Now()`/`os.Getpid()` or a fixed name and written with `os.WriteFile`/`os.Create`/`os.OpenFile` without `os.O_EXCL` (Go) |
 | <a name="rule-rand001"></a>RAND001 | medium | `Math.random()` for tokens/secrets (JS) |
 | <a name="rule-rand002"></a>RAND002 | medium | `random` module for secrets (Python) |
 | <a name="rule-rand003"></a>RAND003 | medium | `math/rand` for secrets (Go; `crypto/rand` aware) |

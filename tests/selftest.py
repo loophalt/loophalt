@@ -351,7 +351,8 @@ EXPECTED = {
                    "SSRF001", "PATH001", "PATH002",
                    "CRY001", "CRY002", "SEC003", "SEC004", "REDIR001", "EVAL001", "JWT001",
                    "DBG001", "PPROF001", "REDOS002", "CSRF001", "CRY006", "DOS001", "TMO001",
-                   "ZIP001", "NOSQL001", "CLEAR001", "EXC001", "CRY007", "MASS001", "PLG001", "DISP001"},
+                   "ZIP001", "NOSQL001", "CLEAR001", "EXC001", "CRY007", "MASS001", "PLG001", "DISP001",
+                   "PATH003"},
     "go_bare_listen.go": {"HDR001", "SEC002", "TMO001"},
     "php_vuln.php": {"CRY007", "SEC006", "SEC001", "SEC002", "SEC005", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003", "EVAL009",
                      "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",
@@ -476,7 +477,7 @@ PINNED_MATRIX = {
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
     ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
-    ("PATH002", "py"), ("PATH002", "rs"), ("PATH003", "py"), ("PATH003", "js"), ("PERM001", "rs"), ("PERM001", "cs"),
+    ("PATH002", "py"), ("PATH002", "rs"), ("PATH003", "py"), ("PATH003", "js"), ("PATH003", "go"), ("PERM001", "rs"), ("PERM001", "cs"),
     ("PPROF001", "go"), ("PROTO001", "js"), ("RAND001", "js"), ("RAND002", "py"),
     ("RAND003", "go"), ("RAND004", "php"), ("RAND005", "rb"), ("REDIR001", "go"),
     ("REDIR001", "js"), ("REDIR001", "php"), ("REDIR001", "py"), ("REDIR001", "rb"),
@@ -691,6 +692,89 @@ class TestFixtures(unittest.TestCase):
                         "const path = require('path');\n"
                         "const crypto = require('crypto');\n" + body)
                 findings = self._scan_source(code, ".js")
+                self.assertNotIn("PATH003", rule_ids(findings), name)
+
+    def test_path003_go_predictable_temp_path(self):
+        """PATH003 flags a temp-dir path built from rand.*/time.Now()/
+        os.Getpid() or a fixed name and written with os (issue #965);
+        os.CreateTemp, OpenFile with O_EXCL, non-temp paths and
+        commented-out code stay silent."""
+        vuln = {
+            "var + WriteFile (rand)":
+                "p := filepath.Join(os.TempDir(), fmt.Sprintf(\"up-%d\", rand.Int()))\n"
+                "os.WriteFile(p, data, 0644)\n",
+            "var + WriteFile (time)":
+                "p := filepath.Join(os.TempDir(), fmt.Sprintf(\"up-%d\", time.Now().Unix()))\n"
+                "os.WriteFile(p, data, 0644)\n",
+            "var + Create (pid)":
+                "p := os.TempDir() + \"/up-\" + fmt.Sprintf(\"%d\", os.Getpid())\n"
+                "f, _ := os.Create(p)\n",
+            "fixed name":
+                "p := filepath.Join(os.TempDir(), \"up-fixed\")\n"
+                "os.WriteFile(p, data, 0644)\n",
+            "inline WriteFile":
+                "os.WriteFile(filepath.Join(os.TempDir(), fmt.Sprintf(\"up-%d\", rand.Int())), data, 0644)\n",
+            "/tmp/ literal + OpenFile":
+                "p := \"/tmp/up-\" + fmt.Sprintf(\"%d\", rand.Int())\n"
+                "f, _ := os.OpenFile(p, os.O_CREATE|os.O_WRONLY, 0644)\n",
+            "+= across statements":
+                "p := os.TempDir() + \"/part-\"\n"
+                "p += fmt.Sprintf(\"%d\", rand.Int())\n"
+                "os.WriteFile(p, data, 0644)\n",
+            "same-line build and write":
+                "p := filepath.Join(os.TempDir(), fmt.Sprintf(\"up-%d\", rand.Int())); os.WriteFile(p, data, 0644)\n",
+            "TempDir var + Join":
+                "dir := os.TempDir()\n"
+                "p := filepath.Join(dir, fmt.Sprintf(\"up-%d\", rand.Int()))\n"
+                "os.WriteFile(p, data, 0644)\n",
+        }
+        for name, body in vuln.items():
+            with self.subTest(case=name):
+                code = ("package main\n\nimport (\n\t\"fmt\"\n"
+                        "\t\"math/rand\"\n\t\"os\"\n"
+                        "\t\"path/filepath\"\n\t\"time\"\n)\n\n"
+                        "func f(data []byte) {\n" + body + "}\n")
+                findings = self._scan_source(code, ".go")
+                self.assertIn("PATH003", rule_ids(findings), name)
+        clean = {
+            "CreateTemp":
+                "f, _ := os.CreateTemp(os.TempDir(), \"up-*\")\n"
+                "f.Write(data)\n",
+            "OpenFile with O_EXCL":
+                "p := filepath.Join(os.TempDir(), fmt.Sprintf(\"up-%d\", time.Now().Unix()))\n"
+                "f, _ := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)\n",
+            "non-temp directory":
+                "p := filepath.Join(\"/srv/uploads\", fmt.Sprintf(\"up-%d\", time.Now().Unix()))\n"
+                "os.WriteFile(p, data, 0644)\n",
+            "reassigned to a safe value":
+                "p := filepath.Join(os.TempDir(), fmt.Sprintf(\"up-%d\", rand.Int()))\n"
+                "p = \"/srv/data/out.txt\"\n"
+                "os.WriteFile(p, data, 0644)\n",
+            "CreateTemp dir + WriteFile":
+                "d, _ := os.CreateTemp(os.TempDir(), \"up-*\")\n"
+                "os.WriteFile(filepath.Join(d, \"out.txt\"), data, 0644)\n",
+            "line comment":
+                "// p := filepath.Join(os.TempDir(), fmt.Sprintf(\"up-%d\", rand.Int())); os.WriteFile(p, data, 0644)\n",
+            "single-line block comment":
+                "/* os.WriteFile(filepath.Join(os.TempDir(), fmt.Sprintf(\"up-%d\", rand.Int())), data, 0644) */\n",
+            "multi-line block comment":
+                "/*\n"
+                "p := filepath.Join(os.TempDir(), fmt.Sprintf(\"up-%d\", rand.Int()))\n"
+                "os.WriteFile(p, data, 0644)\n"
+                "*/\n",
+            "sink named in a string":
+                "s := \"os.WriteFile(filepath.Join(os.TempDir(), fmt.Sprintf(\\\"up-%d\\\", rand.Int())), data, 0644)\"\n"
+                "_ = s\n",
+            "no sink":
+                "p := filepath.Join(os.TempDir(), fmt.Sprintf(\"up-%d\", rand.Int()))\n",
+        }
+        for name, body in clean.items():
+            with self.subTest(case=name):
+                code = ("package main\n\nimport (\n\t\"fmt\"\n"
+                        "\t\"math/rand\"\n\t\"os\"\n"
+                        "\t\"path/filepath\"\n\t\"time\"\n)\n\n"
+                        "func f(data []byte) {\n" + body + "}\n")
+                findings = self._scan_source(code, ".go")
                 self.assertNotIn("PATH003", rule_ids(findings), name)
 
     def test_vulnerable_fixtures(self):
@@ -13140,12 +13224,13 @@ class TestCache(unittest.TestCase):
         by the maintainer for this PR), and to 135 for the new
         Kubernetes checks, and to 139 when CORS002 was ported
         to C# (issue #781), and to 140 when SSTI001 was ported
-        to C# (issue #705); the version-3
+        to C# (issue #705), and to 142 when PATH003 was
+        ported to Go (issue #965); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 140,
-                         "CACHE_VERSION must be 140 after the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 142,
+                         "CACHE_VERSION must be 142 after the PATH003 Go port (issue #965) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "

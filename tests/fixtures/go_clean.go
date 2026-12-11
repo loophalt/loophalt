@@ -519,3 +519,51 @@ func dispMapLookup(w http.ResponseWriter, r *http.Request) {
 	v := reflect.ValueOf(dispSvcClean{})
 	v.MethodByName(name).Call(nil)
 }
+
+// --- Issue #965: PATH003 Go port — safe temp-file shapes ---
+func path003CreateTemp(data []byte) {
+	f, err := os.CreateTemp(os.TempDir(), "up-*")
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.Write(data)
+}
+
+func path003OpenFileExcl(data []byte) {
+	p := filepath.Join(os.TempDir(), fmt.Sprintf("up-%d", time.Now().Unix()))
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.Write(data)
+}
+
+func path003NonTemp(data []byte) {
+	p := filepath.Join("/srv/uploads", fmt.Sprintf("up-%d", time.Now().Unix()))
+	os.WriteFile(p, data, 0644)
+}
+
+func path003Reassigned(data []byte) {
+	p := filepath.Join(os.TempDir(), fmt.Sprintf("up-%d", time.Now().Unix()))
+	p = "/srv/data/out.txt"
+	os.WriteFile(p, data, 0644)
+}
+
+func path003Commented(data []byte) {
+	// p := filepath.Join(os.TempDir(), fmt.Sprintf("up-%d", time.Now().Unix())); os.WriteFile(p, data, 0644)
+	/* os.WriteFile(filepath.Join(os.TempDir(), fmt.Sprintf("up-%d", time.Now().Unix())), data, 0644) */
+	_ = data
+}
+
+func path003SinkInString(data []byte) {
+	s := "os.WriteFile(filepath.Join(os.TempDir(), fmt.Sprintf(\"up-%d\", time.Now().Unix())), data, 0644)"
+	_ = s
+	_ = data
+}
+
+func path003CreateTempDir(data []byte) {
+	d, _ := os.CreateTemp(os.TempDir(), "up-*")
+	os.WriteFile(filepath.Join(d, "out.txt"), data, 0644)
+}
