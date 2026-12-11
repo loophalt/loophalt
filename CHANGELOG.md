@@ -6,6 +6,21 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **LIB001 ported to JavaScript (fixes #970)** — Node
+  `ffi.Library(path, ...)` (ffi-napi), `koffi.load(path)` and
+  `process.dlopen(module, path)` now fire LIB001 (high, CWE-829)
+  when the library path is tainted, concatenated or
+  template-interpolated; aliased `require('ffi-napi')` /
+  `require('koffi')` bindings are covered. Loading a shared
+  library runs its initialisers immediately, so a user-controlled
+  path is arbitrary native code execution — the JS counterpart of
+  Python `ctypes.CDLL`. A literal path, a literal-only
+  concatenation and an allowlist-resolved name
+  (`ALLOWED_LIBS[req.query.name]`) stay silent, as does a sink
+  named only in a comment or a string. JS fixtures extended and
+  covered by selftest; `scan --rules` lists LIB001 with `py,php,js`;
+  `CACHE_VERSION` 145.
+
 - **LIB001 ported to PHP (fixes #924)** — `dl(...)` with a
   user-controlled extension path now fires LIB001 (high, CWE-829):
   `dl()` loads a shared extension at runtime and runs its

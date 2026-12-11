@@ -393,6 +393,11 @@ CACHE_VERSION = 141
 # dl() calls with a user-controlled extension path are now reported
 # and caches need rescanning.
 CACHE_VERSION = 142
+# v145: LIB001 now checks JavaScript files (issue #970), so previously
+# silent ffi-napi / koffi / process.dlopen loads of a user-controlled
+# native library path are now reported and caches need rescanning.
+# (143/144 are claimed by the open LOG001-Rust / COOKIE001-C# PRs.)
+CACHE_VERSION = 145
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -8127,8 +8132,123 @@ def _lib001_php(ctx):
                 taint=_taint_note(taint_var, taint_src, "dl")))
     return out
 
+_LIB001_JS_ALLOWLIST_RE = re.compile(
+    r"(?i)\b(?:allow\w*|whitelist\w*|permitted\w*)\s*\[")
+
+
+def _lib001_js_allowlisted(ctx, arg, lineno):
+    """True if the path is resolved through an allowlist map, either
+    inline (`ALLOWED_LIBS[req.query.name]`) or via a variable assigned
+    from such a lookup before the sink (issue #970)."""
+    if _LIB001_JS_ALLOWLIST_RE.search(arg):
+        return True
+    if re.fullmatch(r"[A-Za-z_$][\w$]*", arg):
+        assign = re.compile(
+            r"(?<![\w$.])" + re.escape(arg) + r"\s*=(?![=>])\s*(.+)$")
+        for prev in ctx.lines[:lineno - 1]:
+            m = assign.search(_strip_line_comment(prev, ("//",), "js"))
+            if m and _LIB001_JS_ALLOWLIST_RE.search(m.group(1)):
+                return True
+    return False
+
+
+def _lib001_js(ctx):
+    """Native library loaded from a user-controlled path (JS, #970).
+
+    ffi-napi's ffi.Library(path, ...), koffi.load(path) and Node's
+    process.dlopen(module, path) load a shared library and run its
+    initialisers, so a tainted or dynamically built path is native
+    code execution — the JS counterpart of Python ctypes (above).
+    The path is the first argument for ffi.Library / koffi.load and
+    the second for process.dlopen. A literal path (including a
+    literal-only concatenation) or an allowlist-resolved name stays
+    silent, as does a sink named only in a comment or a string.
+    """
+    out = []
+    # Aliased imports: `const FFI = require('ffi-napi')`,
+    # `import koffiLib from 'koffi'` — the sink receiver is whatever
+    # name the module was bound to, on top of the conventional
+    # `ffi` / `koffi` names from the issue.
+    ffi_names = {"ffi"}
+    koffi_names = {"koffi"}
+    for line in ctx.lines:
+        code = _strip_line_comment(line, ("//",), "js")
+        for names, mod in ((ffi_names, "ffi-napi"), (koffi_names, "koffi")):
+            m = re.search(
+                r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*"
+                r"require\(\s*['\"]" + mod + r"['\"]\s*\)", code)
+            if m:
+                names.add(m.group(1))
+            m = re.search(
+                r"\bimport\s+([A-Za-z_$][\w$]*)\s+from\s+"
+                r"['\"]" + mod + r"['\"]", code)
+            if m:
+                names.add(m.group(1))
+    sinks = []
+    for name in sorted(ffi_names):
+        sinks.append((name + ".Library",
+                      r"(?<![\w$.])" + re.escape(name)
+                      + r"\s*\.\s*Library", 0))
+    for name in sorted(koffi_names):
+        sinks.append((name + ".load",
+                      r"(?<![\w$.])" + re.escape(name)
+                      + r"\s*\.\s*load", 0))
+    sinks.append(("process.dlopen",
+                  r"(?<![\w$.])process\s*\.\s*dlopen", 1))
+    for i, line in enumerate(ctx.lines, 1):
+        code = _strip_line_comment(line, ("//",), "js")
+        for name, pat, arg_idx in sinks:
+            m = re.search(pat + r"\s*\(", code)
+            if not m or _in_string(code, m.start(), "js"):
+                continue
+            args = call_args(code, pat, lang="js")
+            if args is None:
+                continue
+            parts = _split_top_level_args(args)
+            if len(parts) <= arg_idx:
+                continue
+            path_arg = parts[arg_idx].strip()
+            if not path_arg:
+                continue
+            # is_string_literal() is fooled by a concatenation that
+            # starts and ends with a quote ('/opt/' + name + '.so'),
+            # so the single-literal / fixed-expression tests decide.
+            if is_single_string_literal(path_arg) \
+                    and "${" not in path_arg:
+                continue
+            if _fixed_string_expression(path_arg, "js"):
+                continue
+            if _lib001_js_allowlisted(ctx, path_arg, i):
+                continue
+            taint_var, taint_src = ctx.flow(path_arg, i)
+            dynamic = (
+                re.search(r"\$\{", path_arg) is not None
+                or re.search(r"['\"`]\s*\+\s*|\+\s*['\"`]", path_arg) is not None
+                or path_arg in ctx.formatted_at(i)
+            )
+            if not (dynamic or taint_var or taint_src):
+                continue
+            out.append(ctx.hit(
+                "LIB001", "high",
+                "Native library loaded from a user-controlled path "
+                "(JavaScript)",
+                i,
+                name + "() loads a shared library and runs its "
+                "initialisers with the process's privileges — a path "
+                "the user controls is arbitrary native code "
+                "execution (CWE-829), the same risk class as an "
+                "unsafe deserializer.",
+                "Load only libraries from a fixed, allowlisted "
+                "directory: resolve the requested name against a "
+                "hardcoded list and reject anything else.",
+                taint=_taint_note(taint_var, taint_src, name)))
+    return out
+
+
 def rule_LIB001(ctx):
-    """Native library loaded from a user-controlled path (Python/PHP)."""
+    """Native library loaded from a user-controlled path (py/php/js)."""
+    if ctx.lang == "js":
+        return _lib001_js(ctx)
     if ctx.lang == "php":
         return _lib001_php(ctx)
     out = []
@@ -21601,7 +21721,7 @@ RULES = [
     ("EVAL006", ("py",), rule_EVAL006),
     ("EVAL007", ("rb",), rule_EVAL007),
     ("EVAL008", ("js",), rule_EVAL008),
-    ("LIB001", ("py", "php"), rule_LIB001),
+    ("LIB001", ("py", "php", "js"), rule_LIB001),
     ("EVAL009", ("php",), rule_EVAL009),
     ("SSRF001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_SSRF001),
     ("AUTH001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_AUTH001),

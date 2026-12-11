@@ -325,7 +325,7 @@ EXPECTED = {
                    "REDOS001", "REDOS002", "LOG001", "LOG002", "ZIP001", "TLS002", "CRY001", "CRY005",
                    "LDAP001", "CSRF001", "HDR001", "DESER001", "DBG001",
                    "CRY002", "CRY003", "SEC003", "SEC004", "XPATH001", "CRY006", "EVAL005",
-                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "SEC007", "EVAL008", "TIMEOUT001", "DOS001", "TMO001"},
+                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "SEC007", "EVAL008", "TIMEOUT001", "DOS001", "TMO001", "LIB001"},
     "ts_vuln.ts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.mts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.cts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
@@ -462,7 +462,7 @@ PINNED_MATRIX = {
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
-    ("EVAL006", "py"), ("EVAL007", "rb"), ("EVAL008", "js"), ("EVAL009", "php"), ("LIB001", "py"), ("LIB001", "php"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
+    ("EVAL006", "py"), ("EVAL007", "rb"), ("EVAL008", "js"), ("EVAL009", "php"), ("LIB001", "py"), ("LIB001", "php"), ("LIB001", "js"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
     ("HDR001", "cs"), ("HDR001", "rs"),
     ("HDR002", "go"), ("HDR002", "js"), ("HDR002", "py"), ("HDR002", "php"), ("HDR002", "rb"), ("JWT001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
@@ -13400,12 +13400,13 @@ class TestCache(unittest.TestCase):
         to C# (issue #781), and to 140 when SSTI001 was ported
         to C# (issue #705), and to 141 when TMO001 was ported
         to JavaScript (issue #857), and to 142 when
-        LIB001 was ported to PHP (issue #924); the version-3
+        LIB001 was ported to PHP (issue #924), and to 145 when
+        LIB001 was ported to JavaScript (issue #970); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 142,
-                         "CACHE_VERSION must be 142 after the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 145,
+                         "CACHE_VERSION must be 145 after the LIB001 JS port (issue #970) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
@@ -18994,6 +18995,68 @@ class TestLib001Php(unittest.TestCase):
             "$obj->dl($_GET['ext']);\n",
         ):
             self.assertEqual(self._scan_php(code), [],
+                             "expected no LIB001 for:\n" + code)
+
+
+class TestIssue970Lib001Js(unittest.TestCase):
+    """ffi-napi / koffi / process.dlopen load a native library and run
+    its initialisers, so a user-controlled path is arbitrary native
+    code execution; a literal or allowlist-resolved path is a normal
+    dependency (issue #970)."""
+
+    @staticmethod
+    def _scan_js(code):
+        with tempfile.NamedTemporaryFile(suffix=".js", mode="w",
+                                         delete=False) as tmp:
+            tmp.write(code)
+            path = tmp.name
+        try:
+            _code, findings = scan(path)
+        finally:
+            os.unlink(path)
+        return [f for f in findings if f["rule_id"] == "LIB001"]
+
+    def test_user_controlled_library_paths_flag_high(self):
+        for code in (
+            "const ffi = require('ffi-napi');\n"
+            "app.get('/load', (req, res) => {\n"
+            "  const lib = ffi.Library(req.query.path, {});\n});\n",
+            "const koffi = require('koffi');\n"
+            "app.get('/load', (req, res) => {\n"
+            "  koffi.load(req.query.lib);\n});\n",
+            "app.get('/load', (req, res) => {\n"
+            "  process.dlopen(module, req.query.native);\n});\n",
+            "const koffi = require('koffi');\n"
+            "const name = req.query.name;\n"
+            "koffi.load('/opt/' + name + '.so');\n",
+            "const ffi = require('ffi-napi');\n"
+            "const name = req.query.name;\n"
+            "ffi.Library(`/opt/${name}.so`, {});\n",
+            "const FFI = require('ffi-napi');\n"
+            "FFI.Library(req.query.path, {});\n",
+        ):
+            hits = self._scan_js(code)
+            self.assertEqual(len(hits), 1,
+                             "expected one LIB001 for:\n" + code)
+            self.assertEqual(hits[0]["severity"], "high")
+            self.assertEqual(hits[0]["cwe"], "CWE-829")
+
+    def test_literal_and_allowlisted_paths_stay_silent(self):
+        for code in (
+            "const ffi = require('ffi-napi');\n"
+            "ffi.Library('/usr/lib/libm.so.6', {});\n",
+            "const koffi = require('koffi');\n"
+            "koffi.load('/usr/lib/' + 'libm.so.6');\n",
+            "process.dlopen(module, '/usr/lib/libssl.so');\n",
+            "const koffi = require('koffi');\n"
+            "const ALLOWED_LIBS = { m: '/usr/lib/libm.so.6' };\n"
+            "app.get('/load', (req, res) => {\n"
+            "  koffi.load(ALLOWED_LIBS[req.query.name]);\n});\n",
+            "const koffi = require('koffi');\n"
+            "// koffi.load(req.query.lib);\n",
+            "const note = \"koffi.load(req.query.lib)\";\n",
+        ):
+            self.assertEqual(self._scan_js(code), [],
                              "expected no LIB001 for:\n" + code)
 
 

@@ -226,3 +226,17 @@ timedServer2.setTimeout(5000); // TMO001-safe: setTimeout
 timedServer2.listen(8081);
 const timedServer3 = http.createServer({ headersTimeout: 60000, requestTimeout: 300000 }, (req, res) => { res.end('ok'); });
 timedServer3.listen(8082); // TMO001-safe: headersTimeout/requestTimeout options
+
+
+// --- Issue #970: LIB001 safe counterparts (must stay silent) ---
+const ffiClean = require('ffi-napi');
+const koffiClean = require('koffi');
+const ALLOWED_LIBS = { m: '/usr/lib/libm.so.6', ssl: '/usr/lib/libssl.so' };
+app.get('/load-safe', (req, res) => {
+  const a = ffiClean.Library('/usr/lib/libm.so.6', {}); // LIB001-safe: literal path
+  const b = koffiClean.load(ALLOWED_LIBS[req.query.name]); // LIB001-safe: allowlist-resolved
+  process.dlopen(module, '/usr/lib/libssl.so'); // LIB001-safe: literal path
+  // koffiClean.load(req.query.lib); // LIB001-safe: commented out
+  const note = "koffi.load(req.query.lib)"; // LIB001-safe: sink named only in a string
+  res.send('ok');
+});

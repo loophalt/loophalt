@@ -335,3 +335,14 @@ app.use(express.json({ limit: Infinity })); // DOS001
 const http = require('http');
 const server = http.createServer((req, res) => { res.end('ok'); });
 server.listen(8080); // TMO001
+
+
+// --- Issue #970: LIB001 native library from a user-controlled path ---
+const ffi = require('ffi-napi');
+const koffi = require('koffi');
+app.get('/load', (req, res) => {
+  const lib = ffi.Library(req.query.path, {}); // LIB001
+  const lib2 = koffi.load(req.query.lib); // LIB001
+  process.dlopen(module, req.query.native); // LIB001
+  res.send('ok');
+});
