@@ -492,7 +492,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-redir001"></a>REDIR001 | medium | Open redirect — target taken from user input (JS/TS, Python, Go, PHP, Ruby `redirect_to`) |
 | <a name="rule-zip001"></a>ZIP001 | high | Zip Slip — archive extraction without path validation (Go: `archive/zip` / `archive/tar` member names; Ruby: rubyzip `entry.extract` / `zip.extract` with entry-name paths; C#: `ZipFile.ExtractToDirectory` / `ZipArchiveEntry.ExtractToFile` with entry-name paths) |
 | <a name="rule-csrf001"></a>CSRF001 | medium | State-changing routes / PHP POST handling, no CSRF protection (Express, Flask, Go net/http, Rust axum / actix-web; app-level heuristic, entrypoint files only except PHP) |
-| <a name="rule-csrf002"></a>CSRF002 | medium | Rails CSRF protection disabled — `skip_before_action :verify_authenticity_token` / `skip_forgery_protection`, or `protect_from_forgery with: :null_session` in a controller that renders HTML forms |
+| <a name="rule-csrf002"></a>CSRF002 | medium | CSRF protection explicitly disabled — Rails `skip_before_action :verify_authenticity_token` / `skip_forgery_protection`, or `protect_from_forgery with: :null_session` in a controller that renders HTML forms; Laravel `VerifyCsrfToken::$except = ['*']` (or a leading-wildcard pattern) disables CSRF site-wide |
 | <a name="rule-upl001"></a>UPL001 | high | File upload accepted without type validation |
 | <a name="rule-redos001"></a>REDOS001 | medium | ReDoS — regex with nested quantifiers |
 | <a name="rule-redos002"></a>REDOS002 | high | ReDoS / pattern injection — `RegExp` built from user input (JS, Python, Go, PHP, Ruby) |

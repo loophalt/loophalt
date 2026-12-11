@@ -360,6 +360,7 @@ EXPECTED = {
                      "RAND004", "JWT001", "JWT002", "NOSQL001", "ERR001", "CORS001", "DBG001",
                      "CRY003", "CRY004", "SEC003", "SEC004", "PATH002", "XPATH001", "CRY006",
                      "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001", "SES001", "XSS005"},
+    "php_csrf_vuln.php": {"CSRF002", "SQLI004", "HDR001"},
     "blade_vuln.blade.php": {"XSS005"},
     "mail_php.php": {"CRLF002"},
     "hdr002_vuln.php": {"HDR002", "SEC002"},
@@ -395,7 +396,7 @@ EXPECTED["php_vuln.phtml"] = EXPECTED["php_vuln.php"]
 
 CLEAN = ["py_concat_clean.py", "php_concat_clean.php",
          "js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_clean.py", "go_clean.go",
-         "php_clean.php", "blade_clean.blade.php", "all_clean.js", "v2_clean.js", "v2_clean.py",
+         "php_clean.php", "php_csrf_clean.php", "blade_clean.blade.php", "all_clean.js", "v2_clean.js", "v2_clean.py",
          "v2_clean.php", "v2_clean.go", "mktemp_clean.py", "mktemp_clean.js",
          "go_text_template_clean.go", "ruby_clean.rb", "ruby_clean.erb",
          "ruby_redirect_clean.rb", "tf_clean.tf", "k8s_clean.yaml",
@@ -455,7 +456,7 @@ PINNED_MATRIX = {
     ("CRY006", "go"), ("CRY006", "js"), ("CRY006", "php"), ("CRY006", "py"),
     ("CRY006", "rb"), ("CRY006", "rs"), ("CRY007", "cs"), ("CRY007", "go"), ("CRY007", "js"),
     ("CRY007", "php"), ("CRY007", "py"), ("CRY007", "rb"), ("CRY007", "rs"), ("CSRF001", "go"), ("CSRF001", "js"),
-    ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"), ("DESER001", "cs"),
+    ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF002", "rb"), ("CSRF002", "php"), ("DBG001", "go"), ("DBG001", "js"),    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"), ("DESER001", "cs"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
     ("DISP001", "cs"), ("DISP001", "go"), ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
     ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("DOS001", "py"), ("DOS001", "cs"), ("DOS001", "js"), ("PLG001", "go"), ("LIB002", "rs"),
@@ -5084,6 +5085,77 @@ class TestFixtures(unittest.TestCase):
         self.assertEqual(self._scan_source(bare, ".rb"), [],
                          "bare :null_session with no HTML render must stay "
                          "silent")
+
+    def test_php_csrf002_fixture_lines(self):
+        """Issue #973: every CSRF002-marked line in the dedicated PHP
+        fixture fires CSRF002, and no other line in it does."""
+        for name in ("php_csrf_vuln.php",):
+            _code, findings = scan(os.path.join(FIX, name))
+            hit_lines = {f["line"] for f in findings
+                         if f["rule_id"] == "CSRF002"}
+            with open(os.path.join(FIX, name),
+                      encoding="utf-8") as fh:
+                lines = fh.readlines()
+            expected_lines = {
+                i for i, line in enumerate(lines, 1)
+                if "// CSRF002" in line
+            }
+            self.assertEqual(
+                hit_lines, expected_lines,
+                f"{name}: CSRF002 fixture lines mismatch: "
+                f"missing {sorted(expected_lines - hit_lines)}, "
+                f"extra {sorted(hit_lines - expected_lines)}")
+            self.assertEqual(
+                {f["severity"] for f in findings
+                 if f["rule_id"] == "CSRF002"}, {"medium"})
+
+    def test_php_csrf002_silent_idioms(self):
+        """Issue #973: a specific URI ('stripe/webhook') and a scoped
+        wildcard ('stripe/*') stay clean, as do a commented-out $except,
+        the sink named only in a string, $except in another class, and a
+        bare assignment with no VerifyCsrfToken class — while '*' and a
+        leading-wildcard pattern fire, in either array spelling."""
+        clean = (
+            "<?php\n"
+            "class VerifyCsrfToken extends Middleware {\n"
+            "    protected $except = ['stripe/webhook'];\n"
+            "}\n"
+            "class VerifyCsrfToken extends Middleware {\n"
+            "    protected $except = ['stripe/*'];\n"
+            "}\n"
+            "class VerifyCsrfToken extends Middleware {\n"
+            "    // protected $except = ['*'];\n"
+            "    protected $doc = \"VerifyCsrfToken \\$except = ['*']\";\n"
+            "}\n"
+            "class OtherMiddleware {\n"
+            "    protected $except = ['*'];\n"
+            "}\n"
+            "$except = ['*'];\n"
+        )
+        self.assertEqual(self._scan_source(clean, ".php"), [],
+                         "CSRF002 clean idioms must not fire in .php")
+        vuln = (
+            "<?php\n"
+            "class VerifyCsrfToken extends Middleware {\n"
+            "    protected $except = ['*'];\n"
+            "}\n"
+            "class VerifyCsrfToken extends Middleware {\n"
+            "    protected $except = [\n"
+            "        '*/webhook',\n"
+            "    ];\n"
+            "}\n"
+            "class VerifyCsrfToken extends Middleware {\n"
+            "    protected $except = array(\"*\");\n"
+            "}\n"
+        )
+        findings = self._scan_source(vuln, ".php")
+        csrf = [f for f in findings if f["rule_id"] == "CSRF002"]
+        self.assertEqual({f["line"] for f in csrf}, {3, 6, 11},
+                         "'*' (line 3), a leading wildcard in a "
+                         "multi-line array (line 6) and array() syntax "
+                         "(line 11) must each fire CSRF002 once")
+        self.assertEqual(len(csrf), 3,
+                         "single-line + multi-line + array() = 3 findings")
 
     def test_dedupe_identical_findings(self):
         """Issue #55: a rule double-emitting the same finding on one
@@ -13399,12 +13471,13 @@ class TestCache(unittest.TestCase):
         Kubernetes checks, and to 139 when CORS002 was ported
         to C# (issue #781), and to 140 when SSTI001 was ported
         to C# (issue #705), and to 141 when TMO001 was ported
-        to JavaScript (issue #857); the version-3
+        to JavaScript (issue #857), and to 142 when CSRF002 was ported
+        to PHP (issue #973); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 141,
-                         "CACHE_VERSION must be 141 after the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 142,
+                         "CACHE_VERSION must be 142 after the CSRF002 PHP port (issue #973) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
