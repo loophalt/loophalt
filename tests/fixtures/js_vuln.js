@@ -335,3 +335,9 @@ app.use(express.json({ limit: Infinity })); // DOS001
 const http = require('http');
 const server = http.createServer((req, res) => { res.end('ok'); });
 server.listen(8080); // TMO001
+// --- Issue #969: ASSERT001 console.assert() as auth validation ---
+app.get('/admin', (req, res) => {
+  console.assert(req.user && req.user.isAdmin, 'admin only'); // ASSERT001
+  console.assert(session.role === 'admin'); // ASSERT001
+  res.send(secret);
+});

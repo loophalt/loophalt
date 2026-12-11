@@ -226,3 +226,9 @@ timedServer2.setTimeout(5000); // TMO001-safe: setTimeout
 timedServer2.listen(8081);
 const timedServer3 = http.createServer({ headersTimeout: 60000, requestTimeout: 300000 }, (req, res) => { res.end('ok'); });
 timedServer3.listen(8082); // TMO001-safe: headersTimeout/requestTimeout options
+// --- Issue #969: ASSERT001 safe counterparts (must stay silent) ---
+console.assert(items.length > 0, 'items must not be empty'); // ASSERT001-safe: internal invariant
+assert.ok(req.user && req.user.isAdmin, 'admin only'); // ASSERT001-safe: node:assert throws
+if (!req.user || !req.user.isAdmin) { throw new Error('admin only'); } // ASSERT001-safe: real check
+// console.assert(req.user.isAdmin); // ASSERT001-safe: commented out
+const assertNote = "console.assert(req.user.isAdmin)"; // ASSERT001-safe: in a string
