@@ -6,6 +6,20 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **PATH003 ported to Go (fixes #965)** — a temp-dir path
+  (`os.TempDir()` or a `/tmp/` literal) built from `math/rand`,
+  `time.Now()` or `os.Getpid()`, or a fixed name, written via
+  `os.WriteFile`/`os.Create`/`os.OpenFile` without `os.O_EXCL` now
+  fires PATH003 (high, CWE-377): the name is guessable, so a local
+  attacker can pre-create a symlink at that path and redirect the
+  write. The build may sit in a variable (tracked forward in file
+  order, so a reassignment to a safe value clears it), arrive across
+  `+=` statements, wrap across lines, or sit inline in the sink
+  call. `os.CreateTemp`/`ioutil.TempFile`, `OpenFile` with
+  `O_CREATE|O_EXCL`, crypto-random names and commented-out code
+  stay silent. Go fixtures extended and covered by selftest;
+  `scan --rules` lists PATH003 with `py,js,go`; `CACHE_VERSION` 141.
+
 - **SSTI001 ported to C# (fixes #705)** — `engine.CompileRenderStringAsync(key, template, model)` (RazorLight, the template is the 2nd argument), `engine.CompileRenderAsync(key, model)` with a dynamic key, `Scriban.Template.Parse(template)` and `Engine.Razor.RunCompile / Parse(template, ...)` (RazorEngine) now fire SSTI001 (high, CWE-1336) when the template argument is tainted, concatenated or `$""`-interpolated. A fixed literal template stays silent, as does user data passed only as the model. C# fixtures extended and covered by selftest; `scan --rules` lists SSTI001 with `js,py,go,php,rb,rs,cs`; `CACHE_VERSION` 140.
 
 - **CORS002 ported to C# (fixes #781)** — ASP.NET Core CORS policies

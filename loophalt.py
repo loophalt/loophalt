@@ -385,6 +385,11 @@ CACHE_VERSION = 139
 # RazorLight / Scriban / RazorEngine renders of a user-controlled
 # template string are now reported.
 CACHE_VERSION = 140
+# v141: PATH003 now checks Go files (issue #965), so previously silent
+# temp-dir paths built from math/rand, time.Now() or os.Getpid() (or a
+# fixed name) and written without O_EXCL are now reported and caches
+# need rescanning.
+CACHE_VERSION = 141
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -7112,12 +7117,259 @@ def _path003_js(ctx):
     return out
 
 
+# PATH003 — Go (issue #965): a temp-dir path (os.TempDir() or a /tmp/
+# literal) built from math/rand, time.Now() or os.Getpid() — or a fixed
+# name — and then written with os.WriteFile/os.Create/os.OpenFile
+# without O_EXCL is guessable, so a local attacker can pre-create a
+# symlink at that path and redirect the write. os.CreateTemp /
+# ioutil.TempFile create the file atomically and stay silent, as do
+# OpenFile calls carrying O_EXCL, crypto-random names and
+# commented-out code.
+_PATH003_GO_PREDICTABLE = re.compile(
+    r"\brand\.\w+\s*\(|time\.Now\s*\(\)|os\.Getpid\s*\(\)")
+_PATH003_GO_TMPDIR = re.compile(
+    r"os\.TempDir\s*\(\)|/tmp(?=/|[\"'`])")
+_PATH003_GO_SINK = re.compile(
+    r"(?<![\w.])(?:os|ioutil)\.(?:WriteFile|Create|OpenFile)\b")
+_PATH003_GO_ASSIGN = re.compile(
+    r"(?<![\w.])([A-Za-z_]\w*)\s*(?::=|=(?![=]))\s*(.+)")
+_PATH003_GO_LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"|`[^`]*`')
+_PATH003_GO_SAFE_RANDOM = re.compile(
+    r"\buuid\.New\w*\s*\(|\bNewRandom\s*\(")
+_PATH003_GO_BUILDERS = re.compile(
+    r"\b(?:filepath\.Join|path\.Join|os\.TempDir|fmt\.Sprintf|"
+    r"fmt\.Sprint)\b")
+
+
+def _path003_go_code_lines(lines):
+    """Go lines with // and /* */ comments masked to spaces.
+
+    String and rune literals are kept (a /tmp/ name lives in one),
+    and raw backtick strings may span lines. Masking preserves
+    length, so column offsets still match the original line.
+    """
+    out = []
+    in_block = False
+    in_raw = False
+    for line in lines:
+        chars = list(line)
+        i, n = 0, len(line)
+        in_str = None
+        while i < n:
+            if in_block:
+                if line.startswith("*/", i):
+                    chars[i] = chars[i + 1] = " "
+                    in_block = False
+                    i += 2
+                else:
+                    chars[i] = " "
+                    i += 1
+                continue
+            if in_raw:
+                if line[i] == "`":
+                    in_raw = False
+                i += 1
+                continue
+            if in_str:
+                if line[i] == "\\":
+                    i += 2
+                    continue
+                if line[i] == in_str:
+                    in_str = None
+                i += 1
+                continue
+            if line.startswith("//", i):
+                for k in range(i, n):
+                    chars[k] = " "
+                break
+            if line.startswith("/*", i):
+                chars[i] = chars[i + 1] = " "
+                in_block = True
+                i += 2
+                continue
+            if line[i] == "`":
+                in_raw = True
+            elif line[i] in "\"'":
+                in_str = line[i]
+            i += 1
+        out.append("".join(chars))
+    return out
+
+
+def _path003_go_marker(text, crypto_only):
+    """First predictable-name marker in text, or None.
+
+    rand.* is math/rand unless crypto/rand is the only rand import,
+    in which case it is the safe idiom (same rule as RAND003).
+    """
+    for m in _PATH003_GO_PREDICTABLE.finditer(text):
+        if crypto_only and m.group(0).startswith("rand."):
+            continue
+        return m
+    return None
+
+
+def _path003_go_fixed(text, crypto_only, known=()):
+    """True when text builds a wholly fixed name: a string literal
+    with no dynamic part once the literal and the path builders are
+    removed. Variables in `known` (already tracked as fixed) do not
+    count as dynamic. A crypto-random part is never fixed.
+    """
+    if _PATH003_GO_SAFE_RANDOM.search(text):
+        return False
+    if crypto_only and re.search(r"\brand\.\w+\s*\(", text):
+        return False
+    if not _PATH003_GO_LITERAL.search(text):
+        return False
+    rest = _PATH003_GO_LITERAL.sub("", text)
+    rest = _PATH003_GO_BUILDERS.sub("", rest)
+    for v in known:
+        rest = re.sub(r"\b" + re.escape(v) + r"\b", "", rest)
+    return not re.search(r"[A-Za-z_]", rest)
+
+
+def _path003_go_track(name, rhs, tmp_vars, pred_vars, fixed_vars,
+                      crypto_only):
+    """(Re)compute whether `name` holds a temp path and/or a
+    guessable (predictable or fixed) part, from an assignment RHS.
+    Reassignment to a safe value clears the flags; an os.CreateTemp /
+    TempFile result is the safe idiom and clears all three.
+    """
+    if re.search(r"\b(?:CreateTemp|TempFile)\s*\(", rhs):
+        tmp_vars.discard(name)
+        pred_vars.discard(name)
+        fixed_vars.discard(name)
+        return
+    tmp = bool(_PATH003_GO_TMPDIR.search(rhs)) or any(
+        re.search(r"\b" + re.escape(v) + r"\b", rhs) for v in tmp_vars)
+    pred = bool(_path003_go_marker(rhs, crypto_only)) or any(
+        re.search(r"\b" + re.escape(v) + r"\b", rhs) for v in pred_vars)
+    fixed = _path003_go_fixed(rhs, crypto_only,
+                              fixed_vars | tmp_vars) or (
+        not pred and any(
+            re.search(r"\b" + re.escape(v) + r"\b", rhs)
+            for v in fixed_vars)
+        and _path003_go_fixed(rhs + ' ""', crypto_only, fixed_vars))
+    for flag, varset in ((tmp, tmp_vars), (pred, pred_vars),
+                         (fixed, fixed_vars)):
+        if flag:
+            varset.add(name)
+        else:
+            varset.discard(name)
+
+
+def _path003_go(ctx):
+    """Predictable temp path written without O_EXCL (Go, #965).
+
+    A temp-dir path (os.TempDir() or a /tmp/ literal) built from
+    math/rand, time.Now() or os.Getpid(), or a fixed name, written
+    via os.WriteFile/os.Create/os.OpenFile without os.O_EXCL lets a
+    local attacker pre-plant a symlink at the guessable name. The
+    build may sit in a variable (tracked forward in file order, so a
+    reassignment to a safe value clears it), arrive across +=
+    statements, or sit inline in the sink's first argument.
+    os.CreateTemp/ioutil.TempFile and OpenFile with O_EXCL create
+    the file atomically and stay silent, as do crypto-random names
+    and commented-out code.
+    """
+    crypto_only = (
+        any('"crypto/rand"' in line for line in ctx.lines)
+        and not any('"math/rand' in line for line in ctx.lines))
+    code_lines = _path003_go_code_lines(ctx.lines)
+    tmp_vars, pred_vars, fixed_vars = set(), set(), set()
+    out = []
+    for i, code in enumerate(code_lines, 1):
+        seen = set()
+        for m in _PATH003_GO_ASSIGN.finditer(code):
+            if m.group(1) in seen or _in_string(code, m.start(), "go"):
+                continue
+            seen.add(m.group(1))
+            rhs = m.group(2)
+            # A build may wrap across lines; collect until the
+            # parens balance so the predictable part is seen.
+            k = i
+            while rhs.count("(") > rhs.count(")") and k < len(code_lines):
+                rhs += " " + code_lines[k].strip()
+                k += 1
+            _path003_go_track(m.group(1), rhs, tmp_vars,
+                              pred_vars, fixed_vars, crypto_only)
+        # `p += <part>` after `p = "/tmp/up-"`: the pieces of the
+        # name may arrive in separate statements. A predictable part
+        # taints; a dynamic non-predictable part (a crypto-random
+        # suffix) means the name is no longer fixed.
+        m = _AUGASSIGN_PATTERNS["go"].search(code)
+        if m and not _in_string(code, m.start(), "go"):
+            name, rhs = m.group(1), m.group(2)
+            if name in tmp_vars or _PATH003_GO_TMPDIR.search(rhs):
+                tmp_vars.add(name)
+            if _path003_go_marker(rhs, crypto_only):
+                pred_vars.add(name)
+            elif not _path003_go_fixed(rhs, crypto_only, fixed_vars):
+                fixed_vars.discard(name)
+        matches = list(re.finditer(_PATH003_GO_SINK.pattern + r"\s*\(",
+                                   code))
+        real = [j for j, m in enumerate(matches)
+                if not _in_string(code, m.start(), "go")]
+        if not real:
+            continue
+        yields = list(_iter_call_args(code_lines, i,
+                                      _PATH003_GO_SINK.pattern))
+        for j in real:
+            if j >= len(yields):
+                continue
+            args = yields[j]
+            if "O_EXCL" in args:
+                continue
+            first = _first_arg(args).strip()
+            if not first:
+                continue
+            sink = re.sub(r"\s*\($", "", matches[j].group(0))
+            marker = _path003_go_marker(first, crypto_only)
+            guessable_var = next(
+                (v for v in sorted(pred_vars | fixed_vars)
+                 if re.search(r"\b" + re.escape(v) + r"\b", first)),
+                None)
+            tmp_present = bool(_PATH003_GO_TMPDIR.search(first)) or any(
+                re.search(r"\b" + re.escape(v) + r"\b", first)
+                for v in tmp_vars)
+            if not tmp_present:
+                continue
+            if marker:
+                taint = _taint_note(None, marker.group(0), sink + "()")
+            elif guessable_var is not None:
+                taint = _taint_note(guessable_var,
+                                    "predictable temp path",
+                                    sink + "()")
+            elif _path003_go_fixed(first, crypto_only,
+                                   fixed_vars | tmp_vars):
+                taint = _taint_note(None, "fixed temp path",
+                                    sink + "()")
+            else:
+                continue
+            out.append(ctx.hit(
+                "PATH003", "high",
+                "Predictable temporary file name "
+                "(predictable temp path written without O_EXCL)",
+                i,
+                "A temp-dir path built from math/rand, time.Now() or "
+                "os.Getpid(), or a fixed name, is guessable, so a "
+                "local attacker can pre-create a symlink at that "
+                "path and redirect the write through it.",
+                "Create the file atomically with "
+                'os.CreateTemp("", "up-*"), or pass '
+                "os.O_CREATE|os.O_EXCL to os.OpenFile.",
+                taint=taint))
+    return out
+
+
 def rule_PATH003(ctx):
     """tempfile.mktemp() returns a predictable name (race/symlink attack).
 
     Python: tempfile.mktemp(). JavaScript (issue #923): a /tmp/ (or
     os.tmpdir()) path built from Math.random()/Date.now()/process.pid
-    and written with fs.
+    and written with fs. Go (issue #965): a temp-dir path built from
+    math/rand, time.Now() or os.Getpid() (or a fixed name) written
+    without O_EXCL.
     """
     if ctx.lang == "py":
         imported = _py_imports_module(ctx.lines, "tempfile") or any(
@@ -7144,6 +7396,8 @@ def rule_PATH003(ctx):
         return out
     if ctx.lang == "js":
         return _path003_js(ctx)
+    if ctx.lang == "go":
+        return _path003_go(ctx)
     return []
 
 
@@ -21342,7 +21596,7 @@ RULES = [
     ("CMD008", ("rb",), rule_CMD008),
     ("PATH001", ("js", "py", "go", "php", "rb", "rs"), rule_PATH001),
     ("PATH002", ("js", "py", "go", "php", "rs", "cs"), rule_PATH002),
-    ("PATH003", ("py", "js"), rule_PATH003),
+    ("PATH003", ("py", "js", "go"), rule_PATH003),
     ("RAND001", ("js",), rule_RAND001),
     ("RAND002", ("py",), rule_RAND002),
     ("RAND003", ("go",), rule_RAND003),
