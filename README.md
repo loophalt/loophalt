@@ -18,7 +18,7 @@ This project is tested with BrowserStack.
 **Loophalt** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
 crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#
-and Dockerfiles, plus Terraform and Kubernetes manifests**. 125 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
+and Dockerfiles, plus Terraform and Kubernetes manifests**. 127 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
 
@@ -415,7 +415,7 @@ Loophalt found 3 issue(s): 1 critical, 2 high, 0 medium
   (no shell). Never concatenate input into a command string.
 ```
 
-## Rules (125)
+## Rules (127)
 The catalogue is also available as JSON — the same fields
 `scan --explain` shows — so docs and tooling need not maintain the
 list by hand:
@@ -552,6 +552,8 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-kub002"></a>KUB002 | medium | Kubernetes: `allowPrivilegeEscalation: true` |
 | <a name="rule-kub003"></a>KUB003 | medium | Kubernetes: pod shares a host namespace (`hostNetwork`/`hostPID`/`hostIPC`) |
 | <a name="rule-kub004"></a>KUB004 | medium | Kubernetes: container image unpinned or `:latest` |
+| <a name="rule-gha001"></a>GHA001 | high | GitHub Actions: `pull_request_target` checks out untrusted PR head |
+| <a name="rule-gha002"></a>GHA002 | high | GitHub Actions: untrusted `${{ github.event.* }}` / `github.head_ref` interpolated in `run:` |
 | <a name="rule-tmo001"></a>TMO001 | medium | Go `http.ListenAndServe` / `http.Server` with no timeouts (Slowloris, app-level heuristic) |
 | <a name="rule-ses001"></a>SES001 | medium | Session fixation — PHP `session_id()` called with user-controlled input; Python Django login that writes `request.session[...]` after `authenticate()` with no `cycle_key()`/`flush()` (CWE-384) |
 

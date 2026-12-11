@@ -6,6 +6,21 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **GHA001 & GHA002: GitHub Actions workflow security rules (fixes #931)**
+  — workflow YAML files under `.github/workflows/*.yml|yaml` (and
+  workflow files scanned directly or via repo root) now check for
+  `on: pull_request_target` combined with `actions/checkout` checking out
+  an untrusted PR head (`GHA001`, high, CWE-829) and untrusted
+  `${{ github.event.* }}` / `${{ github.head_ref }}` expressions
+  interpolated inside single-line or multi-line `run:` scripts
+  (`GHA002`, high, CWE-78). Plain `pull_request` triggers,
+  `pull_request_target` without PR-head checkout, passing expressions
+  via `env:` and referencing `"$VAR"`, and commented-out lines stay
+  silent. Workflow fixtures added (`gha_vuln.yaml` / `gha_clean.yaml`),
+  `("GHA001", "yaml")` and `("GHA002", "yaml")` pinned in
+  `PINNED_MATRIX`, and `TestGhaWorkflowRules` added to selftest;
+  `scan --rules` lists both with `yaml`; `CACHE_VERSION` 133.
+
 - **DOS001 ported to JavaScript (fixes #917)** — a
   `req.on('data', ...)` handler that accumulates chunks into a
   string, Buffer or array (`body += chunk`, `chunks.push(chunk)`)

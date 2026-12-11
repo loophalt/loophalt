@@ -370,6 +370,9 @@ CACHE_VERSION = 121
 # same-named local no longer taints the module-level variable and
 # caches need rescanning.
 CACHE_VERSION = 122
+# v133: GHA001 and GHA002 now scan GitHub Actions workflow YAML files
+# (issue #931), so previously silent workflows need rescanning.
+CACHE_VERSION = 133
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -20511,6 +20514,134 @@ def rule_KUB003(ctx):
     return out
 
 
+_GHA_PR_HEAD_REF = re.compile(
+    r"(?:\bgithub\.event\.pull_request\.head\.(?:sha|ref)\b"
+    r"|\bgithub\.head_ref\b"
+    r"|refs/pull/\$\{\{[^}]*\}\}/(?:head|merge))"
+)
+_GHA_UNTRUSTED_EXPR = re.compile(
+    r"\$\{\{[^}]*\b(?:github\.event\.|github\.head_ref\b)[^}]*\}\}"
+)
+
+
+def _is_gha_workflow(ctx):
+    """True when a YAML file is a GitHub Actions workflow."""
+    norm = ctx.path.replace("\\", "/")
+    if re.search(r"(?:^|/)\.github/workflows/[^/]+\.ya?ml$",
+                 norm, re.IGNORECASE):
+        return True
+    has_on = False
+    has_jobs = False
+    for _, line in _iac_lines(ctx):
+        if re.match(r"""^(?:['"]?on['"]?)\s*:""", line):
+            has_on = True
+        elif re.match(r"^jobs\s*:", line):
+            has_jobs = True
+        if has_on and has_jobs:
+            return True
+    return False
+
+
+def _has_pull_request_target(ctx):
+    """True when the workflow's top-level `on:` trigger includes pull_request_target."""
+    in_on = False
+    for _, line in _iac_lines(ctx):
+        code = re.sub(r"#.*$", "", line)
+        if re.match(r"""^(?:['"]?on['"]?)\s*:""", code):
+            if re.search(r"\bpull_request_target\b", code):
+                return True
+            in_on = True
+            continue
+        if in_on:
+            if re.match(r"^[^\s-]", code):
+                in_on = False
+            elif re.search(r"\bpull_request_target\b", code):
+                return True
+    return False
+
+
+def rule_GHA001(ctx):
+    """GitHub Actions: pull_request_target checks out untrusted PR head."""
+    if not _is_gha_workflow(ctx) or not _has_pull_request_target(ctx):
+        return []
+    out = []
+    in_checkout = False
+    checkout_indent = 0
+    for i, line in _iac_lines(ctx):
+        code = re.sub(r"#.*$", "", line)
+        indent = len(line) - len(line.lstrip())
+        if in_checkout and re.match(r"^\s*-\s+", code) and indent <= checkout_indent:
+            in_checkout = False
+        elif in_checkout and indent < checkout_indent and code.strip():
+            in_checkout = False
+        if re.match(r"^\s*(?:-\s*)?uses:\s*['\"]?actions/checkout\b", code):
+            in_checkout = True
+            checkout_indent = indent
+            continue
+        if in_checkout:
+            m = re.match(r"^\s*ref:\s*(.+)", code)
+            if m and _GHA_PR_HEAD_REF.search(m.group(1)):
+                out.append(ctx.hit(
+                    "GHA001", "high",
+                    "pull_request_target checks out untrusted PR head", i,
+                    "pull_request_target runs with the base repository's "
+                    "write token and secrets; checking out the pull "
+                    "request head lets an untrusted fork PR execute "
+                    "arbitrary code in that privileged context.",
+                    "Use `on: pull_request` when running PR code, or "
+                    "check out the base branch instead of the PR head."))
+    return out
+
+
+def rule_GHA002(ctx):
+    """GitHub Actions: untrusted context interpolated in run: script."""
+    if not _is_gha_workflow(ctx):
+        return []
+    out = []
+    in_run_block = False
+    run_indent = 0
+    for i, line in _iac_lines(ctx):
+        indent = len(line) - len(line.lstrip())
+        if in_run_block:
+            if indent <= run_indent:
+                in_run_block = False
+            else:
+                if _GHA_UNTRUSTED_EXPR.search(line):
+                    out.append(ctx.hit(
+                        "GHA002", "high",
+                        "Untrusted GitHub context interpolated in run: script",
+                        i,
+                        "Expressions like `${{ github.event.* }}` and "
+                        "`${{ github.head_ref }}` are substituted textually "
+                        "into the shell script before execution, allowing "
+                        "an attacker-controlled title, body, or branch "
+                        "name to inject arbitrary shell commands.",
+                        "Pass the expression through a step `env:` "
+                        "variable and reference it as a quoted shell "
+                        "variable (`\"$VAR\"`) inside `run:`."))
+                continue
+        m = re.match(r"^\s*(?:-\s*)?run:\s*(.*)$", line)
+        if not m:
+            continue
+        rest = m.group(1).strip()
+        if re.match(r"^[|>][+-]?(?:\s+#.*)?$", rest):
+            in_run_block = True
+            run_indent = indent
+        elif _GHA_UNTRUSTED_EXPR.search(rest):
+            out.append(ctx.hit(
+                "GHA002", "high",
+                "Untrusted GitHub context interpolated in run: script", i,
+                "Expressions like `${{ github.event.* }}` and "
+                "`${{ github.head_ref }}` are substituted textually "
+                "into the shell script before execution, allowing "
+                "an attacker-controlled title, body, or branch "
+                "name to inject arbitrary shell commands.",
+                "Pass the expression through a step `env:` "
+                "variable and reference it as a quoted shell "
+                "variable (`\"$VAR\"`) inside `run:`."))
+    return out
+
+
 def rule_KUB004(ctx):
     """Container image unpinned or :latest (the DOCK002 lesson, for
     Kubernetes manifests)."""
@@ -20778,7 +20909,7 @@ def rule_EXTRACT001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 125 rules
+# Rule registry — 127 rules
 
 # ---------------------------------------------------------------------------
 
@@ -20915,6 +21046,8 @@ RULES = [
     ("KUB002", ("yaml",), rule_KUB002),
     ("KUB003", ("yaml",), rule_KUB003),
     ("KUB004", ("yaml",), rule_KUB004),
+    ("GHA001", ("yaml",), rule_GHA001),
+    ("GHA002", ("yaml",), rule_GHA002),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
     ("SES001", ("php", "py"), rule_SES001),
 
@@ -20967,6 +21100,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "KUB001": "CWE-250", "KUB002": "CWE-250",
     "KUB003": "CWE-200", "KUB004": "CWE-829",
+    "GHA001": "CWE-829", "GHA002": "CWE-78",
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",
     "SQLI004": "CWE-89", "SQLI005": "CWE-89", "SQLI006": "CWE-89", "SQLI007": "CWE-89",
