@@ -23,7 +23,7 @@ itself (`loophalt scan --rules`); regenerate after any rule change.
 Exit codes: `0` clean at the `--fail-on` threshold, `1` findings at or
 above it, `2` usage/environment errors (missing path, bad git ref).
 
-## Rules (125)
+## Rules (127)
 | Rule | CWE | Languages |
 | --- | --- | --- |
 | SEC001 | CWE-798 | js,py,go,php,cs,rs,rb,tf,yaml,docker |
@@ -52,7 +52,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | CMD008 | CWE-78 | rb |
 | PATH001 | CWE-22 | js,py,go,php,rb,rs |
 | PATH002 | CWE-22 | js,py,go,php,rs,cs |
-| PATH003 | CWE-377 | py |
+| PATH003 | CWE-377 | py,js |
 | RAND001 | CWE-338 | js |
 | RAND002 | CWE-338 | py |
 | RAND003 | CWE-338 | go |
@@ -97,35 +97,36 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | LOG002 | CWE-117 | js,py,go,php,rb,cs |
 | LDAP001 | CWE-90 | js,py,php,rb,cs,rs |
 | HDR001 | CWE-693 | js,py,go,php,cs,rs |
-| HDR002 | CWE-693 | js,py,go,php |
-| SSTI001 | CWE-1336 | js,py,go,php,rb,rs |
+| HDR002 | CWE-693 | js,py,go,php,rb |
+| SSTI001 | CWE-1336 | js,py,go,php,rb,rs,cs |
 | COOKIE001 | CWE-614 | js,py,php,rb,rs |
 | RAND004 | CWE-338 | php |
 | RAND005 | CWE-338 | rb |
 | TLS003 | CWE-295 | js,py,php,rb,rs |
 | TLS004 | CWE-295 | go |
 | TLS005 | CWE-295 | cs |
-| CORS002 | CWE-942 | js,py,go,php,rb,rs |
+| CORS002 | CWE-942 | js,py,go,php,rb,rs,cs |
 | CRLF001 | CWE-113 | js,py,php,rb,cs |
 | CRLF002 | CWE-113 | php |
 | CMP001 | CWE-208 | js,py,go,php,rb,cs |
 | REDIR002 | CWE-601 | js |
 | XXE002 | CWE-611 | js |
-| XSS005 | CWE-79 | js,go,py,rb |
+| XSS005 | CWE-79 | js,go,py,rb,cs,php |
 | DESER002 | CWE-502 | js,py |
 | XSS006 | CWE-79 | py |
 | DESER003 | CWE-502 | rb |
 | DESER004 | CWE-502 | cs |
-| MASS001 | CWE-915 | rb,py,go |
+| MASS001 | CWE-915 | rb,py,go,rs |
 | DISP001 | CWE-470 | rb,php,py,go,cs |
 | SEC006 | CWE-798 | js,py,go,php,rb,cs,rs,tf,yaml,docker |
 | SEC007 | CWE-598 | py,js,rb |
 | PERM001 | CWE-732 | js,py,go,php,rb,rs,cs |
 | BIND001 | CWE-200 | js,py,go,php,rb,rs,cs |
-| SSH001 | CWE-295 | js,py,go,php,rb,rs |
+| SSH001 | CWE-295 | js,py,go,php,rb,rs,cs |
 | TIMEOUT001 | CWE-400 | py,rb,js,rs,cs |
-| DOS001 | CWE-400 | go |
+| DOS001 | CWE-400 | go,py,cs,js |
 | PLG001 | CWE-829 | go |
+| LIB002 | CWE-829 | rs |
 | EXC001 | CWE-703 | py,js,php,go,cs |
 | ASSERT001 | CWE-617 | py,php,cs |
 | CLEAR001 | CWE-319 | js,py,go,php,rb,cs,rs |
@@ -134,7 +135,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | DOCK003 | CWE-798 | docker |
 | DOCK004 | CWE-829 | docker |
 | DOCK005 | CWE-250 | docker |
-| TMO001 | CWE-400 | go |
+| TMO001 | CWE-400 | go,js |
 | XSS007 | CWE-79 | rb |
 | XSS008 | CWE-79 | cs |
 | LS001 | CWE-922 | js |
@@ -149,6 +150,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | KUB002 | CWE-250 | yaml |
 | KUB003 | CWE-200 | yaml |
 | KUB004 | CWE-829 | yaml |
+| KUB007 | CWE-693 | yaml |
 | XPATH001 | CWE-643 | js,py,php,rb,cs,rs |
-| SES001 | CWE-384 | php |
+| SES001 | CWE-384 | php,py |
 

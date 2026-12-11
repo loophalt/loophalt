@@ -295,3 +295,44 @@ fn cry005_safe(key: &GenericArray<u8, U16>, iv: &GenericArray<u8, U16>) {
     let _ = note;
     let _ = (_ok1, _ok2, _ok3);
 }
+
+// MASS001 clean (issue #915): a dedicated CreateUserRequest DTO
+// mapped field-by-field, a deny_unknown_fields model, a read-only
+// binding, and a config-file parse all stay silent.
+async fn mass_create_user_safe(Json(req): Json<CreateUserRequest>) {
+    let user = User { name: req.name, is_admin: false };
+    db.insert(user).await;
+}
+
+#[serde(deny_unknown_fields)]
+struct StrictProfile { name: String, is_admin: bool }
+
+async fn mass_create_profile_safe(Json(profile): Json<StrictProfile>) {
+    db.insert(profile).await;
+}
+
+async fn mass_read_only(Json(user): Json<User>) {
+    println!("{}", user.name);
+}
+
+async fn mass_config_safe() {
+    let cfg: Config = serde_json::from_str(include_str!("config.json")).unwrap();
+    db.insert(cfg).await;
+}
+
+// libloading with fixed paths (issue #859): literal, literal-var,
+// fixed-directory join, match-allowlisted and reassigned-to-constant
+// paths stay silent.
+fn load_fixed_library(user: &str) {
+    let _l1 = unsafe { libloading::Library::new("/opt/plugins/auth.so").unwrap() };
+    let p = "/opt/plugins/auth.so";
+    let _l2 = unsafe { libloading::Library::new(p).unwrap() };
+    let joined = std::path::Path::new("/opt/plugins").join("auth.so");
+    let _l3 = unsafe { libloading::Library::new(joined).unwrap() };
+    let allowed = match user { "a" => "/opt/plugins/a.so", _ => "/opt/plugins/b.so" };
+    let _l4 = unsafe { libloading::Library::new(allowed).unwrap() };
+    let mut reassigned = format!("/opt/plugins/{}.so", user);
+    reassigned = "/opt/plugins/auth.so".to_string();
+    let _l5 = unsafe { libloading::Library::new(&reassigned).unwrap() };
+    let _ = (_l1, _l2, _l3, _l4, _l5);
+}

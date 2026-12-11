@@ -1,0 +1,5 @@
+@* Fixture: clean Razor view (scanner must stay silent) *@
+@model string Name
+<h1>@Html.Raw("static")</h1>
+<h1>@Html.Raw(HtmlEncoder.Default.Encode(Model.Name))</h1>
+<h1>@Model.Name</h1>

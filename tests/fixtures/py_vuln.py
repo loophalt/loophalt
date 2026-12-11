@@ -372,6 +372,18 @@ def swallow_errors():
 # SEC006: a provider token in a known leaked format
 leaked_provider_token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
+# --- Issue #389: `global` assignment DOES taint the module variable ---
+import sys
+
+cmd389 = "safe"
+
+
+def set_cmd_389():
+    global cmd389
+    cmd389 = sys.argv[1]
+
+
+os.system(cmd389)  # CMD002 critical (tainted via global)
 # --- Issue #571: SEC007 credential in URL query string ---
 import requests
 
@@ -480,3 +492,30 @@ def render_markup_fstring(request):
 
 def render_markup_direct(user_input):
     return markupsafe.Markup(user_input)  # XSS005 (tainted argument)
+
+
+# --- Issue #916: DOS001 ported to Python (Flask body read, no cap) ---
+def upload_unbounded(request):
+    data = request.get_data()  # DOS001
+    return len(data)
+
+
+def upload_stream_unbounded(request):
+    return request.stream.read()  # DOS001
+
+
+def upload_data_unbounded(request):
+    return request.data  # DOS001
+
+# --- Issue #927: SES001 ported to Python (Django session fixation) ---
+def login_view(request):
+    user = authenticate(request, username=request.POST["u"], password=request.POST["p"])
+    request.session["user_id"] = user.id  # SES001
+    return user
+
+
+def login_view_two_step(request):
+    user = authenticate(request, username=request.POST["u"], password=request.POST["p"])
+    if user is not None:
+        request.session["_auth_user_id"] = str(user.pk)  # SES001
+    return user

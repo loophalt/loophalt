@@ -8,6 +8,7 @@ from flask_wtf.csrf import CSRFProtect
 app = Flask(__name__)
 CSRFProtect(app)
 app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
 
 ctx = ssl.create_default_context()
 

@@ -6,6 +6,130 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **TMO001 ported to JavaScript (fixes #857)** — Node
+  `http.createServer(...)` / `https.createServer(...)` / `new
+  http.Server(...)` followed by `.listen(...)` now fires TMO001
+  (medium, CWE-400) when no timeout is configured anywhere in the
+  file (`server.timeout = ...`, `server.setTimeout(...)`, or
+  `headersTimeout` / `requestTimeout` as createServer options or
+  property assignments). A server with any timeout set, a server
+  that is created but never started, and other frameworks'
+  `.listen(...)` (Express `app.listen`) stay silent, as do
+  `server.timeout = 0` / `setTimeout(0)` (zero means no timeout).
+  JS fixtures extended and covered by selftest; `scan --rules`
+  lists TMO001 with `go,js`; `CACHE_VERSION` 141.
+
+- **SSTI001 ported to C# (fixes #705)** — `engine.CompileRenderStringAsync(key, template, model)` (RazorLight, the template is the 2nd argument), `engine.CompileRenderAsync(key, model)` with a dynamic key, `Scriban.Template.Parse(template)` and `Engine.Razor.RunCompile / Parse(template, ...)` (RazorEngine) now fire SSTI001 (high, CWE-1336) when the template argument is tainted, concatenated or `$""`-interpolated. A fixed literal template stays silent, as does user data passed only as the model. C# fixtures extended and covered by selftest; `scan --rules` lists SSTI001 with `js,py,go,php,rb,rs,cs`; `CACHE_VERSION` 140.
+
+- **CORS002 ported to C# (fixes #781)** — ASP.NET Core CORS policies
+  calling `AllowAnyOrigin().AllowCredentials()` or
+  `SetIsOriginAllowed(_ => true)` / `SetIsOriginAllowed(origin => true)`
+  now fire CORS002 (high, CWE-942). Explicit origin allowlists
+  (`WithOrigins(...).AllowCredentials()`) and `AllowAnyOrigin()` without
+  credentials stay silent. C# fixtures, `REFERENCE.md`, and selftest
+  updated; `CACHE_VERSION` 139.
+
+- **KUB007** — Kubernetes seccomp profile is Unconfined. Use seccompProfile type RuntimeDefault, or a restricted Localhost profile. Block-mapping and safe/commented-text regressions added; scanner cache version 135.
+
+- **DOS001 ported to JavaScript (fixes #917)** — a
+  `req.on('data', ...)` handler that accumulates chunks into a
+  string, Buffer or array (`body += chunk`, `chunks.push(chunk)`)
+  with no byte-length guard, and `express.json()` /
+  `bodyParser` middleware configured with `limit: Infinity`
+  (incl. `Number.POSITIVE_INFINITY`), now fire DOS001 (medium,
+  CWE-400): one oversized request is buffered whole in memory.
+  An accumulator guarded by a length check that destroys/aborts
+  the request, a finite `limit:` option, a bare `express.json()`
+  (body-parser's 100kb default), a streamed (not buffered) chunk,
+  and commented-out or quoted sink text stay silent. JS fixtures
+  extended and covered by selftest (411 of 424 supported pairs
+  pinned); `scan --rules` lists DOS001 with `go,py,cs,js`;
+  `CACHE_VERSION` 114.
+
+- **PATH003 ported to JavaScript (fixes #923)** — a `/tmp/` (or
+  `os.tmpdir()`) path built from `Math.random()`, `Date.now()` or
+  `process.pid` and written with `fs.writeFile`/`writeFileSync`,
+  `createWriteStream` or `open`/`openSync` now fires PATH003 (high,
+  CWE-377): the name is guessable, so a local attacker can pre-create
+  a symlink at that path and redirect the write. The build may sit in
+  a variable (tracked forward in file order, so a reassignment to a
+  safe value clears it), arrive across `+=` statements, or sit inline
+  in the sink call, including template literals and
+  `path.join(os.tmpdir(), ...)`. `fs.mkdtempSync(path.join(os.tmpdir(),
+  'up-'))`, a crypto-random suffix, a fixed literal name, a build
+  with no write, and commented-out code stay silent. JS fixtures
+  added and covered by selftest (409 of 422 supported pairs pinned);
+  `scan --rules` lists PATH003 with `py,js`;
+  `CACHE_VERSION` 112.
+
+- **HDR002 Ruby gate widened to `ActionController::API`
+  (issue #854 follow-up)** — the Ruby port merged in #942 gated on
+  `ApplicationController` / `ActionController::Base` controllers, so
+  weak security-header values set in a Rails API controller stayed
+  silent. API controllers now fire HDR002 the same way; strong
+  values stay silent. Ruby fixtures extended and covered by
+  selftest; `CACHE_VERSION` 99.
+- **DOS001 ported to C# (fixes #920)** — ASP.NET Core
+  `Request.Body.CopyToAsync()` / `CopyTo()` and
+  `new StreamReader(Request.Body).ReadToEndAsync()` /
+  `ReadToEnd()` now fire DOS001 (medium, CWE-400) when no size
+  limit is configured in the file: one oversized request is copied
+  or read whole into memory. The same reads stay silent under a
+  `[RequestSizeLimit(n)]` attribute, a `MaxRequestBodySize`
+  assignment, or a `Request.ContentLength` comparison against a
+  byte cap, while `MaxRequestBodySize = null` (the no-limit
+  default), `[DisableRequestSizeLimit]`, a `ContentLength > 0`
+  emptiness check, and commented-out or quoted sink text still
+  fire or stay silent as appropriate. C# fixtures extended and
+  covered by selftest (409 of 422 supported pairs pinned);
+  `scan --rules` lists DOS001 with `go,py,cs`;
+  `CACHE_VERSION` 113.
+
+- **DOS001 ported to Python (fixes #916)** — Flask
+  `request.get_data()`, `request.stream.read()` with no length and
+  the `request.data` property now fire DOS001 (medium, CWE-400)
+  when no `MAX_CONTENT_LENGTH` is configured in the file: one
+  oversized request is buffered whole in memory. The same reads
+  stay silent with a cap configured (`app.config[...]`,
+  `app.config.update(...)` or a config class), a bounded
+  `request.stream.read(n)` stays silent, and a cap set to `None`
+  (Flask's no-limit default) still fires, as does commented-out
+  config. Python fixtures extended and covered by selftest (408 of
+  421 supported pairs pinned); `scan --rules` lists DOS001 with
+  `go,py`; `CACHE_VERSION` 111.
+
+- **LIB002 added for Rust (fixes #859)** — `libloading::Library::new(...)`
+  now fires LIB002 (high, CWE-829) when the library path is user
+  input: a caller-supplied parameter, a tainted variable
+  (`std::env::args()`), a `format!`/concatenation build, or a user
+  name joined onto a fixed directory (which can still traverse out
+  of it). Loading a shared object runs its initializers immediately,
+  so a user-controlled path is arbitrary native code execution — the
+  Rust counterpart of Go `plugin.Open` (PLG001) and Python
+  `ctypes.CDLL` (LIB001). A literal path, a fixed name resolved
+  against a fixed plugin directory, and a match-allowlisted name
+  stay silent, as does a sink named only in a comment or string; the
+  file must use `libloading` first, and aliased imports
+  (`use libloading::Library as Lib`) are covered. Rust fixtures
+  extended and covered by selftest (414 of 427 supported pairs pinned);
+  `scan --rules` lists LIB002
+  with `rs`; `CACHE_VERSION` 134.
+
+- **MASS001 ported to Rust (fixes #915)** — axum
+  `Json(user): Json<User>` / actix `web::Json<User>` handler
+  bindings and `serde_json::from_str`/`from_value` of the request
+  body into a model type now fire MASS001 (high, CWE-915) when the
+  bound value is persisted (insert/save/update and friends, incl.
+  diesel `.values(&model)` and SeaORM `model.insert(&db)`): serde
+  fills every field present in the JSON, so a client can set
+  fields the form never offered (`is_admin`, `balance`). Binding
+  into a dedicated DTO (`CreateUserRequest`, `...Input`,
+  `...Form`, `...Payload`), a `#[serde(deny_unknown_fields)]`
+  struct, a read-only binding, and a config-file parse stay
+  silent. Rust fixtures extended and covered by selftest;
+  `scan --rules` lists MASS001 with `rb,py,go,rs`;
+  `CACHE_VERSION` 93.
+
 - **DISP001 ported to C# (fixes #846)** — `Type.GetMethod(...)`
   now fires DISP001 (high, CWE-470) when the method name is user
   input: a tainted variable, a direct request source
@@ -25,6 +149,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   fixtures extended and covered by selftest; `scan --rules` lists
   DISP001 with `rb,php,py,go,cs`; `CACHE_VERSION` 91.
 
+- **HDR002 ported to Ruby (fixes #854)** — a Rails controller
+  setting `response.headers["Strict-Transport-Security"] = "max-age=60"`,
+  `response.headers["Content-Security-Policy"] = "default-src 'self' 'unsafe-inline'"`
+  or `headers["X-Frame-Options"] = "ALLOWALL"` now fires HDR002
+  (medium, CWE-693). A strong HSTS max-age, a CSP without
+  'unsafe-inline'/'unsafe-eval', and X-Frame-Options DENY/SAMEORIGIN
+  stay silent, as does a `headers[...]` assignment in a file that is
+  not a Rails controller and a header value held in a variable. Ruby
+  fixtures extended and covered by selftest; `scan --rules` lists
+  HDR002 with `js,py,go,php,rb`; `CACHE_VERSION` 101.
+
 - **CLEAR001 ported to Rust (fixes #840)** — `FtpStream::connect(...)`
   (the `ftp` / `suppaftp` crates, including fully-qualified
   `suppaftp::FtpStream::connect(...)`) now fires CLEAR001 (medium,
@@ -33,6 +168,19 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   session via `ssh2` stay silent. Rust fixtures extended and covered
   by selftest; `scan --rules` lists CLEAR001 with
   `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 90.
+- **SES001 ported to Python (fixes #927)** — a hand-rolled Django login
+  that calls `authenticate()` and then writes the identity to
+  `request.session[...]` now fires SES001 (medium, CWE-384) when the same
+  function never rotates the key: no `request.session.cycle_key()`, no
+  `request.session.flush()` and no `auth.login(request, ...)` call.
+  Without that rotation the pre-login session ID stays valid, so an
+  attacker who planted it owns the authenticated session.
+  `django.contrib.auth.login()` and a `cycle_key()`/`flush()` before or
+  after the write stay silent, as do a commented-out write, an ordinary
+  session write outside any `authenticate()` function, and an
+  `authenticate()` call outside a `def`. Python fixtures extended on both
+  sides and covered by selftest (the pinned pair is `SES001 py`), and the
+  cache version moves to 121 so existing caches rescan;
 
 - **ASSERT001 ported to C# (fixes #851)** — `Debug.Assert(...)` /
   `Trace.Assert(...)` now fire ASSERT001 (medium, CWE-617) when the
@@ -59,6 +207,20 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   lists CRY005 with `js,py,php,go,cs,rs`; `CACHE_VERSION` 86.
 
 
+- **XSS005 ported to PHP (fixes #913)** — Laravel Blade's unescaped
+  `{!! ... !!}` output on user input now fires XSS005 (high, CWE-79):
+  `$request->input('name')`, `$request->query/get/post/cookie/header/
+  all/...`, bare `$request->name`, the `request('x')` /
+  `request()->input(...)` helpers, `Request::input(...)` /
+  `Input::get(...)` / `Route::input(...)`, the superglobals
+  (`$_GET`/`$_POST`/`$_REQUEST`/`$_COOKIE`/`$_SERVER`), and variables
+  tainted from them — including `"<p>$name</p>"` interpolation. The
+  escaped `{{ ... }}` form, literal HTML strings, `e()` /
+  `htmlspecialchars()` / `htmlentities()` wrapping, Blade comments, PHP
+  comments, and `@{!! ... !!}` stay silent; `strip_tags()` is not an
+  escaper. PHP and Blade fixtures extended and covered by selftest;
+  `scan --rules` lists XSS005 with `js,go,py,rb,php`; `CACHE_VERSION`
+  98.
 - **EVAL007 (fixes #367)** — new rule: Ruby `require` / `require_relative` / `load` with a user-controlled path now fire EVAL007 (critical, CWE-706) — a tainted variable (`plugin = params[:plugin]; require plugin`), a direct source (`require params[:plugin]`), or live `#{...}` interpolation of user input (`load "lib/#{params[:file]}.rb"`) — while literal paths (`require "json"`, `load "lib/tasks.rake"`) and interpolation of constants stay silent. Ruby fixtures extended and covered by selftest; 125 rules total.
 
 - **SQLI001–SQLI004 stop flagging scalar-cast values (fixes #903)** —
@@ -99,6 +261,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   selftest; `scan --rules` lists CRY007 with `js,py,cs,php,go,rb,rs`;
   `CACHE_VERSION` 82.
 
+- **XSS005 ported to C# (fixes #848)** — `@Html.Raw(tainted)` /
+  `Html.Raw(...)` in `.cs` files and Razor views (`.cshtml` /
+  `.razor`, now scanned as C#) now fire XSS005 (high, CWE-79) when
+  the argument is dynamic (tainted, a direct request source,
+  an interpolation, or a concatenation). A literal string marked
+  raw, a value encoded first (`HtmlEncode(...)` /
+  `HtmlEncoder.Default.Encode(...)`), and a sink named only in a
+  comment stay silent. C# and Razor fixtures extended and covered
+  by selftest; `scan --rules` lists XSS005 with `js,go,py,rb,cs`;
+  `CACHE_VERSION` 92.
+
 
 - **XSS005 ported to Ruby (fixes #847)** — `raw(tainted)` /
   `tainted.html_safe` in `.rb` and ERB templates (including ERB
@@ -109,6 +282,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   string stay silent. Ruby fixtures extended and covered by
   selftest; `scan --rules` lists XSS005 with `js,go,py,rb`;
   `CACHE_VERSION` 80.
+
 
 - **PERM001 ported to C# (fixes #839)** — a `FileSystemAccessRule`
   granting `Everyone` / `World` / `BUILTIN\Users` (or
@@ -220,6 +394,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   credentials stays silent. Rust fixtures extended and covered by
   selftest; `scan --rules` lists CORS002 with `js,py,go,php,rb,rs`;
   `CACHE_VERSION` 71.
+
+- **SSH001 ported to C# (fixes #711)** — a `HostKeyReceived` handler on an SSH.NET (`Renci.SshNet`) client that sets `e.CanTrust = true` unconditionally now fires SSH001 (high, CWE-295): accepting any host key removes the only check that the SSH server is the machine you meant to reach. Covered forms are inline lambdas (braced and expression-bodied), `delegate` blocks, and named-method handlers. A handler that compares `e.FingerPrint` against a pinned key before setting `CanTrust`, or sets `CanTrust` from the comparison itself, stays silent, as do handlers named only in a comment or a string. C# fixtures extended and covered by selftest; `scan --rules` lists SSH001 with `js,py,go,php,rb,rs,cs`; `CACHE_VERSION` 77.
 
 - **DBG001 ported to C# (fixes #783)** — `app.UseDeveloperExceptionPage()`
   wired without an environment gate now fires DBG001 (medium, CWE-489):
@@ -966,7 +1142,21 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   as-of taint views, and a clean multi-line call
   (`os.system(\n "ls")`) or clean multi-line assignment stays
   silent. Covered by `TestIssue574MultilineSinkCalls` in selftest;
-  `CACHE_VERSION` 88.
+  `CACHE_VERSION` 143.
+- **Python taint now respects function scope (fixes #389)** — an
+  assignment to a name inside a function body no longer taints the
+  same-named module-level variable: the taint replay shadows each
+  function's locals (parameters, assignments, for-targets,
+  `with` / `except` / `import ... as` targets) on entry and restores
+  the module value on exit, while `global` / `nonlocal` assignments
+  still write through to the enclosing scope. The issue's repro
+  (`x = "safe"` at module level, `x = sys.argv[1]` inside `f()`,
+  `os.system(x)`) drops from a P1 taint finding to the P2
+  dynamic-argument fallback with no taint trace; the `global x`
+  control, sinks inside the function, `nonlocal` writes, seeded
+  parameters and genuine module-level flows are unchanged. Python
+  fixtures extended and covered by selftest; `CACHE_VERSION` 122.
+
 - **README: HDR001 PHP branch is not entrypoint-gated (fixes #904)** —
   the HDR001 rule-table row listed PHP in the same parenthetical as
   the entrypoint-gated languages, so a reader could transfer the

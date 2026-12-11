@@ -12,6 +12,22 @@ echo $_SERVER['REQUEST_URI']; // XSS004: attacker-controlled request path
 <div><?= $_COOKIE['theme'] ?></div> <!-- XSS004 short echo -->
 <form action="<?php echo $_SERVER['PHP_SELF']; ?>"></form> <!-- XSS004: PHP_SELF form action -->
 <?= $_SERVER['HTTP_USER_AGENT'] ?> <!-- XSS004 short echo -->
+
+<!-- Issue #913: unescaped Blade output of user input ({!! !!}) -->
+<div>{!! $request->input('name') !!}</div> <!-- XSS005: request input -->
+<div>{!! $request->name !!}</div> <!-- XSS005: request property -->
+<div>{!! $request->query('page') !!}</div> <!-- XSS005: request query -->
+<div>{!! $_GET['q'] !!}</div> <!-- XSS005: superglobal -->
+<div>{!! $_SERVER['REQUEST_URI'] !!}</div> <!-- XSS005: attacker-influenced $_SERVER key -->
+<div>{!! request('q') !!}</div> <!-- XSS005: request() helper -->
+<div>{!! request()->input('q') !!}</div> <!-- XSS005: request()->input() -->
+<div>{!! Request::input('q') !!}</div> <!-- XSS005: Request facade -->
+<div>{!! Input::get('q') !!}</div> <!-- XSS005: Input facade -->
+<div>{!! Route::input('user') !!}</div> <!-- XSS005: Route::input -->
+<div>{!! strip_tags($request->input('bio')) !!}</div> <!-- XSS005: strip_tags is not an escaper -->
+<?php $bladeName = $_GET['name']; ?>
+<div>{!! $bladeName !!}</div> <!-- XSS005: tainted variable -->
+<div>{!! "<p>$bladeName</p>" !!}</div> <!-- XSS005: tainted interpolation -->
 <?php
 $cmd = $_POST['cmd']; // tainted
 system($cmd); // CMD004 critical (tainted)

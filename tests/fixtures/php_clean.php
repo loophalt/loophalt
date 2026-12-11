@@ -70,6 +70,19 @@ $payload = json_decode($body, true); // safe: decoded, never executed
 $token = bin2hex(random_int(0, PHP_INT_MAX)); // RAND004-safe: CSPRNG
 
 <form action="<?php echo htmlspecialchars($_SERVER['PHP_SELF'], ENT_QUOTES, 'UTF-8'); ?>"></form> <!-- XSS004-safe: escaped -->
+
+<!-- Issue #913: safe Blade forms stay silent (XSS005-safe) -->
+<div>{{ $name }}</div> <!-- XSS005-safe: escaped output -->
+<div>{{ $request->input('name') }}</div> <!-- XSS005-safe: escaped output -->
+<div>{!! '<b>static</b>' !!}</div> <!-- XSS005-safe: literal -->
+<div>{!! "<b>x</b>" !!}</div> <!-- XSS005-safe: literal -->
+<div>{!! 'a' . 'b' !!}</div> <!-- XSS005-safe: literal concatenation -->
+<div>{!! e($request->input('n')) !!}</div> <!-- XSS005-safe: escaped -->
+<div>{!! htmlspecialchars($_GET['n'], ENT_QUOTES) !!}</div> <!-- XSS005-safe: escaped -->
+<div>{!! htmlentities($request->input('n')) !!}</div> <!-- XSS005-safe: escaped -->
+{{-- {!! $request->input('x') !!} --}} <!-- XSS005-safe: Blade comment -->
+<div>@{!! $request->input('x') !!}</div> <!-- XSS005-safe: escaped literal -->
+<div>{!! $trustedHtml !!}</div> <!-- XSS005-safe: untainted -->
 $otp = random_int(100000, 999999); // RAND004-safe: CSPRNG
 
 $users = (new MongoDB\Client('mongodb://localhost'))->app->users;
