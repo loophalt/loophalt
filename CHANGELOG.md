@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **CSRF002 ported to C# (fixes #972)** — an ASP.NET Core controller or
+  action decorated with `[IgnoreAntiforgeryToken]` (alone, combined with
+  other attributes, fully qualified, or with the `Attribute` suffix) now
+  fires CSRF002 (medium, CWE-352): it switches off antiforgery
+  validation even when `AutoValidateAntiforgeryToken` is registered
+  globally. `[ValidateAntiForgeryToken]` /
+  `[AutoValidateAntiforgeryToken]`, a commented-out attribute, and the
+  name inside a string stay silent. C# fixtures extended and covered by
+  selftest (418 of 431 supported pairs pinned); `scan --rules` lists
+  CSRF002 with `rb,cs`; `CACHE_VERSION` 141.
+
 - **SSTI001 ported to C# (fixes #705)** — `engine.CompileRenderStringAsync(key, template, model)` (RazorLight, the template is the 2nd argument), `engine.CompileRenderAsync(key, model)` with a dynamic key, `Scriban.Template.Parse(template)` and `Engine.Razor.RunCompile / Parse(template, ...)` (RazorEngine) now fire SSTI001 (high, CWE-1336) when the template argument is tainted, concatenated or `$""`-interpolated. A fixed literal template stays silent, as does user data passed only as the model. C# fixtures extended and covered by selftest; `scan --rules` lists SSTI001 with `js,py,go,php,rb,rs,cs`; `CACHE_VERSION` 140.
 
 - **CORS002 ported to C# (fixes #781)** — ASP.NET Core CORS policies
