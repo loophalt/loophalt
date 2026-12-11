@@ -1,0 +1,21 @@
+# Clean GitHub Actions workflow fixture — no GHA rule may fire.
+name: ci
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Safe env var indirection
+        env:
+          TITLE: ${{ github.event.issue.title }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          echo "$TITLE"
+          echo "$HEAD_REF"
+          # echo "${{ github.event.issue.title }}"
+      # - run: echo "${{ github.head_ref }}"

@@ -345,6 +345,7 @@ EXPECTED = {
     "mktemp_vuln.js": {"PATH003", "PATH001"},
     "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", },
     "k8s_vuln.yaml": {"KUB001", "KUB002", "KUB003", "KUB004", "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", },
+    "gha_vuln.yaml": {"GHA001", "GHA002"},
     "go_vuln.go": {"SEC006", "SEC001", "SEC002", "SEC005", "SQLI003", "CMD003", "CRY003", "CRY004", "RAND003",
                    "TLS004", "TLS002", "REDOS001", "LOG001", "LOG002", "XSS005", "AUTH001",
                    "HDR001", "UPL001", "CRY005", "ERR001", "CORS001", "JWT002",
@@ -398,7 +399,7 @@ CLEAN = ["py_concat_clean.py", "php_concat_clean.php",
          "php_clean.php", "blade_clean.blade.php", "all_clean.js", "v2_clean.js", "v2_clean.py",
          "v2_clean.php", "v2_clean.go", "mktemp_clean.py", "mktemp_clean.js",
          "go_text_template_clean.go", "ruby_clean.rb", "ruby_clean.erb",
-         "ruby_redirect_clean.rb", "tf_clean.tf", "k8s_clean.yaml",
+         "ruby_redirect_clean.rb", "tf_clean.tf", "k8s_clean.yaml", "gha_clean.yaml",
          "cs_clean.cs", "cs_razor_clean.cshtml",
          "rs_clean.rs", "Dockerfile_clean", "vue_clean.vue",
          "svelte_clean.svelte"]
@@ -469,7 +470,7 @@ PINNED_MATRIX = {
      ("JWT001", "rs"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
-    ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
+    ("KUB004", "yaml"), ("GHA001", "yaml"), ("GHA002", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
     ("LDAP001", "rb"), ("LDAP001", "cs"), ("LDAP001", "rs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LOG001", "cs"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
     ("LOG002", "py"), ("LOG002", "rb"), ("LOG002", "cs"), ("LS001", "js"), ("MASS001", "go"), ("MASS001", "py"), ("MASS001", "rb"), ("MASS001", "rs"), ("MSG001", "js"),
@@ -1614,8 +1615,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 125, "SARIF should list all 125 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 125,
+        self.assertEqual(len(rules), 127, "SARIF should list all 127 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 127,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -1924,7 +1925,7 @@ class TestFixtures(unittest.TestCase):
         validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 125 rules with full        descriptions and help links (issue #7), and the empty document
+        """A clean scan (0 results) still lists all 127 rules with full        descriptions and help links (issue #7), and the empty document
         validates — zero results is a valid SARIF document, not a
         defect (Sourcery follow-up to PRs #65/#67)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
@@ -1932,7 +1933,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 125)
+        self.assertEqual(len(rules), 127)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -2341,7 +2342,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("125 rules total", proc.stdout)
+        self.assertIn("127 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2682,8 +2683,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 125,
-                         "--rules should list 125 rule IDs")
+        self.assertEqual(len(ids), 127,
+                         "--rules should list 127 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -13106,12 +13107,13 @@ class TestCache(unittest.TestCase):
         ported to JavaScript (issue #917), and to 115 when SSH001 was
         ported to C# (issue #711), and to 121 when SES001 was ported to
         Python (issue #927), and to 122 when Python taint
-        learned function scope (issue #389); the version-3
-        rejection behaviour is unchanged."""
+        learned function scope (issue #389), and to 133 when GHA001
+        and GHA002 were added for GitHub Actions workflows
+        (issue #931); the version-3 rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 122,
-                         "CACHE_VERSION must be 122 after Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 133,
+                         "CACHE_VERSION must be 133 after the GHA001/GHA002 rules (issue #931) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
@@ -19425,6 +19427,65 @@ class TestIssue913Xss005PhpBlade(unittest.TestCase):
         self.assertEqual(
             {f["severity"] for f in findings
              if f["rule_id"] == "XSS005"}, {"high"})
+
+
+class TestGhaWorkflowRules(unittest.TestCase):
+    """Issue #931: GitHub Actions workflow checks (GHA001, GHA002)."""
+
+    def test_repo_root_scan_walks_github_workflows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_dir = os.path.join(tmp, ".github", "workflows")
+            os.makedirs(wf_dir)
+            wf = os.path.join(wf_dir, "ci.yml")
+            with open(wf, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "name: ci\n"
+                    "on: pull_request_target\n"
+                    "jobs:\n"
+                    "  build:\n"
+                    "    runs-on: ubuntu-latest\n"
+                    "    steps:\n"
+                    "      - uses: actions/checkout@v4\n"
+                    "        with:\n"
+                    "          ref: ${{ github.event.pull_request.head.sha }}\n"
+                    '      - run: echo "${{ github.event.issue.title }}"\n'
+                )
+            code, findings = scan(tmp)
+            self.assertEqual(code, 1)
+            rids = {f["rule_id"] for f in findings}
+            self.assertEqual(rids, {"GHA001", "GHA002"})
+
+    def test_safe_patterns_and_comments_stay_silent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_dir = os.path.join(tmp, ".github", "workflows")
+            os.makedirs(wf_dir)
+            wf = os.path.join(wf_dir, "safe.yaml")
+            with open(wf, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "name: safe\n"
+                    "on:\n"
+                    "  pull_request:\n"
+                    "    branches: [main]\n"
+                    "jobs:\n"
+                    "  build:\n"
+                    "    runs-on: ubuntu-latest\n"
+                    "    steps:\n"
+                    "      - uses: actions/checkout@v4\n"
+                    "        with:\n"
+                    "          ref: ${{ github.event.pull_request.head.sha }}\n"
+                    "      - name: Safe env\n"
+                    "        env:\n"
+                    "          TITLE: ${{ github.event.issue.title }}\n"
+                    "          HEAD: ${{ github.head_ref }}\n"
+                    "        run: |\n"
+                    '          echo "$TITLE"\n'
+                    '          echo "$HEAD"\n'
+                    '          # echo "${{ github.event.issue.title }}"\n'
+                    '      # - run: echo "${{ github.head_ref }}"\n'
+                )
+            code, findings = scan(tmp)
+            self.assertEqual(code, 0)
+            self.assertEqual(findings, [])
 
 
 if __name__ == "__main__":
