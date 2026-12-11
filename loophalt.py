@@ -385,6 +385,10 @@ CACHE_VERSION = 139
 # RazorLight / Scriban / RazorEngine renders of a user-controlled
 # template string are now reported.
 CACHE_VERSION = 140
+# v141: CSRF002 now checks C# files (issue #972), so previously silent
+# [IgnoreAntiforgeryToken] attributes are now reported and caches need
+# rescanning.
+CACHE_VERSION = 141
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -13140,7 +13144,7 @@ def rule_CSRF001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# CSRF002 — Rails CSRF protection disabled
+# CSRF002 — CSRF protection explicitly disabled (Rails / ASP.NET Core)
 # ---------------------------------------------------------------------------
 
 # Rails ships CSRF protection on by default (protect_from_forgery), and
@@ -13148,6 +13152,10 @@ def rule_CSRF001(ctx):
 # skipping authenticity-token verification, or asking for a null
 # session. The null-session opt-out is legitimate for API-only
 # controllers, so it only fires in a controller that renders HTML.
+# ASP.NET Core has the same explicit opt-out shape (issue #972):
+# [IgnoreAntiforgeryToken] on a controller or action switches off
+# antiforgery validation even when AutoValidateAntiforgeryToken is
+# registered globally.
 _CSRF002_SKIP_TOKEN = re.compile(
     r"skip_before_action\s+[^#\n]*:verify_authenticity_token\b")
 _CSRF002_SKIP_FORGERY = re.compile(r"\bskip_forgery_protection\b")
@@ -13172,6 +13180,28 @@ _CSRF002_FIX = ("Restore the default: remove the skip / "
                 "back to `protect_from_forgery with: :exception`. Keep "
                 "`:null_session` only for API-only controllers that "
                 "never render HTML forms.")
+# ASP.NET Core (issue #972): the attribute usage itself is the opt-out,
+# whether it sits alone, combined with other attributes
+# (`[HttpPost, IgnoreAntiforgeryToken]`), fully qualified
+# (`[Microsoft.AspNetCore.Mvc.IgnoreAntiforgeryToken]`), or spelled
+# with the Attribute suffix. Requiring the opening `[` (or a comma
+# inside an attribute list) keeps a class definition or a bare mention
+# of the name silent; [ValidateAntiForgeryToken] and
+# [AutoValidateAntiforgeryToken] are the safe shapes and never match.
+_CSRF002_IGNORE_ANTIFORGERY = re.compile(
+    r"(?:\[\s*|,\s*|^\s*)(?:[\w.]+\.)?IgnoreAntiforgeryToken(?:Attribute)?"
+    r"\s*(?:\(|\]|,)")
+_CSRF002_CS_WHY = ("[IgnoreAntiforgeryToken] switches off ASP.NET Core "
+                   "antiforgery validation for the controller or action "
+                   "it decorates, even when AutoValidateAntiforgeryToken "
+                   "is registered globally — a malicious page can ride "
+                   "a logged-in victim's session for any state-changing "
+                   "action it covers.")
+_CSRF002_CS_FIX = ("Remove [IgnoreAntiforgeryToken] and let antiforgery "
+                   "validation run (keep AutoValidateAntiforgeryToken "
+                   "registered globally, or add "
+                   "[ValidateAntiForgeryToken] to the controller / "
+                   "action).")
 
 
 def _rb_class_body(lines, lineno):
@@ -13201,7 +13231,27 @@ def _rb_class_body(lines, lineno):
 
 
 def rule_CSRF002(ctx):
-    """Rails controller with CSRF protection explicitly disabled (Ruby)."""
+    """CSRF protection explicitly disabled (Rails / ASP.NET Core)."""
+    if ctx.lang == "cs":
+        out = []
+        for i, line in enumerate(ctx.lines, 1):
+            code = _code_line(line, "cs")
+            for m in _CSRF002_IGNORE_ANTIFORGERY.finditer(code):
+                if _in_string(code, m.start(), "cs"):
+                    continue
+                if code[m.start():].lstrip().startswith(","):
+                    # Combined attribute list: only inside an unclosed
+                    # `[` on this line, not a plain argument list.
+                    before = code[:m.start()]
+                    if "[" not in before or "]" in before.rsplit("[", 1)[1]:
+                        continue
+                out.append(ctx.hit(
+                    "CSRF002", "medium",
+                    "ASP.NET Core antiforgery validation disabled "
+                    "([IgnoreAntiforgeryToken])", i,
+                    _CSRF002_CS_WHY, _CSRF002_CS_FIX))
+                break
+        return out
     if ctx.lang != "rb":
         return []
     out = []
@@ -21376,7 +21426,7 @@ RULES = [
     ("REDIR001", ("js", "py", "go", "php", "rb", "cs"), rule_REDIR001),
     ("ZIP001", ("js", "py", "php", "go", "rb", "cs"), rule_ZIP001),
     ("CSRF001", ("js", "py", "go", "php", "rs"), rule_CSRF001),
-    ("CSRF002", ("rb",), rule_CSRF002),
+    ("CSRF002", ("rb", "cs"), rule_CSRF002),
     ("UPL001", ("js", "py", "php", "go", "rb", "cs"), rule_UPL001),
     ("REDOS001", ("js", "py", "go", "php", "rb", "rs"), rule_REDOS001),
     ("REDOS002", ("js", "py", "go", "php", "rb"), rule_REDOS002),
