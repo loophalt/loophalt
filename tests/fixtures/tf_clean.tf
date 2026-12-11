@@ -47,3 +47,11 @@ JSON
 resource "aws_db_instance" "main" {
   password = var.db_password
 }
+
+# endpoint_public_access = true
+resource "aws_eks_cluster" "c" {
+  vpc_config {
+    endpoint_public_access = false
+    public_access_cidrs    = ["10.0.0.0/16"]
+  }
+}
