@@ -250,3 +250,13 @@ session_id($_GET['PHPSESSID']); // SES001 (direct superglobal)
 $sid = $_REQUEST['sid']; // tainted
 session_id($sid); // SES001 (tainted var)
 session_id('sess-' . $_COOKIE['id']); // SES001 (concatenated superglobal)
+
+<?php // --- Issue #718: SEC007 credential in URL query string (PHP) ---
+$sec007Key = "<redacted>";
+$sec007Url = "https://api.example.com/data?api_key=" . $sec007Key;
+$chSec007 = curl_init($sec007Url); // SEC007 (variable)
+curl_init("https://api.example.com/data?token=" . $sec007Key); // SEC007 (concatenation)
+file_get_contents("https://api.example.com/data?password=<redacted>"); // SEC007 (literal)
+fopen("https://api.example.com/data?secret=<redacted>", "r"); // SEC007 (fopen)
+$sec007Interp = "https://api.example.com/data?api_key=$sec007Key";
+curl_init($sec007Interp); // SEC007 (interpolated variable)

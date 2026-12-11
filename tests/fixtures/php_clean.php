@@ -185,3 +185,9 @@ file_get_contents($p); // clean: sanitize() may validate
 session_id('fixed-server-side-id'); // SES001-safe: literal session ID
 $current = session_id(); // SES001-safe: getter form, no argument
 session_regenerate_id(true); // SES001-safe: rotation is the fix, not the hole
+
+<?php // --- Issue #718: SEC007-safe credential handling (PHP) ---
+$chSec007Clean = curl_init('https://api.example.com/data'); // clean: no credential in URL
+curl_init('https://api.example.com/data?page=2'); // clean: non-sensitive query parameter
+$dataSec007Clean = file_get_contents('https://api.example.com/data?page=2'); // clean: no credential
+$fpSec007Clean = fopen('https://api.example.com/data', 'r'); // clean: no credential

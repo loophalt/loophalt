@@ -435,7 +435,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-sec004"></a>SEC004 | high | AWS access key ID (`AKIA…`) |
 | <a name="rule-sec005"></a>SEC005 | medium | High-entropy secret-like string (Shannon entropy) |
 | <a name="rule-sec006"></a>SEC006 | critical | Credential in a known provider token format (GitHub `ghp_`/`github_pat_`, GitLab `glpat-`, Stripe `sk_live_`, Slack `xox*`, Google `AIza`, database URIs with embedded passwords) — documentation placeholders stay silent |
-| <a name="rule-sec007"></a>SEC007 | medium | Credential in a URL query string (`?api_key=` / `?token=` / `?password=` passed to `requests.*` / `httpx.*` / `fetch` / `axios` / `Net::HTTP.*` / `HTTParty.*` / `RestClient.*` / `Faraday.*` / `URI.open`) — header and POST-body credentials stay silent |
+| <a name="rule-sec007"></a>SEC007 | medium | Credential in a URL query string (`?api_key=` / `?token=` / `?password=` passed to `requests.*` / `httpx.*` / `fetch` / `axios` / `Net::HTTP.*` / `HTTParty.*` / `RestClient.*` / `Faraday.*` / `URI.open` / `curl_init` / `file_get_contents` / `fopen`) — header and POST-body credentials stay silent |
 | <a name="rule-sqli001"></a>SQLI001 | high | SQL string building — JS/TS (`"…"+`, template literals) |
 | <a name="rule-sqli002"></a>SQLI002 | high | SQL string building — Python (f-strings, `%`, `.format`); also Django `.raw()`/`.extra()` and SQLAlchemy `text()` |
 | <a name="rule-sqli003"></a>SQLI003 | high | SQL string building — Go (`fmt.Sprintf`, concat) |

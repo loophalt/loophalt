@@ -169,6 +169,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   sides and covered by selftest (the pinned pair is `SES001 py`), and the
   cache version moves to 121 so existing caches rescan;
 
+- **SEC007 ported to PHP (fixes #718)** — `curl_init`,
+  `file_get_contents` and `fopen` calls now fire SEC007
+  (medium, CWE-598) when the URL carries a credential query parameter
+  (`?api_key=<redacted> / `?token=<redacted> / `?password=<redacted> ...), including a URL built in
+  a variable (concatenated or interpolated). A credential in an
+  Authorization header, a non-sensitive query parameter and a
+  POST-body credential stay silent. PHP fixtures extended and covered
+  by selftest; `scan --rules` lists SEC007 with `py,js,rb,php`;
+  `CACHE_VERSION` 97.
+
 - **ASSERT001 ported to C# (fixes #851)** — `Debug.Assert(...)` /
   `Trace.Assert(...)` now fire ASSERT001 (medium, CWE-617) when the
   condition guards user input, auth or permissions (`Request`,

@@ -251,7 +251,8 @@ def _compile_table(table):
 # setups are now reported and caches need rescanning.
 # v72: concatenated literals no longer hide dynamic command/path/URL
 # input, and command rules retain local shell-quoting proofs (#724/#725).
-CACHE_VERSION = 72# v73: SEC007 now checks Ruby files (issue #719), so previously silent
+CACHE_VERSION = 72
+# v73: SEC007 now checks Ruby files (issue #719), so previously silent
 # Net::HTTP / URI.open / HTTParty / RestClient / Faraday calls whose URL
 # carries a credential query parameter are now reported and caches need
 # rescanning.
@@ -327,6 +328,10 @@ CACHE_VERSION = 92
 # silent axum/actix Json<Model> bindings persisted without a DTO
 # are now reported and caches need rescanning.
 CACHE_VERSION = 93
+# v97: SEC007 now checks PHP files (issue #718), so previously silent
+# curl_init / file_get_contents / fopen calls whose URL carries a
+# credential query parameter are now reported and caches need rescanning.
+CACHE_VERSION = 97
 # v101: HDR002 now checks Ruby files (issue #854), so previously silent
 # response.headers[...] assignments setting weak security-header values
 # in Rails controllers are now reported and caches need rescanning.
@@ -385,6 +390,11 @@ CACHE_VERSION = 139
 # RazorLight / Scriban / RazorEngine renders of a user-controlled
 # template string are now reported.
 CACHE_VERSION = 140
+# v143: SEC007 PHP port (issue #718) — maintainer reserved v97 for this
+# port (see the v97 stamp above), but upstream main had already reached
+# v140, so SEC007 takes v143 to keep CACHE_VERSION monotonic; caches
+# need rescanning.
+CACHE_VERSION = 143
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -18829,7 +18839,9 @@ _SEC007_PARAM = re.compile(  # loophalt: skip=SEC005,REDOS002
     r"client[_-]?secret|authorization|credential|private[_-]?key)=")
 
 # Outbound HTTP client calls (the SSRF001 sink shapes; Ruby mirrors
-# the SSRF001 Ruby list, minus URI.parse, which only builds a URI).
+# the SSRF001 Ruby list, minus URI.parse, which only builds a URI;
+# PHP mirrors the SSRF001 PHP list, plus fopen on a URL — the
+# SSRF001 URL-literal gate is dropped, the param check below decides).
 # The legacy `request(` shape is left out: its SSRF001 pattern only
 # matches when the URL literal starts with http, which the param
 # check below does not need.
@@ -18847,6 +18859,9 @@ _SEC007_SINKS = {
            r"HTTParty\.(get|post|put|delete|patch|head)",
            r"RestClient\.(get|post|put|delete|patch)",
            r"Faraday\.(get|post|put|delete|patch)"],
+    "php": [r"curl_init\s*\(",
+            r"file_get_contents\s*\(",
+            r"fopen\s*\("],
 }
 
 
@@ -21410,7 +21425,7 @@ RULES = [
     ("DISP001", ("rb", "php", "py", "go", "cs"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
-    ("SEC007", ("py", "js", "rb"), rule_SEC007),
+    ("SEC007", ("py", "js", "rb", "php"), rule_SEC007),
     ("PERM001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_SSH001),

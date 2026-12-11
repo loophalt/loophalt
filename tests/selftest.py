@@ -359,7 +359,7 @@ EXPECTED = {
                      "REDOS001", "REDOS002", "TLS002", "CRY005", "LOG001", "LOG002", "LDAP001",
                      "RAND004", "JWT001", "JWT002", "NOSQL001", "ERR001", "CORS001", "DBG001",
                      "CRY003", "CRY004", "SEC003", "SEC004", "PATH002", "XPATH001", "CRY006",
-                     "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001", "SES001", "XSS005"},
+                     "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001", "SES001", "SEC007", "XSS005"},
     "blade_vuln.blade.php": {"XSS005"},
     "mail_php.php": {"CRLF002"},
     "hdr002_vuln.php": {"HDR002", "SEC002"},
@@ -493,7 +493,7 @@ PINNED_MATRIX = {
     ("SEC005", "py"), ("SEC005", "rb"), ("SEC005", "rs"),
     ("SEC006", "cs"), ("SEC006", "go"), ("SEC006", "js"), ("SEC006", "php"),
     ("SEC006", "py"), ("SEC006", "rb"), ("SEC006", "rs"),
-    ("SEC007", "js"), ("SEC007", "py"), ("SEC007", "rb"),
+    ("SEC007", "js"), ("SEC007", "py"), ("SEC007", "rb"), ("SEC007", "php"),
     ("SES001", "php"), ("SES001", "py"),
     ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
     ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSH001", "py"),
@@ -7979,6 +7979,16 @@ class TestFixtures(unittest.TestCase):
                      ("SEC007", 7, "medium"), ("SEC007", 8, "medium"),
                      ("SEC007", 9, "medium"), ("SEC007", 10, "medium"),
                      ("SEC007", 11, "medium"), ("SEC007", 14, "medium")}),
+            ".php": ("<?php\n"
+                    "$apiKey = \"<redacted>\";\n"
+                    "$keyUrl = \"https://api.example.com/data?api_key=\" . $apiKey;\n"
+                    "$ch = curl_init($keyUrl);\n"
+                    "$token = $_GET['token'];\n"
+                    "curl_init(\"https://api.example.com/data?token=\" . $token);\n"
+                    "file_get_contents(\"https://api.example.com/data?password=<redacted>\");\n"
+                    "fopen(\"https://api.example.com/data?secret=<redacted>\", \"r\");\n",
+                    {("SEC007", 4, "medium"), ("SEC007", 6, "medium"),
+                     ("SEC007", 7, "medium"), ("SEC007", 8, "medium")}),
         }
         for suffix, (src, expected) in cases.items():
             with tempfile.NamedTemporaryFile(
@@ -8025,6 +8035,11 @@ class TestFixtures(unittest.TestCase):
                     "HTTParty.get(\"https://api.example.com/data?page=2\", timeout: 10)\n"
                     "RestClient.post(\"https://api.example.com/login\", { password: pw })\n"
                     "Faraday.get(\"https://api.example.com/health\")\n"),
+            ".php": ("<?php\n"
+                    "$headers = ['Authorization: Bearer ' . $authToken];\n"
+                    "curl_init(\"https://api.example.com/data\");\n"
+                    "file_get_contents(\"https://api.example.com/data?page=2\");\n"
+                    "fopen(\"https://api.example.com/data\", \"r\");\n"),
         }
         for suffix, src in clean.items():
             with tempfile.NamedTemporaryFile(
@@ -13124,7 +13139,8 @@ class TestCache(unittest.TestCase):
         CLEAR001 was ported to Rust (issue #840), and to 91 when DISP001 was ported to C#
         (issue #846), to 92 when XSS005 was ported to C#
         (issue #848), to 93 when MASS001 was ported to Rust
-        (issue #915), to 101 when HDR002 was ported to Ruby
+        (issue #915), to 97 when SEC007 was ported to PHP
+        (issue #718), to 101 when HDR002 was ported to Ruby
         (issue #854), to 111 when DOS001 was ported to Python
         (issue #916), to 98 when XSS005 was ported to PHP /
         Laravel Blade (issue #913), to 99 when HDR002's Ruby
@@ -13140,12 +13156,13 @@ class TestCache(unittest.TestCase):
         by the maintainer for this PR), and to 135 for the new
         Kubernetes checks, and to 139 when CORS002 was ported
         to C# (issue #781), and to 140 when SSTI001 was ported
-        to C# (issue #705); the version-3
+        to C# (issue #705), and to 143 when SEC007 was
+        ported to PHP (issue #718); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 140,
-                         "CACHE_VERSION must be 140 after the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 143,
+                         "CACHE_VERSION must be 143 after the SEC007 PHP port (issue #718) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
