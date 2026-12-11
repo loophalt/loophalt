@@ -6,6 +6,20 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **SES001 ported to Python (fixes #927)** — a Django manual session
+  login now fires SES001 (medium, CWE-384): `authenticate(...)`
+  followed by an identity write such as
+  `request.session['user_id'] = user.id` in the same function, with
+  no `request.session.cycle_key()`/`flush()` and no `auth.login()`
+  before the write, keeps the pre-login session key, so a fixated
+  key becomes the authenticated session. Using
+  `django.contrib.auth.login(request, user)`, rotating with
+  `cycle_key()`/`flush()` first, a non-identity session key, and
+  commented-out or quoted code stay silent; rotation after the
+  write is too late and still fires. Python fixtures extended and
+  covered by selftest (412 of 425 supported pairs pinned);
+  `scan --rules` lists SES001 with `php,py`; `CACHE_VERSION` 115.
+
 - **DOS001 ported to JavaScript (fixes #917)** — a
   `req.on('data', ...)` handler that accumulates chunks into a
   string, Buffer or array (`body += chunk`, `chunks.push(chunk)`)

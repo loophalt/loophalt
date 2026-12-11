@@ -360,3 +360,17 @@ def upload_bounded(request):
 
 
 # A request.get_data() call named only in a comment is inert text.
+
+
+# --- Issue #927: SES001-safe Django logins (key rotation happens) ---
+def login_view_safe(request):
+    user = authenticate(request, username=request.POST.get("u"), password=request.POST.get("p"))
+    auth.login(request, user)  # SES001-safe: login() cycles/flushes the key
+    return redirect("/")
+
+
+def manual_login_rotated(request):
+    user = authenticate(request, username=request.POST.get("u"), password=request.POST.get("p"))
+    request.session.cycle_key()
+    request.session["user_id"] = user.id  # SES001-safe: rotated first
+    return redirect("/")

@@ -494,3 +494,10 @@ def upload_stream_unbounded(request):
 
 def upload_data_unbounded(request):
     return request.data  # DOS001
+
+
+# --- Issue #927: SES001 ported to Python (Django manual session login) ---
+def manual_login_view(request):
+    user = authenticate(request, username=request.POST.get("u"), password=request.POST.get("p"))
+    request.session["user_id"] = user.id  # SES001
+    return redirect("/")

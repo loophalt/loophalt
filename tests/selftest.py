@@ -336,7 +336,7 @@ EXPECTED = {
                    "CSRF001", "UPL001", "REDOS001", "REDOS002", "JWT001", "JWT002", "TLS002",
                    "CRY005", "LOG001", "LOG002", "LDAP001", "HDR001", "XSS006",
                    "CRY003", "CRY004", "XPATH001", "CRY006", "EXTRACT001", "SSH001", "ASSERT001",
-                   "CLEAR001", "CRY007", "SEC007", "EXC001", "MASS001", "LIB001", "DISP001", "XSS005", "DOS001"},
+                   "CLEAR001", "CRY007", "SEC007", "EXC001", "MASS001", "LIB001", "DISP001", "XSS005", "DOS001", "SES001"},
     "py_suppress_next.py": {"EVAL001", "SEC001"},
     "mktemp_vuln.py": {"PATH003"},
     # PATH001 also fires on the inline concatenation below: any dynamic
@@ -493,7 +493,7 @@ PINNED_MATRIX = {
     ("SEC006", "cs"), ("SEC006", "go"), ("SEC006", "js"), ("SEC006", "php"),
     ("SEC006", "py"), ("SEC006", "rb"), ("SEC006", "rs"),
     ("SEC007", "js"), ("SEC007", "py"), ("SEC007", "rb"),
-    ("SES001", "php"),
+    ("SES001", "php"), ("SES001", "py"),
     ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
     ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSH001", "py"),
     ("SSH001", "rs"),
@@ -1664,12 +1664,13 @@ class TestFixtures(unittest.TestCase):
         # plus the eight high findings (four XSS005, four XSS006) from
         # the issue #849 fixture lines, plus the four DOS001 (medium)
         # findings from the issue #916 port (three new fixture lines
-        # and the pre-existing request.data line).
-        self.assertEqual(len(lines), 117)
+        # and the pre-existing request.data line), plus the one
+        # SES001 (medium) finding from the issue #927 fixture lines.
+        self.assertEqual(len(lines), 118)
         errors = [l for l in lines if l.startswith("::error ")]
         warnings = [l for l in lines if l.startswith("::warning ")]
         self.assertEqual(len(errors), 81)
-        self.assertEqual(len(warnings), 36)
+        self.assertEqual(len(warnings), 37)
         for line in lines:
             self.assertRegex(
                 line,
@@ -13098,12 +13099,13 @@ class TestCache(unittest.TestCase):
         (issue #854 follow-up), and to 112 when PATH003 was ported
         to JavaScript (issue #923), and to 113 when DOS001 was
         ported to C# (issue #920), and to 114 when DOS001 was
-        ported to JavaScript (issue #917); the version-3
+        ported to JavaScript (issue #917), and to 115 when SES001 was
+        ported to Python (issue #927); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 114,
-                         "CACHE_VERSION must be 114 after the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 115,
+                         "CACHE_VERSION must be 115 after the SES001 Python port (issue #927) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
@@ -18850,6 +18852,126 @@ class TestIssue720Ses001(unittest.TestCase):
         )
         self.assertEqual(self._ses001(code), [],
                          "safe session_id() forms should stay silent")
+
+
+class TestIssue927Ses001Python(unittest.TestCase):
+    """SES001 ported to Python (issue #927): a Django manual session
+    login — authenticate() followed by request.session['user_id'] =
+    ... with no cycle_key()/flush() and no auth.login() — flags at
+    medium, while the rotated and auth.login() forms stay silent."""
+
+    @staticmethod
+    def _scan_py(code):
+        with tempfile.NamedTemporaryFile(suffix=".py", mode="w",
+                                         delete=False) as tmp:
+            tmp.write(code)
+            path = tmp.name
+        try:
+            _code, findings = scan(path)
+        finally:
+            os.unlink(path)
+        return [f for f in findings if f["rule_id"] == "SES001"]
+
+    def test_manual_login_without_rotation_fires(self):
+        cases = [
+            # the issue's snippet
+            ("def login_view(request):\n"
+             "    user = authenticate(request, "
+             "username=request.POST['u'], password=request.POST['p'])\n"
+             "    request.session['user_id'] = user.id\n"
+             "    return redirect('/')\n", 1),
+            # dotted authenticate, another identity key
+            ("def login_view(request):\n"
+             "    user = auth.authenticate(request, "
+             "username='u', password='p')\n"
+             "    request.session['uid'] = user.pk\n", 1),
+            # rotation after the assignment is too late
+            ("def login_view(request):\n"
+             "    user = authenticate(request, "
+             "username='u', password='p')\n"
+             "    request.session['user_id'] = user.id\n"
+             "    request.session.cycle_key()\n", 1),
+        ]
+        for src, want in cases:
+            hits = self._scan_py(src)
+            self.assertEqual(len(hits), want,
+                             f"SES001 expected {want} hit(s) for:\n{src}")
+            self.assertEqual({f["severity"] for f in hits}, {"medium"})
+
+    def test_rotated_and_auth_login_forms_stay_silent(self):
+        cases = [
+            # django.contrib.auth.login rotates/flushes itself
+            "def login_view(request):\n"
+            "    user = authenticate(request, username='u', "
+            "password='p')\n"
+            "    auth.login(request, user)\n"
+            "    return redirect('/')\n",
+            # a manual write after auth.login is already rotated
+            "def login_view(request):\n"
+            "    user = authenticate(request, username='u', "
+            "password='p')\n"
+            "    auth.login(request, user)\n"
+            "    request.session['user_id'] = user.id\n",
+            # cycle_key() first
+            "def login_view(request):\n"
+            "    user = authenticate(request, username='u', "
+            "password='p')\n"
+            "    request.session.cycle_key()\n"
+            "    request.session['user_id'] = user.id\n",
+            # flush() first
+            "def login_view(request):\n"
+            "    user = authenticate(request, username='u', "
+            "password='p')\n"
+            "    request.session.flush()\n"
+            "    request.session['user_id'] = user.id\n",
+            # no authenticate: not a login write
+            "def prefs_view(request):\n"
+            "    request.session['user_id'] = request.GET['id']\n",
+            # authenticate after the assignment does not reach back
+            "def login_view(request):\n"
+            "    request.session['user_id'] = 1\n"
+            "    user = authenticate(request, username='u', "
+            "password='p')\n",
+            # authenticate in a neighbouring view does not taint
+            "def login_view(request):\n"
+            "    return authenticate(request, username='u', "
+            "password='p')\n"
+            "def prefs_view(request):\n"
+            "    request.session['user_id'] = 1\n",
+            # a non-identity key is not a login
+            "def login_view(request):\n"
+            "    user = authenticate(request, username='u', "
+            "password='p')\n"
+            "    request.session['cart'] = []\n",
+            # commented-out and quoted code is inert
+            "def login_view(request):\n"
+            "    # user = authenticate(request)\n"
+            "    request.session['user_id'] = 1\n",
+            "def login_view(request):\n"
+            "    user = authenticate(request, username='u', "
+            "password='p')\n"
+            "    # request.session['user_id'] = user.id\n"
+            "    note = \"request.session['user_id'] = user.id\"\n",
+        ]
+        for src in cases:
+            self.assertEqual(self._scan_py(src), [],
+                             f"SES001 should stay silent for:\n{src}")
+
+    def test_python_fixture_lines(self):
+        _code, findings = scan(os.path.join(FIX, "py_vuln.py"))
+        hits = {f["line"] for f in findings if f["rule_id"] == "SES001"}
+        with open(os.path.join(FIX, "py_vuln.py"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if line.rstrip().endswith("# SES001")
+        }
+        self.assertTrue(expected_lines)
+        self.assertTrue(expected_lines.issubset(hits),
+                        f"SES001 missing from fixture lines "
+                        f"{sorted(expected_lines - hits)}")
+
 
 class TestXss005Ruby(unittest.TestCase):
     """Issue #847: XSS005 Ruby raw() / html_safe marking user input

@@ -357,6 +357,10 @@ CACHE_VERSION = 113
 # silent unbounded req.on('data') accumulation and express.json()
 # with an infinite limit are now reported and caches need rescanning.
 CACHE_VERSION = 114
+# v115: SES001 now checks Python files (issue #927), so previously
+# silent Django manual session logins after authenticate() with no
+# session-key rotation are now reported and caches need rescanning.
+CACHE_VERSION = 115
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -16235,7 +16239,7 @@ def rule_COOKIE001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# SES — PHP session fixation (issue #720)
+# SES — session fixation: PHP (issue #720), Python/Django (issue #927)
 # ---------------------------------------------------------------------------
 
 _SES001_WHY = ("Calling session_id() with an attacker-controlled value "
@@ -16250,6 +16254,99 @@ _SES001_FIX = ("Never accept a client-supplied session ID: enable "
                "login to rotate the ID.")
 
 _SES001_SINK = re.compile(r"(?<![\w$>:])session_id\s*\(")
+
+_SES001_PY_WHY = ("Writing the authenticated identity into the "
+                  "session by hand after authenticate() keeps the "
+                  "pre-login session key: an attacker who fixated "
+                  "that key (e.g. by planting a session cookie in "
+                  "the victim's browser) owns the now-authenticated "
+                  "session, because nothing rotated the key at "
+                  "login (CWE-384).")
+_SES001_PY_FIX = ("Use django.contrib.auth.login(request, user), "
+                  "which cycles/flushes the session key for you, or "
+                  "call request.session.cycle_key() (or flush()) "
+                  "before writing the identity into the session.")
+
+_SES001_PY_AUTH = re.compile(r"\b(?:\w+\s*\.\s*)*authenticate\s*\(")
+_SES001_PY_ROTATE = re.compile(
+    r"\b(?:\w+\s*\.\s*)*session\s*\.\s*(?:cycle_key|flush)\s*\(")
+_SES001_PY_LOGIN = re.compile(
+    r"(?:\bauth\s*\.\s*login|(?<![\w.])login)\s*\(\s*"
+    r"(?:self\s*\.\s*)?(?:request|req)\b")
+_SES001_PY_ASSIGN = re.compile(
+    r"\b(?:\w+\s*\.\s*)*session\s*\[\s*(['\"])"
+    r"(?:_auth_user_id|auth_user_id|user_id|userid|user|uid|username|"
+    r"account_id|customer_id|member_id|principal_id|current_user_id|"
+    r"authenticated_user_id|logged_in_user)"
+    r"\1\s*\]\s*=(?!=)")
+
+
+def _ses001_python(ctx):
+    """Django manual session login with no key rotation (issue #927).
+
+    Flags an identity assignment (``request.session['user_id'] = ...``
+    and friends) in a function that called ``authenticate(...)``
+    earlier, when nothing before the assignment rotated the session:
+    no ``request.session.cycle_key()`` / ``flush()`` and no
+    ``auth.login()`` (or bare ``login(request, ...)``). Rotation
+    after the assignment is too late and still flags. State is
+    tracked per function (a nested function starts fresh), so an
+    ``authenticate()`` in a neighbouring view does not taint this
+    one; commented-out or quoted code is inert, and a non-identity
+    session key (a cart, a preference) is not a login.
+    """
+    out = []
+    # Scope stack of [indent, authenticated, rotated]; the module
+    # scope sits at indent -1 so it is never popped.
+    stack = [[-1, False, False]]
+    for i, line in enumerate(ctx.lines, 1):
+        comment_at = _py_comment_at(line)
+        code = line if comment_at is None else line[:comment_at]
+        stripped = code.strip()
+        if not stripped:
+            continue
+        indent = len(code.expandtabs(8)) - len(
+            code.expandtabs(8).lstrip())
+        if re.match(r"(?:async\s+)?def\s+\w+\s*\(|class\s+\w+",
+                    stripped):
+            while stack[-1][0] >= indent:
+                stack.pop()
+            stack.append([indent, False, False])
+            continue
+        while stack[-1][0] >= indent:
+            stack.pop()
+        scope = stack[-1]
+        auth_at = [m.start() for m in _SES001_PY_AUTH.finditer(code)
+                   if not _in_string(code, m.start(), "py")]
+        rotate_at = [m.start()
+                     for m in _SES001_PY_ROTATE.finditer(code)
+                     if not _in_string(code, m.start(), "py")]
+        rotate_at += [m.start()
+                      for m in _SES001_PY_LOGIN.finditer(code)
+                      if not _in_string(code, m.start(), "py")]
+        for m in _SES001_PY_ASSIGN.finditer(code):
+            if _in_string(code, m.start(), "py"):
+                continue
+            # authenticate() in the assignment's own right-hand side
+            # still precedes the write; one in a later statement on
+            # the line does not.
+            authed = scope[1] or any(
+                pos < m.start()
+                or ";" not in code[m.start():pos]
+                for pos in auth_at)
+            rotated = scope[2] or any(pos < m.start()
+                                      for pos in rotate_at)
+            if authed and not rotated:
+                out.append(ctx.hit(
+                    "SES001", "medium",
+                    "Manual session login without session key "
+                    "rotation (Django)", i,
+                    _SES001_PY_WHY, _SES001_PY_FIX))
+        if auth_at:
+            scope[1] = True
+        if rotate_at:
+            scope[2] = True
+    return out
 
 
 def rule_SES001(ctx):
@@ -16266,6 +16363,8 @@ def rule_SES001(ctx):
     function and stay silent, as are sinks named only in a comment or
     a string.
     """
+    if ctx.lang == "py":
+        return _ses001_python(ctx)
     if ctx.lang != "php":
         return []
     out = []
@@ -20510,7 +20609,7 @@ RULES = [
     ("KUB003", ("yaml",), rule_KUB003),
     ("KUB004", ("yaml",), rule_KUB004),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
-    ("SES001", ("php",), rule_SES001),
+    ("SES001", ("php", "py"), rule_SES001),
 
 ]
 

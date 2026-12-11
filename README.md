@@ -553,7 +553,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-kub003"></a>KUB003 | medium | Kubernetes: pod shares a host namespace (`hostNetwork`/`hostPID`/`hostIPC`) |
 | <a name="rule-kub004"></a>KUB004 | medium | Kubernetes: container image unpinned or `:latest` |
 | <a name="rule-tmo001"></a>TMO001 | medium | Go `http.ListenAndServe` / `http.Server` with no timeouts (Slowloris, app-level heuristic) |
-| <a name="rule-ses001"></a>SES001 | medium | PHP session fixation — `session_id()` called with user-controlled input (CWE-384) |
+| <a name="rule-ses001"></a>SES001 | medium | PHP/Python session fixation — PHP `session_id()` with user-controlled input; Django manual `request.session['user_id']` login after `authenticate()` without `cycle_key()`/`flush()`/`auth.login()` (CWE-384) |
 
 Each finding carries: rule id, severity, `file:line`, code snippet, taint
 path (when tracked), *why it matters*, and a *fix suggestion*.
