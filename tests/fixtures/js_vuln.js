@@ -330,3 +330,8 @@ app.post('/upload-raw', (req, res) => {
 const bodyChunks = [];
 request.on('data', (chunk) => { bodyChunks.push(chunk); }); // DOS001
 app.use(express.json({ limit: Infinity })); // DOS001
+
+// --- Issue #857: Node http.Server with no timeout (TMO001) ---
+const http = require('http');
+const server = http.createServer((req, res) => { res.end('ok'); });
+server.listen(8080); // TMO001

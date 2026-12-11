@@ -325,7 +325,7 @@ EXPECTED = {
                    "REDOS001", "REDOS002", "LOG001", "LOG002", "ZIP001", "TLS002", "CRY001", "CRY005",
                    "LDAP001", "CSRF001", "HDR001", "DESER001", "DBG001",
                    "CRY002", "CRY003", "SEC003", "SEC004", "XPATH001", "CRY006", "EVAL005",
-                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "SEC007", "EVAL008", "TIMEOUT001", "DOS001"},
+                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "SEC007", "EVAL008", "TIMEOUT001", "DOS001", "TMO001"},
     "ts_vuln.ts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.mts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.cts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
@@ -505,7 +505,7 @@ PINNED_MATRIX = {
     ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS002", "rs"), ("TLS003", "js"),
     ("TLS003", "php"), ("TLS003", "py"), ("TLS003", "rb"), ("TLS003", "rs"),
     ("TLS004", "go"),
-    ("TLS005", "cs"), ("TMO001", "go"), ("UPL001", "cs"), ("UPL001", "go"), ("UPL001", "js"),
+    ("TLS005", "cs"), ("TMO001", "go"), ("TMO001", "js"), ("UPL001", "cs"), ("UPL001", "go"), ("UPL001", "js"),
     ("UPL001", "php"), ("UPL001", "py"), ("UPL001", "rb"), ("XPATH001", "js"), ("XPATH001", "php"),
     ("XPATH001", "py"), ("XPATH001", "rb"), ("XSS001", "js"), ("XSS002", "js"), ("XSS003", "js"),
     ("XSS004", "php"), ("XSS005", "cs"), ("XSS005", "go"), ("XSS005", "js"), ("XSS005", "php"), ("XSS005", "py"), ("XSS005", "rb"), ("XSS006", "py"),
@@ -7254,6 +7254,264 @@ class TestFixtures(unittest.TestCase):
                          "same-line timeout assignment before the "
                          "start call must stay silent")
 
+    def test_tmo001_js(self):
+        """Issue #857: TMO001 ported to JavaScript — the issue's
+        vulnerable snippet fires exactly once at the listen call, and
+        each timeout signal (server.timeout, server.setTimeout,
+        headersTimeout / requestTimeout options) stays silent, as do
+        a server that is never started, Express app.listen, and
+        server-shaped text in strings/comments/template literals. A
+        zero timeout (timeout = 0, setTimeout(0)) still fires, and a
+        keepAliveTimeout alone does not silence the rule (like Go's
+        IdleTimeout it only bounds idle keep-alive connections). The
+        check is file-level, as the issue prescribes: a timeout set
+        anywhere in the file silences even a second bare server."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def tmo_findings(src):
+            with tempfile.NamedTemporaryFile(
+                    suffix=".js", mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                return [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "TMO001"]
+            finally:
+                os.unlink(path)
+
+        # The issue's vulnerable snippet.
+        bare = tmo_findings(
+            "const http = require('http');\n"
+            "const server = http.createServer((req, res) => { "
+            "res.end('ok'); });\n"
+            "server.listen(8080);\n")
+        self.assertEqual(len(bare), 1,
+                         "bare Node http.Server must fire exactly once")
+        self.assertEqual(bare[0].line, 3,
+                         "bare Node http.Server must report at its "
+                         "listen call")
+        self.assertEqual(bare[0].severity, "medium",
+                         "TMO001 must be medium")
+
+        # server.timeout = ... stays silent.
+        timeout_prop = tmo_findings(
+            "const http = require('http');\n"
+            "const server = http.createServer((req, res) => { "
+            "res.end('ok'); });\n"
+            "server.timeout = 5000;\n"
+            "server.listen(8080);\n")
+        self.assertEqual(timeout_prop, [],
+                         "server.timeout assignment must stay silent")
+
+        # server.setTimeout(...) stays silent.
+        timeout_method = tmo_findings(
+            "const http = require('http');\n"
+            "const server = http.createServer((req, res) => { "
+            "res.end('ok'); });\n"
+            "server.setTimeout(5000);\n"
+            "server.listen(8080);\n")
+        self.assertEqual(timeout_method, [],
+                         "server.setTimeout must stay silent")
+
+        # headersTimeout / requestTimeout options stay silent.
+        timeout_opts = tmo_findings(
+            "const http = require('http');\n"
+            "const server = http.createServer({ headersTimeout: 60000,"
+            " requestTimeout: 300000 }, (req, res) => { "
+            "res.end('ok'); });\n"
+            "server.listen(8080);\n")
+        self.assertEqual(timeout_opts, [],
+                         "headersTimeout/requestTimeout options must "
+                         "stay silent")
+
+        # A zero timeout means no timeout at all.
+        zero_prop = tmo_findings(
+            "const http = require('http');\n"
+            "const server = http.createServer((req, res) => { "
+            "res.end('ok'); });\n"
+            "server.timeout = 0;\n"
+            "server.listen(8080);\n")
+        self.assertEqual(len(zero_prop), 1,
+                         "server.timeout = 0 must still fire")
+        self.assertEqual(zero_prop[0].line, 4)
+        zero_method = tmo_findings(
+            "const http = require('http');\n"
+            "const server = http.createServer((req, res) => { "
+            "res.end('ok'); });\n"
+            "server.setTimeout(0);\n"
+            "server.listen(8080);\n")
+        self.assertEqual(len(zero_method), 1,
+                         "server.setTimeout(0) must still fire")
+
+        # A chained createServer(...).listen(...) fires at the listen.
+        chained = tmo_findings(
+            "const http = require('http');\n"
+            "http.createServer((req, res) => { res.end('ok'); })"
+            ".listen(8080);\n")
+        self.assertEqual(len(chained), 1,
+                         "chained createServer().listen() must fire "
+                         "exactly once")
+        self.assertEqual(chained[0].line, 2)
+        chained_multi = tmo_findings(
+            "const http = require('http');\n"
+            "http.createServer((req, res) => {\n"
+            "  res.end('ok');\n"
+            "}).listen(8080);\n")
+        self.assertEqual(len(chained_multi), 1,
+                         "multi-line chained listen must fire exactly "
+                         "once")
+        self.assertEqual(chained_multi[0].line, 4)
+        chained_next_line = tmo_findings(
+            "const http = require('http');\n"
+            "http.createServer((req, res) => {\n"
+            "  res.end('ok');\n"
+            "})\n"
+            ".listen(8080);\n")
+        self.assertEqual(len(chained_next_line), 1,
+                         "chained listen on its own line must fire "
+                         "exactly once")
+        self.assertEqual(chained_next_line[0].line, 5)
+
+        # https, node: prefix, aliased require, destructured
+        # createServer, ESM import, and new http.Server all count.
+        https_bare = tmo_findings(
+            "const https = require('https');\n"
+            "const server = https.createServer({}, (req, res) => { "
+            "res.end('ok'); });\n"
+            "server.listen(8443);\n")
+        self.assertEqual(len(https_bare), 1,
+                         "bare https.createServer must fire")
+        node_prefix = tmo_findings(
+            "const http = require('node:http');\n"
+            "const server = http.createServer((req, res) => { "
+            "res.end('ok'); });\n"
+            "server.listen(8080);\n")
+        self.assertEqual(len(node_prefix), 1,
+                         "require('node:http') must fire")
+        aliased = tmo_findings(
+            "const h = require('http');\n"
+            "const server = h.createServer((req, res) => { "
+            "res.end('ok'); });\n"
+            "server.listen(8080);\n")
+        self.assertEqual(len(aliased), 1,
+                         "aliased require('http') must fire")
+        destructured = tmo_findings(
+            "const { createServer } = require('http');\n"
+            "const server = createServer((req, res) => { "
+            "res.end('ok'); });\n"
+            "server.listen(8080);\n")
+        self.assertEqual(len(destructured), 1,
+                         "destructured createServer must fire")
+        destructured_alias = tmo_findings(
+            "const { createServer: make } = require('http');\n"
+            "const server = make((req, res) => { res.end('ok'); });\n"
+            "server.listen(8080);\n")
+        self.assertEqual(len(destructured_alias), 1,
+                         "aliased destructured createServer must fire")
+        esm = tmo_findings(
+            "import http from 'http';\n"
+            "const server = http.createServer((req, res) => { "
+            "res.end('ok'); });\n"
+            "server.listen(8080);\n")
+        self.assertEqual(len(esm), 1,
+                         "ESM import of http must fire")
+        new_server = tmo_findings(
+            "const http = require('http');\n"
+            "const server = new http.Server();\n"
+            "server.listen(8080);\n")
+        self.assertEqual(len(new_server), 1,
+                         "new http.Server() must fire")
+
+        # A server that is never started stays silent.
+        never_started = tmo_findings(
+            "const http = require('http');\n"
+            "const server = http.createServer((req, res) => { "
+            "res.end('ok'); });\n")
+        self.assertEqual(never_started, [],
+                         "a server with no listen call must stay "
+                         "silent")
+
+        # Express app.listen is not an http.Server.
+        express = tmo_findings(
+            "const express = require('express');\n"
+            "const app = express();\n"
+            "app.listen(3000);\n")
+        self.assertEqual(express, [],
+                         "Express app.listen must stay silent")
+
+        # Server-shaped text in strings, comments, and template
+        # literals stays silent.
+        string_only = tmo_findings(
+            "const http = require('http');\n"
+            "const s = \"server.listen(8080)\";\n"
+            "const t = 'http.createServer(handler)';\n")
+        self.assertEqual(string_only, [],
+                         "string-only server shapes must stay silent")
+        comment_only = tmo_findings(
+            "const http = require('http');\n"
+            "// const server = http.createServer(handler);\n"
+            "// server.listen(8080);\n")
+        self.assertEqual(comment_only, [],
+                         "comment-only server shapes must stay silent")
+        block_comment = tmo_findings(
+            "const http = require('http');\n"
+            "/* const server = http.createServer(handler);\n"
+            "   server.listen(8080); */\n")
+        self.assertEqual(block_comment, [],
+                         "block-comment server shapes must stay silent")
+        template_only = tmo_findings(
+            "const http = require('http');\n"
+            "const s = `http.createServer(handler).listen(8080)`;\n")
+        self.assertEqual(template_only, [],
+                         "template-literal server shapes must stay "
+                         "silent")
+
+        # A global setTimeout(...) is not a server timeout.
+        global_timeout = tmo_findings(
+            "const http = require('http');\n"
+            "const server = http.createServer((req, res) => { "
+            "res.end('ok'); });\n"
+            "setTimeout(() => console.log('tick'), 100);\n"
+            "server.listen(8080);\n")
+        self.assertEqual(len(global_timeout), 1,
+                         "a global setTimeout must not silence a bare "
+                         "server")
+
+        # keepAliveTimeout alone does not stop Slowloris.
+        keep_alive_only = tmo_findings(
+            "const http = require('http');\n"
+            "const server = http.createServer({ keepAliveTimeout: "
+            "5000 }, (req, res) => { res.end('ok'); });\n"
+            "server.listen(8080);\n")
+        self.assertEqual(len(keep_alive_only), 1,
+                         "keepAliveTimeout alone must still fire")
+
+        # timeout: is not a Node createServer option.
+        timeout_option = tmo_findings(
+            "const http = require('http');\n"
+            "const server = http.createServer({ timeout: 5000 }, "
+            "(req, res) => { res.end('ok'); });\n"
+            "server.listen(8080);\n")
+        self.assertEqual(len(timeout_option), 1,
+                         "a timeout: createServer option must still "
+                         "fire")
+
+        # File-level check: a timeout anywhere silences even a
+        # second bare server in the same file.
+        second_bare = tmo_findings(
+            "const http = require('http');\n"
+            "const good = http.createServer((req, res) => { "
+            "res.end('ok'); });\n"
+            "good.timeout = 5000;\n"
+            "good.listen(8080);\n"
+            "const bad = http.createServer((req, res) => { "
+            "res.end('ok'); });\n"
+            "bad.listen(8081);\n")
+        self.assertEqual(second_bare, [],
+                         "a timeout anywhere in the file silences "
+                         "the file-level check")
+
     def test_issue302_timeout001_js(self):
         """Issue #302: TIMEOUT001 ported to JavaScript — a bare
         fetch() / axios call fires, the same call with an explicit
@@ -13174,12 +13432,14 @@ class TestCache(unittest.TestCase):
         by the maintainer for this PR), and to 135 for the new
         Kubernetes checks, and to 139 when CORS002 was ported
         to C# (issue #781), and to 140 when SSTI001 was ported
-        to C# (issue #705), and to 141 when SEC007 was ported to Go (issue #717); the version-3
+        to C# (issue #705), and to 141 when TMO001 was ported
+        to JavaScript (issue #857), and to 142 when SEC007 was ported to Go (issue #717); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 141,
-                         "CACHE_VERSION must be 141 after the SEC007 Go port (issue #717) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "                         "(issue #853) landed on top of the XSS005 Ruby port "
+        self.assertEqual(loophalt.CACHE_VERSION, 142,
+                         "CACHE_VERSION must be 142 after the SEC007 Go port (issue #717) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+                         "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
                          "(issue #839) landed on top of the XPATH001 Rust port "

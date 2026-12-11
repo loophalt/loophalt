@@ -22,7 +22,20 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   query parameter, a credential in a POST body and a sink named
   only in a comment stay silent. Go fixtures extended and covered
   by selftest; `scan --rules` lists SEC007 with `py,js,go,rb`;
-  `CACHE_VERSION` 141.
+  `CACHE_VERSION` 142.
+
+- **TMO001 ported to JavaScript (fixes #857)** — Node
+  `http.createServer(...)` / `https.createServer(...)` / `new
+  http.Server(...)` followed by `.listen(...)` now fires TMO001
+  (medium, CWE-400) when no timeout is configured anywhere in the
+  file (`server.timeout = ...`, `server.setTimeout(...)`, or
+  `headersTimeout` / `requestTimeout` as createServer options or
+  property assignments). A server with any timeout set, a server
+  that is created but never started, and other frameworks'
+  `.listen(...)` (Express `app.listen`) stay silent, as do
+  `server.timeout = 0` / `setTimeout(0)` (zero means no timeout).
+  JS fixtures extended and covered by selftest; `scan --rules`
+  lists TMO001 with `go,js`; `CACHE_VERSION` 141.
 
 - **SSTI001 ported to C# (fixes #705)** — `engine.CompileRenderStringAsync(key, template, model)` (RazorLight, the template is the 2nd argument), `engine.CompileRenderAsync(key, model)` with a dynamic key, `Scriban.Template.Parse(template)` and `Engine.Razor.RunCompile / Parse(template, ...)` (RazorEngine) now fire SSTI001 (high, CWE-1336) when the template argument is tainted, concatenated or `$""`-interpolated. A fixed literal template stays silent, as does user data passed only as the model. C# fixtures extended and covered by selftest; `scan --rules` lists SSTI001 with `js,py,go,php,rb,rs,cs`; `CACHE_VERSION` 140.
 
@@ -287,6 +300,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   string stay silent. Ruby fixtures extended and covered by
   selftest; `scan --rules` lists XSS005 with `js,go,py,rb`;
   `CACHE_VERSION` 80.
+
 
 - **PERM001 ported to C# (fixes #839)** — a `FileSystemAccessRule`
   granting `Everyone` / `World` / `BUILTIN\Users` (or

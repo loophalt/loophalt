@@ -9,6 +9,8 @@ const helmet = require('helmet');
 const API_KEY = process.env.API_KEY;
 const app = express();
 app.use(helmet());
+const csrf = require('csurf');
+app.use(csrf()); // CSRF001-safe: CSRF token middleware
 
 function requireAuth(req, res, next) {
   const token = jwt.verify(req.headers.authorization, process.env.JWT_SECRET, {
@@ -213,3 +215,14 @@ app.post('/upload-capped', (req, res) => {
 app.use(express.json({ limit: '100kb' })); // DOS001-safe: finite limit
 app.use(bodyParser.json({ limit: '10kb' })); // DOS001-safe: finite limit
 req.on('data', (chunk) => { uploadSink.write(chunk); }); // streamed, not buffered
+
+// --- Issue #857: Node http.Server WITH a timeout stays silent (TMO001-safe) ---
+const http = require('http');
+const timedServer = http.createServer((req, res) => { res.end('ok'); });
+timedServer.timeout = 5000; // TMO001-safe: timeout set
+timedServer.listen(8080);
+const timedServer2 = http.createServer((req, res) => { res.end('ok'); });
+timedServer2.setTimeout(5000); // TMO001-safe: setTimeout
+timedServer2.listen(8081);
+const timedServer3 = http.createServer({ headersTimeout: 60000, requestTimeout: 300000 }, (req, res) => { res.end('ok'); });
+timedServer3.listen(8082); // TMO001-safe: headersTimeout/requestTimeout options

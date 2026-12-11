@@ -385,10 +385,14 @@ CACHE_VERSION = 139
 # RazorLight / Scriban / RazorEngine renders of a user-controlled
 # template string are now reported.
 CACHE_VERSION = 140
-# v141: SEC007 now checks Go files (issue #717), so credentials in the
+# v141: TMO001 now checks JavaScript files (issue #857), so previously
+# silent Node http.Server starts with no timeout are now reported
+# and caches need rescanning.
+CACHE_VERSION = 141
+# v142: SEC007 now checks Go files (issue #717), so credentials in the
 # query string of http.Get / http.NewRequest / client calls are now
 # reported and caches need rescanning.
-CACHE_VERSION = 141
+CACHE_VERSION = 142
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -15948,8 +15952,176 @@ def _tmo_top_level(inner):
     return "".join(out)
 
 
+# Node http/https server shapes (issue #857). Node's server.timeout
+# defaults to 0 (no socket timeout), so a plain createServer(...).listen(...)
+# with no timeout configured is the JS counterpart of Go's http.Server{}
+# without ReadTimeout / ReadHeaderTimeout. The timeout signals are the
+# three Node offers, documented here rather than picked silently:
+# server.timeout (property assignment), server.setTimeout(...) (method
+# call), and headersTimeout / requestTimeout (createServer options or
+# property assignments). keepAliveTimeout alone does NOT count — like
+# Go's IdleTimeout it only bounds idle keep-alive connections, not
+# slow request headers.
+_TMO_JS_REQUIRE = re.compile(
+    r"(?:const|let|var)\s+(\w+)\s*=\s*require\s*\(\s*['\"]"
+    r"(?:node:)?https?['\"]\s*\)")
+_TMO_JS_REQUIRE_DESTRUCT = re.compile(
+    r"(?:const|let|var)\s*\{\s*([^}]*)\}\s*=\s*require\s*\(\s*['\"]"
+    r"(?:node:)?https?['\"]\s*\)")
+_TMO_JS_IMPORT_DEFAULT = re.compile(
+    r"import\s+(\w+)\s+from\s*['\"](?:node:)?https?['\"]")
+_TMO_JS_IMPORT_NAMESPACE = re.compile(
+    r"import\s*\*\s*as\s+(\w+)\s+from\s*['\"](?:node:)?https?['\"]")
+_TMO_JS_IMPORT_NAMED = re.compile(
+    r"import\s*\{\s*([^}]*)\}\s*from\s*['\"](?:node:)?https?['\"]")
+
+
+def _tmo001_js(ctx):
+    """Node http.Server started with no timeout (Slowloris).
+
+    One finding per file, at the first .listen(...) on a server the
+    file created with no timeout signal anywhere in the file — the
+    file-level absence check the issue prescribes, mirroring the Go
+    branch. A server with any timeout set stays silent, as does a
+    server that is created but never started, and any other
+    framework's .listen(...) (Express app.listen, ...).
+    """
+    raw = "\n".join(ctx.lines)
+    # Blank multi-line /* */ comments and backtick template literals
+    # first (shared with the Go branch): the per-line // strip and
+    # string blanking below cannot see across lines, so a
+    # createServer named only inside one would otherwise
+    # false-positive. Template-literal ${...} interpolation is
+    # blanked too — a server created inside one is not a realistic
+    # shape, and the loss is a false negative, never a false
+    # positive.
+    blanked = _go_blank_multiline(raw)
+    stripped = [_strip_line_comment(line, ("//",), "js")
+                for line in blanked.split("\n")]
+    code = [_strip_strings(line) for line in stripped]
+    text = "\n".join(code)
+    # The http/https module may be bound to any name (const h =
+    # require('http'), import srv from 'node:https', ...): the
+    # qualifier for createServer follows the binding, as with the Go
+    # branch's aliased net/http import. A bare http/https qualifier
+    # counts too. Bindings are read off the comment-stripped lines
+    # with strings intact — string blanking above erases the module
+    # name inside require('http') — and a match starting inside a
+    # string is not a binding.
+    quals = {"http", "https"}
+    creators = set()
+    for line in stripped:
+        for pat in (_TMO_JS_REQUIRE, _TMO_JS_IMPORT_DEFAULT,
+                    _TMO_JS_IMPORT_NAMESPACE):
+            for m in pat.finditer(line):
+                if not _in_string(line, m.start(), "js"):
+                    quals.add(m.group(1))
+        for pat in (_TMO_JS_REQUIRE_DESTRUCT, _TMO_JS_IMPORT_NAMED):
+            for m in pat.finditer(line):
+                if _in_string(line, m.start(), "js"):
+                    continue
+                # A destructured createServer (const { createServer }
+                # = require('http'), import { createServer } from
+                # 'http') creates servers under its own name, or
+                # under an alias (createServer: makeServer).
+                for part in m.group(1).split(","):
+                    part = part.strip()
+                    cm = re.match(r"createServer\s*(?::\s*(\w+))?$",
+                                  part)
+                    if cm:
+                        creators.add(cm.group(1) or "createServer")
+    q = "(?:" + "|".join(re.escape(x) for x in sorted(quals)) + ")"
+    create_alts = [
+        q + r"\s*\.\s*createServer\s*\(",
+        r"new\s+" + q + r"\s*\.\s*Server\s*\(",
+    ]
+    if creators:
+        create_alts.append(
+            r"(?<![\w$.])(?:" + "|".join(
+                re.escape(c) for c in sorted(creators)) + r")\s*\(")
+    create_pat = re.compile("|".join(create_alts))
+    # Server variables: bound from a createServer / new Server call.
+    server_vars = set()
+    var_pat = re.compile(
+        r"(?:(?:const|let|var)\s+)?(\w+)\s*=\s*(?:" +
+        "|".join(create_alts) + r")")
+    for m in var_pat.finditer(text):
+        server_vars.add(m.group(1))
+    # Timeout signals, anywhere in the file (the issue's file-level
+    # absence check): server.timeout = <non-zero>, server.setTimeout(
+    # <non-zero>[, ...]), and headersTimeout / requestTimeout as a
+    # property assignment or a createServer option. A zero value
+    # means no timeout at all and does not silence the rule.
+    configured = False
+    for m in re.finditer(r"\.\s*timeout\s*=\s*(?!=)([^\n;,)]+)", text):
+        if _tmo_value_counts(m.group(1)):
+            configured = True
+            break
+    if not configured:
+        for m in re.finditer(r"\.\s*setTimeout\s*\(\s*([^,)]*)", text):
+            if _tmo_value_counts(m.group(1)):
+                configured = True
+                break
+    if not configured:
+        for m in re.finditer(
+                r"(?:\.\s*)?(?:headersTimeout|requestTimeout)\s*(?:=|:)"
+                r"\s*(?!=)([^\n;,}]+)", text):
+            if _tmo_value_counts(m.group(1)):
+                configured = True
+                break
+    if configured:
+        return []
+    # One finding per file, at the first bare start call: a .listen(...)
+    # on a known server variable, or a chained
+    # createServer(...).listen(...) — the matching close paren of the
+    # creation call is followed by .listen, even across lines.
+    target = None
+    for m in re.finditer(r"(\w+)\s*\.\s*listen\s*\(", text):
+        if m.group(1) in server_vars:
+            target = text.count("\n", 0, m.start()) + 1
+            break
+    if target is None:
+        for m in create_pat.finditer(text):
+            depth = 0
+            j = m.end() - 1  # the creation call's opening paren
+            end = None
+            while j < len(text):
+                ch = text[j]
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0:
+                        end = j
+                        break
+                j += 1
+            if end is None:
+                continue
+            lm = re.match(r"\s*\.\s*listen\s*\(", text[end + 1:])
+            if lm:
+                dot = text.index(".", end + 1, end + 1 + lm.end())
+                target = text.count("\n", 0, dot) + 1
+                break
+    if target is None:
+        return []
+    return [ctx.hit(
+        "TMO001", "medium",
+        "Node http.Server with no timeout (Slowloris)", target,
+        "http.createServer(...) with no timeout leaves server.timeout "
+        "at its 0 default, so a client that dribbles request headers "
+        "holds a connection forever (Slowloris): a handful of slow "
+        "clients exhausts the server. (Heuristic.)",
+        "Set a timeout on the server, e.g. server.timeout = 5000, "
+        "server.setTimeout(5000), or headersTimeout / requestTimeout "
+        "in the createServer options, sized to the slowest legitimate "
+        "request.")]
+
+
 def rule_TMO001(ctx):
-    """Go HTTP server started with no timeouts (Slowloris)."""
+    """HTTP server started with no timeouts (Slowloris) — Go
+    http.ListenAndServe / http.Server, and Node http.Server."""
+    if ctx.lang == "js":
+        return _tmo001_js(ctx)
     raw = "\n".join(ctx.lines)
     # Blank multi-line /* */ comments and backtick raw strings first:
     # the per-line // strip and string blanking below cannot see
@@ -21479,7 +21651,7 @@ RULES = [
     ("DOCK003", ("docker",), rule_DOCK003),
     ("DOCK004", ("docker",), rule_DOCK004),
     ("DOCK005", ("docker",), rule_DOCK005),
-    ("TMO001", ("go",), rule_TMO001),
+    ("TMO001", ("go", "js"), rule_TMO001),
     ("XSS007", ("rb",), rule_XSS007),
     ("XSS008", ("cs",), rule_XSS008),
     ("LS001", ("js",), rule_LS001),
