@@ -339,6 +339,10 @@ CACHE_VERSION = 111
 # Blade `{!! ... !!}` unescaped output of user input is now reported
 # and caches need rescanning.
 CACHE_VERSION = 98
+# v112: TMO001 now checks Rust files (issue #922), so previously
+# silent axum::serve calls with no timeout layer are now reported
+# and caches need rescanning.
+CACHE_VERSION = 112
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -15513,8 +15517,53 @@ def _tmo_top_level(inner):
     return "".join(out)
 
 
+_TMO001_RS_SERVE = re.compile(r"\baxum\s*::\s*serve\s*\(")
+# A timeout defence anywhere in the file: tower-http's TimeoutLayer
+# (or tower::timeout::TimeoutLayer), a tower timeout layer spelled
+# through its module, or hyper's header_read_timeout on a hand-built
+# server. A bare `.timeout(...)` is not enough evidence on its own —
+# reqwest clients use it too, and that says nothing about the server.
+_TMO001_RS_TIMEOUT = re.compile(
+    r"\bTimeoutLayer\b|\btower\s*::\s*timeout\b|"
+    r"\btower_http\s*::\s*timeout\b|\bheader_read_timeout\b")
+
+
+def _tmo001_rs(ctx):
+    """Rust branch of TMO001 (issue #922).
+
+    Flags axum::serve(...) when the file configures no timeout
+    defence (TimeoutLayer / tower::timeout / hyper
+    header_read_timeout): axum sets no read timeout by default, so a
+    client that dribbles request headers holds the connection
+    indefinitely (Slowloris). The same serve call with a timeout
+    layer in the file stays silent, as do serves named only in a
+    comment or a string and servers started inside #[cfg(test)]
+    modules. One finding per file, at the first serve call.
+    """
+    text = "\n".join(ctx.lines)
+    code = _rs_blank_test_modules(_rs_mask_strings_and_comments(text))
+    m = _TMO001_RS_SERVE.search(code)
+    if m is None or _TMO001_RS_TIMEOUT.search(code):
+        return []
+    lineno = code.count("\n", 0, m.start()) + 1
+    return [ctx.hit(
+        "TMO001", "medium",
+        "axum server with no timeout layer (Slowloris)", lineno,
+        "axum::serve runs with no timeout layer, so a client that "
+        "dribbles request headers or a request body holds a "
+        "connection indefinitely (Slowloris): a handful of slow "
+        "clients exhausts the server. (Heuristic.)",
+        "Add a timeout layer to the router, e.g. "
+        ".layer(tower_http::timeout::TimeoutLayer::new("
+        "Duration::from_secs(30))), or set hyper's "
+        "header_read_timeout on a hand-built server.")]
+
+
 def rule_TMO001(ctx):
-    """Go HTTP server started with no timeouts (Slowloris)."""
+    """HTTP server started with no timeouts (Slowloris): Go
+    net/http, and Rust axum::serve with no timeout layer."""
+    if ctx.lang == "rs":
+        return _tmo001_rs(ctx)
     raw = "\n".join(ctx.lines)
     # Blank multi-line /* */ comments and backtick raw strings first:
     # the per-line // strip and string blanking below cannot see
@@ -20007,7 +20056,7 @@ RULES = [
     ("DOCK003", ("docker",), rule_DOCK003),
     ("DOCK004", ("docker",), rule_DOCK004),
     ("DOCK005", ("docker",), rule_DOCK005),
-    ("TMO001", ("go",), rule_TMO001),
+    ("TMO001", ("go", "rs"), rule_TMO001),
     ("XSS007", ("rb",), rule_XSS007),
     ("XSS008", ("cs",), rule_XSS008),
     ("LS001", ("js",), rule_LS001),

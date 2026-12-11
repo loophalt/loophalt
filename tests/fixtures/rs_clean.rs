@@ -70,16 +70,21 @@ fn main() {
     // env::args() input is validated upstream.
 }
 
-// An axum app that sets response headers in middleware (HDR001, issue #598).
+// An axum app that sets response headers in middleware (HDR001, issue #598)
+// and bounds each request with a timeout layer (TMO001-safe, issue #922).
 async fn serve_app() {
     let app = Router::new()
         .route("/", get(index))
         .layer(SetResponseHeaderLayer::if_not_present(
             header::X_FRAME_OPTIONS,
             HeaderValue::from_static("DENY"),
+        ))
+        .layer(tower_http::timeout::TimeoutLayer::new(
+            std::time::Duration::from_secs(30),
         ));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await.unwrap();
-    axum::serve(listener, app).await.unwrap();
+    axum::serve(listener, app).await.unwrap(); // TMO001-safe: TimeoutLayer above
+    // axum::serve(listener, app).await.unwrap(); // TMO001-safe: commented out
 }
 
 fn explicit_cors() {

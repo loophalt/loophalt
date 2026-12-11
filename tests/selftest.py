@@ -379,7 +379,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005", "TLS002", "CLEAR001", "XPATH001", "MASS001"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005", "TLS002", "CLEAR001", "XPATH001", "MASS001", "TMO001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -502,7 +502,7 @@ PINNED_MATRIX = {
     ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS002", "rs"), ("TLS003", "js"),
     ("TLS003", "php"), ("TLS003", "py"), ("TLS003", "rb"), ("TLS003", "rs"),
     ("TLS004", "go"),
-    ("TLS005", "cs"), ("TMO001", "go"), ("UPL001", "cs"), ("UPL001", "go"), ("UPL001", "js"),
+    ("TLS005", "cs"), ("TMO001", "go"), ("TMO001", "rs"), ("UPL001", "cs"), ("UPL001", "go"), ("UPL001", "js"),
     ("UPL001", "php"), ("UPL001", "py"), ("UPL001", "rb"), ("XPATH001", "js"), ("XPATH001", "php"),
     ("XPATH001", "py"), ("XPATH001", "rb"), ("XSS001", "js"), ("XSS002", "js"), ("XSS003", "js"),
     ("XSS004", "php"), ("XSS005", "cs"), ("XSS005", "go"), ("XSS005", "js"), ("XSS005", "php"), ("XSS005", "py"), ("XSS005", "rb"), ("XSS006", "py"),
@@ -12883,13 +12883,13 @@ class TestCache(unittest.TestCase):
         (issue #848), to 93 when MASS001 was ported to Rust
         (issue #915), to 101 when HDR002 was ported to Ruby
         (issue #854), to 111 when DOS001 was ported to Python
-        (issue #916), and to 98 when XSS005 was ported to PHP /
-        Laravel Blade (issue #913); the version-3
-        rejection behaviour is unchanged."""
+        (issue #916), to 98 when XSS005 was ported to PHP /
+        Laravel Blade (issue #913), and to 112 when TMO001 was ported to Rust
+        (issue #922); the version-3 rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 98,
-                         "CACHE_VERSION must be 98 after the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 112,
+                         "CACHE_VERSION must be 112 after the TMO001 Rust port (issue #922) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
@@ -18573,6 +18573,69 @@ class TestPerm001Cs(unittest.TestCase):
             'FileSystemRights.FullControl, AccessControlType.Allow)";\n'
         )
         self.assertEqual(self._scan_cs(clean), [])
+
+
+class TestIssue922Tmo001Rust(unittest.TestCase):
+    """TMO001 ported to Rust (issue #922): axum::serve with no
+    timeout layer (Slowloris)."""
+
+    @staticmethod
+    def _scan_rs(code):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(suffix=".rs", mode="w",
+                                         delete=False) as tmp:
+            tmp.write(code)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "TMO001"]
+        finally:
+            os.unlink(path)
+
+    def test_serve_without_timeout_layer_fires(self):
+        hits = self._scan_rs(
+            "async fn main() {\n"
+            "    let listener = tokio::net::TcpListener::bind("
+            "\"127.0.0.1:3000\").await.unwrap();\n"
+            "    axum::serve(listener, app()).await.unwrap();\n"
+            "}\n")
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].line, 3)
+        self.assertEqual(hits[0].severity, "medium")
+        self.assertEqual(hits[0].cwe, "CWE-400")
+        # A reqwest client timeout is not a server timeout defence.
+        hits = self._scan_rs(
+            "async fn main() {\n"
+            "    let _c = reqwest::Client::builder()"
+            ".timeout(Duration::from_secs(10)).build().unwrap();\n"
+            "    axum::serve(listener, app()).await.unwrap();\n"
+            "}\n")
+        self.assertEqual(len(hits), 1)
+
+    def test_timeout_defences_and_comments_stay_silent(self):
+        for src in (
+            # tower-http TimeoutLayer on the router.
+            ("async fn main() {\n"
+             "    let app = Router::new().layer("
+             "tower_http::timeout::TimeoutLayer::new("
+             "Duration::from_secs(30)));\n"
+             "    axum::serve(listener, app).await.unwrap();\n"
+             "}\n"),
+            # tower::timeout spelled through its module.
+            ("use tower::timeout::TimeoutLayer;\n"
+             "async fn main() { axum::serve(listener, app())"
+             ".await.unwrap(); }\n"),
+            # hyper header_read_timeout on a hand-built server.
+            ("let mut builder = hyper::server::conn::http1::Builder::new();\n"
+             "builder.header_read_timeout(Duration::from_secs(5));\n"
+             "async fn main() { axum::serve(listener, app())"
+             ".await.unwrap(); }\n"),
+            # Serve named only in a comment or a string.
+            ("// axum::serve(listener, app()).await.unwrap();\n"
+             "fn note() { let s = \"axum::serve(listener, app())\"; }\n"),
+        ):
+            self.assertEqual(self._scan_rs(src), [], src)
 
 
 class TestIssue720Ses001(unittest.TestCase):

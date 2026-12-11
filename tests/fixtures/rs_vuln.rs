@@ -150,7 +150,7 @@ fn with_lifetime(_: &'static str) { let p = std::env::args().nth(1).unwrap(); le
 async fn serve_app() {
     let app = Router::new().route("/", get(index));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await.unwrap();
-    axum::serve(listener, app).await.unwrap(); // HDR001
+    axum::serve(listener, app).await.unwrap(); // HDR001, TMO001 (no timeout layer)
 }
 
 fn permissive_cors() {
@@ -392,4 +392,12 @@ async fn mass_from_body(body: String) {
 async fn mass_alias(Json(user): Json<models::User>) { // MASS001
     let u = user.clone();
     diesel::insert_into(users::table).values(&u).execute(conn);
+}
+
+// Issue #922: axum::serve with no TimeoutLayer / tower::timeout /
+// hyper header_read_timeout anywhere in the file (TMO001, Slowloris).
+async fn serve_no_timeout() {
+    let app = Router::new().route("/", get(index));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:3001").await.unwrap();
+    axum::serve(listener, app).await.unwrap(); // TMO001
 }
