@@ -200,3 +200,16 @@ const axios = require('axios');
 fetch("/api/health", { signal: AbortSignal.timeout(5000) }); // safe: timeout signal set
 axios.get("/api/health", { timeout: 5000 }); // safe: timeout set
 axios.post("/api/health", { item: "x" }, { timeout: 5000 }); // safe: timeout set
+
+// --- Issue #917: DOS001 safe counterparts (must stay silent) ---
+app.post('/upload-capped', (req, res) => {
+  let cappedBody = '';
+  req.on('data', (chunk) => {
+    cappedBody += chunk;
+    if (cappedBody.length > 1048576) { req.destroy(); }
+  });
+  req.on('end', () => res.send(cappedBody));
+});
+app.use(express.json({ limit: '100kb' })); // DOS001-safe: finite limit
+app.use(bodyParser.json({ limit: '10kb' })); // DOS001-safe: finite limit
+req.on('data', (chunk) => { uploadSink.write(chunk); }); // streamed, not buffered

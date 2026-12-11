@@ -320,3 +320,13 @@ app.get('/derived', (req, res) => {
   fs.readFile(q); // PATH001 (destructured request object)
   res.send('ok');
 });
+
+// --- Issue #917: DOS001 unbounded JS request-body read ---
+app.post('/upload-raw', (req, res) => {
+  let rawBody = '';
+  req.on('data', (chunk) => { rawBody += chunk; }); // DOS001
+  req.on('end', () => res.send(rawBody));
+});
+const bodyChunks = [];
+request.on('data', (chunk) => { bodyChunks.push(chunk); }); // DOS001
+app.use(express.json({ limit: Infinity })); // DOS001

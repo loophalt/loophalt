@@ -58,6 +58,14 @@ public class Vulnerable
         Response.Write("Hello, world!"); // safe: literal
         Response.Write(HttpUtility.HtmlEncode(name)); // safe: encoded
 
+        // --- Issue #848: XSS005 Html.Raw escaping bypass (C# / Razor) ---
+        var rawName = Html.Raw(name); // XSS005 (tainted)
+        var rawInterp = Html.Raw($"Hello {name}"); // XSS005 (interpolation)
+        var rawConcat = Html.Raw("Hello " + name); // XSS005 (concatenation)
+        var rawDirect = Html.Raw(Request.Query["bio"]); // XSS005 (direct source)
+        var rawLiteral = Html.Raw("<b>static</b>"); // safe: literal
+        var rawEncoded = Html.Raw(HttpUtility.HtmlEncode(name)); // safe: encoded
+
         var formatter = new BinaryFormatter();
         var obj = formatter.Deserialize(stream); // DESER004 (tainted)
         var data = File.ReadAllBytes("data.bin");
@@ -384,3 +392,62 @@ public object DispatchMethod(HttpRequest Request, object target, object obj, Typ
     var field = target.GetType().GetField(fieldName); // DISP001 (field set)
     field.SetValue(target, value);
     return result;}
+
+// --- Issue #920: DOS001 unbounded Request.Body read (C#) ---
+public async Task UploadBody(HttpRequest Request)
+{
+    using var ms = new MemoryStream();
+    await Request.Body.CopyToAsync(ms); // DOS001
+    var text = await new StreamReader(Request.Body).ReadToEndAsync(); // DOS001
+    var sync = new StreamReader(Request.Body).ReadToEnd(); // DOS001
+    Request.Body.CopyTo(ms); // DOS001
+}
+public async Task UploadBodyReq(HttpRequest req)
+{
+    using var ms2 = new MemoryStream();
+    await req.Body.CopyToAsync(ms2); // DOS001
+    var text2 = await new StreamReader(req.Body).ReadToEndAsync(); // DOS001
+}
+public async Task UploadBodyCtx(HttpContext context)
+{
+    using var ms3 = new MemoryStream();
+    await context.Request.Body.CopyToAsync(ms3); // DOS001
+}
+
+// --- Issue #711: SSH001 SSH.NET host key accepted unconditionally ---
+public void ConnectSshUnverified()
+{
+    var sshClient = new SshClient("example.com", "alice", "password");
+    sshClient.HostKeyReceived += (sender, e) => { e.CanTrust = true; }; // SSH001
+    sshClient.HostKeyReceived += (sender, e) => e.CanTrust = true; // SSH001
+    sshClient.HostKeyReceived += delegate(object sender, HostKeyEventArgs e) { e.CanTrust = true; }; // SSH001
+    sshClient.HostKeyReceived += TrustAnyHostKey; // SSH001
+    sshClient.Connect();
+}
+
+public void TrustAnyHostKey(object sender, HostKeyEventArgs e)
+{
+    e.CanTrust = true;
+}
+
+// --- Issue #781: CORS002 C# — AllowAnyOrigin + AllowCredentials / SetIsOriginAllowed(_ => true) ---
+public void ConfigureCorsInsecure(CorsPolicyBuilder policy)
+{
+    policy.AllowAnyOrigin().AllowCredentials(); // CORS002
+    policy.SetIsOriginAllowed(_ => true); // CORS002
+}
+
+// SSTI001 (issue #705): C# template engines rendering user input AS the template.
+public async Task RenderUserTemplate(HttpRequest Request)
+{
+    var userTemplate = Request.Query["template"]; // tainted
+    var engine = new RazorLightEngineBuilder().Build();
+    var html = await engine.CompileRenderStringAsync("key", userTemplate, null); // SSTI001 (tainted template)
+    var html2 = await engine.CompileRenderStringAsync("key", "Hello " + userTemplate, null); // SSTI001 (concat)
+    var html3 = await engine.CompileRenderStringAsync("key", $"Hello {userTemplate}", null); // SSTI001 (interpolation)
+    var keyed = await engine.CompileRenderAsync(userTemplate, null); // SSTI001 (dynamic key)
+    var parsed = Scriban.Template.Parse(userTemplate); // SSTI001 (Scriban, tainted)
+    var parsed2 = Scriban.Template.Parse("Hello " + userTemplate); // SSTI001 (Scriban, concat)
+    var compiled = RazorEngine.Engine.Razor.RunCompile(userTemplate, "key", null, null); // SSTI001 (RazorEngine)
+    var parsedRazor = RazorEngine.Engine.Razor.Parse(userTemplate, null); // SSTI001 (RazorEngine Parse)
+}

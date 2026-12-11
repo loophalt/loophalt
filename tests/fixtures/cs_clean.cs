@@ -38,6 +38,13 @@ public class Clean
         Response.Write("Hello, world!");
         Response.Write(HttpUtility.HtmlEncode(name));
 
+        // XSS005-safe (issue #848): a literal marked raw, and a value
+        // encoded first, stay silent.
+        var rawLiteral = Html.Raw("<b>static</b>");
+        var rawEncoded = Html.Raw(HttpUtility.HtmlEncode(name));
+        var rawEncoder = Html.Raw(HtmlEncoder.Default.Encode(name));
+        // Html.Raw(name); // XSS005-safe: commented out
+
         var handler = new HttpClientHandler();
         handler.ServerCertificateCustomValidationCallback = (sender, cert, chain, errors) => errors == SslPolicyErrors.None;
 
@@ -375,3 +382,59 @@ public object DispatchMethodSafely(HttpRequest Request, object target, object va
         default:
             return null;
     }}
+
+// --- Issue #920: DOS001-safe bounded Request.Body read (C#) ---
+[RequestSizeLimit(1048576)]
+public async Task UploadBodyLimited(HttpRequest Request)
+{
+    using var ms = new MemoryStream();
+    await Request.Body.CopyToAsync(ms); // DOS001-safe: size limit attribute
+    var text = await new StreamReader(Request.Body).ReadToEndAsync(); // DOS001-safe: size limit attribute
+}
+public async Task UploadBodyContentLength(HttpRequest Request)
+{
+    if (Request.ContentLength > 1048576) return; // DOS001-safe: byte-count guard
+    using var ms2 = new MemoryStream();
+    await Request.Body.CopyToAsync(ms2); // DOS001-safe: byte-count guard
+}
+public async Task UploadBodyCommented(HttpRequest Request)
+{
+    // await Request.Body.CopyToAsync(ms); // DOS001-safe: commented out
+    var s = "Request.Body.CopyToAsync(ms)"; // DOS001-safe: inside a string
+    var t = "new StreamReader(Request.Body).ReadToEndAsync()"; // DOS001-safe: inside a string
+}
+
+// --- Issue #711: SSH001-safe SSH.NET host key pinned before trusting ---
+public void ConnectSshVerified()
+{
+    var pinnedKey = new byte[] { 0x01, 0x02 };
+    var sshClient = new SshClient("example.com", "alice", "password");
+    sshClient.HostKeyReceived += (sender, e) => { if (e.FingerPrint.SequenceEqual(pinnedKey)) { e.CanTrust = true; } }; // SSH001-safe: fingerprint pinned
+    sshClient.HostKeyReceived += (sender, e) => { if (e.FingerPrint == _pinnedFingerprint) e.CanTrust = true; }; // SSH001-safe: fingerprint compared
+    sshClient.HostKeyReceived += VerifyHostKey; // SSH001-safe: method compares fingerprint
+    sshClient.HostKeyReceived += (sender, e) => { e.CanTrust = e.FingerPrint.SequenceEqual(pinnedKey); }; // SSH001-safe: trust from comparison
+    sshClient.Connect();
+}
+
+public void VerifyHostKey(object sender, HostKeyEventArgs e)
+{
+    if (e.FingerPrint.SequenceEqual(_pinnedKey)) e.CanTrust = true;
+}
+
+// --- Issue #781: CORS002 C# safe counterparts (must stay silent) ---
+public void ConfigureCorsSafe(CorsPolicyBuilder policy)
+{
+    policy.WithOrigins("https://app.example.com").AllowCredentials(); // CORS002-safe: explicit allowlist
+}
+
+// SSTI001-safe (issue #705): fixed templates, user data only as the model.
+public async Task RenderFixedTemplate(HttpRequest Request)
+{
+    var engine = new RazorLightEngineBuilder().Build();
+    var html = await engine.CompileRenderStringAsync("key", "<h1>Hello</h1>", null);
+    var keyed = await engine.CompileRenderAsync("welcome", null);
+    var parsed = Scriban.Template.Parse("<h1>Hello</h1>");
+    var compiled = RazorEngine.Engine.Razor.RunCompile("<h1>Hello</h1>", "key", null, null);
+    var parsedRazor = RazorEngine.Engine.Razor.Parse("<h1>Hello</h1>", null);
+    var withModel = Scriban.Template.Parse("<h1>{{ name }}</h1>").Render(new { name = Request.Query["name"] });
+}

@@ -1,3 +1,13 @@
+<!-- Issue #913: safe Blade forms stay silent (XSS005-safe) -->
+<div>{{ $name }}</div> <!-- XSS005-safe: escaped output -->
+<div>{{ $request->input('name') }}</div> <!-- XSS005-safe: escaped output -->
+<div>{!! '<b>static</b>' !!}</div> <!-- XSS005-safe: literal -->
+<div>{!! "<b>x</b>" !!}</div> <!-- XSS005-safe: literal -->
+<div>{!! e($request->input('n')) !!}</div> <!-- XSS005-safe: escaped -->
+<div>{!! htmlspecialchars($_GET['n'], ENT_QUOTES) !!}</div> <!-- XSS005-safe: escaped -->
+{{-- {!! $request->input('x') !!} --}} <!-- XSS005-safe: Blade comment -->
+<div>@{!! $request->input('x') !!}</div> <!-- XSS005-safe: escaped literal -->
+<div>{!! $trustedHtml !!}</div> <!-- XSS005-safe: untainted -->
 <?php
 // Fixture: clean PHP template (.phtml), zero findings expected.
 // Issue #300: baseline security headers sent on every response.

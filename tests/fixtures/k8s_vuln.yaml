@@ -25,3 +25,7 @@ service:
   aws_access_key_id: "AKIAIOSFODNN7REALKEY"
   session_token: "Zx8Qm2Lp8Zr4Tv6Wb1Y"
   provider_token: "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+securityContext:
+  seccompProfile:
+    type: Unconfined

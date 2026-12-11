@@ -362,3 +362,22 @@ raw(escape(params[:name])) # safe: escaped first
 escape(params[:name]).html_safe # safe: escaped first
 # raw(params[:x]) in a comment must stay silent
 example = "raw(params[:x])" # safe: sink named inside a string
+
+# --- Issue #854: strong security-header values stay silent (HDR002-safe) ---
+class HeadersController < ApplicationController
+  before_action :set_headers
+
+  def set_headers
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains" # HDR002-safe: one-year max-age
+    response.headers["Content-Security-Policy"] = "default-src 'self'" # HDR002-safe: no unsafe-* directives
+    headers["X-Frame-Options"] = "DENY" # HDR002-safe: DENY
+  end
+end
+
+# --- Issue #854 follow-up: API controller, strong values silent (HDR002-safe) ---
+class ApiSecureHeadersController < ActionController::API
+  def set_headers
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains" # HDR002-safe: one-year max-age
+    response.headers["X-Frame-Options"] = "DENY" # HDR002-safe: DENY
+  end
+end

@@ -15,3 +15,7 @@ spec:
             runAsNonRoot: true
         - name: sidecar
           image: myapp@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+securityContext:
+  seccompProfile:
+    type: RuntimeDefault

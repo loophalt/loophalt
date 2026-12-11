@@ -467,3 +467,24 @@ raw(xss005_bio) # XSS005 (tainted var) # XSS007
 raw(params[:name]) # XSS005 (direct source) # XSS007
 params[:comment].html_safe # XSS005 (direct source) # XSS007
 "<p>#{params[:name]}</p>".html_safe # XSS005 (interpolation) # XSS007
+
+# --- Issue #854: Rails controller sets weak security headers (HDR002) ---
+# An HSTS max-age below one year, a CSP with 'unsafe-inline', and an
+# X-Frame-Options value other than DENY / SAMEORIGIN.
+class HeadersController < ApplicationController
+  before_action :set_headers
+
+  def set_headers
+    response.headers["Strict-Transport-Security"] = "max-age=60" # HDR002 (short max-age)
+    response.headers["Content-Security-Policy"] = "default-src 'self' 'unsafe-inline'" # HDR002 (unsafe-inline)
+    headers["X-Frame-Options"] = "ALLOWALL" # HDR002 (not DENY/SAMEORIGIN)
+  end
+end
+
+# --- Issue #854 follow-up: ActionController::API sets weak headers (HDR002) ---
+class ApiHeadersController < ActionController::API
+  def set_headers
+    response.headers["Strict-Transport-Security"] = "max-age=60" # HDR002 (short max-age)
+    response.headers["X-Frame-Options"] = "ALLOWALL" # HDR002 (not DENY/SAMEORIGIN)
+  end
+end
