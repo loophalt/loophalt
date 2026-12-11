@@ -389,6 +389,10 @@ CACHE_VERSION = 140
 # silent Node http.Server starts with no timeout are now reported
 # and caches need rescanning.
 CACHE_VERSION = 141
+# v142: CSRF002 now checks PHP files (issue #973), so previously silent
+# Laravel VerifyCsrfToken middleware whose $except list starts with a
+# wildcard is now reported and caches need rescanning.
+CACHE_VERSION = 142
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -13144,7 +13148,7 @@ def rule_CSRF001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# CSRF002 — Rails CSRF protection disabled
+# CSRF002 — CSRF protection explicitly disabled (Rails / Laravel)
 # ---------------------------------------------------------------------------
 
 # Rails ships CSRF protection on by default (protect_from_forgery), and
@@ -13152,6 +13156,11 @@ def rule_CSRF001(ctx):
 # skipping authenticity-token verification, or asking for a null
 # session. The null-session opt-out is legitimate for API-only
 # controllers, so it only fires in a controller that renders HTML.
+# Laravel is the same shape (issue #973): VerifyCsrfToken verifies the
+# token on every route except the URIs in its $except list, so a '*'
+# (or any leading-wildcard) entry switches verification off site-wide,
+# while a narrow entry such as 'stripe/webhook' is the legitimate
+# webhook exemption and stays silent.
 _CSRF002_SKIP_TOKEN = re.compile(
     r"skip_before_action\s+[^#\n]*:verify_authenticity_token\b")
 _CSRF002_SKIP_FORGERY = re.compile(r"\bskip_forgery_protection\b")
@@ -13176,6 +13185,31 @@ _CSRF002_FIX = ("Restore the default: remove the skip / "
                 "back to `protect_from_forgery with: :exception`. Keep "
                 "`:null_session` only for API-only controllers that "
                 "never render HTML forms.")
+_CSRF002_PHP_WHY = ("Laravel's VerifyCsrfToken middleware checks the "
+                    "CSRF token on every route except the URIs listed "
+                    "in $except — a '*' or leading-wildcard entry "
+                    "exempts every route, so a malicious page can ride "
+                    "a logged-in victim's session for any "
+                    "state-changing action.")
+_CSRF002_PHP_FIX = ("Remove the wildcard from $except and list only "
+                    "the specific URIs that genuinely cannot carry a "
+                    "token (for example 'stripe/webhook', verified by "
+                    "its own signature instead).")
+# A VerifyCsrfToken class itself (Laravel's app-level subclass is
+# conventionally named VerifyCsrfToken and extends the framework
+# middleware under an alias) or any subclass of it. The class name /
+# base must match exactly: an unrelated middleware with its own
+# $except list (auth, throttling, ...) is not a CSRF opt-out.
+_CSRF002_PHP_CLASS = re.compile(
+    r"\bclass\s+(?:(?P<name>[A-Za-z_]\w*)\s*)?"
+    r"(?:extends\s+(?P<base>\\?[A-Za-z_][\w\\]*)\s*)?"
+    r"(?:implements\s+[^{;]+)?\{")
+_CSRF002_PHP_EXCEPT = re.compile(
+    r"(?P<target>\$this\s*->\s*except"
+    r"|\b(?:self|static)\s*::\s*\$except"
+    r"|\$except)"
+    r"\s*(?P<append>\[\s*\])?\s*=(?![=>])\s*")
+_CSRF002_PHP_STRING = re.compile(r"(['\"])((?:\\.|(?!\1).)*)\1", re.S)
 
 
 def _rb_class_body(lines, lineno):
@@ -13204,8 +13238,88 @@ def _rb_class_body(lines, lineno):
     return start + 1, len(lines)
 
 
+def _csrf002_php_wildcard_lines(lines):
+    """1-based lines of broad $except entries in a VerifyCsrfToken class.
+
+    An entry is broad when, ignoring a leading slash, it starts with
+    '*': '*' exempts every route and '*/...' exempts by suffix alone.
+    Specific paths ('stripe/webhook') and trailing wildcards scoped
+    to one prefix ('api/*') stay silent, as do commented-out code
+    and the same text inside a string.
+    """
+    code = _php_mask_comments("\n".join(lines))
+    spans = _php_string_spans(code)
+    hits = []
+    for cm in _CSRF002_PHP_CLASS.finditer(code):
+        if _php_in_string(spans, cm.start()):
+            continue
+        name = cm.group("name") or ""
+        base = (cm.group("base") or "").rsplit("\\", 1)[-1]
+        if name != "VerifyCsrfToken" and base != "VerifyCsrfToken":
+            continue
+        body, _end = _php_span(code, cm.end() - 1, "{", "}")
+        body_start = cm.end()
+        # Brace depth before each offset in the class body, so a
+        # property declaration (depth 0) can be told from a local
+        # variable inside a method (depth > 0).
+        depths = []
+        depth = 0
+        for pos, ch in enumerate(body):
+            depths.append(depth)
+            if _php_in_string(spans, body_start + pos):
+                continue
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+        for am in _CSRF002_PHP_EXCEPT.finditer(body):
+            offset = body_start + am.start()
+            if _php_in_string(spans, offset):
+                continue
+            if am.group("target") == "$except" \
+                    and depths[am.start()] != 0:
+                # A bare $except only configures the middleware as a
+                # class property; a same-named local inside a method
+                # does nothing.
+                continue
+            value_at = body_start + am.end()
+            rest = code[value_at:]
+            if am.group("append"):
+                first = _CSRF002_PHP_STRING.match(rest)
+                entries = [first] if first else []
+                entry_at = value_at
+            elif rest.startswith("["):
+                inner, _close = _php_span(code, value_at, "[", "]")
+                entries = _CSRF002_PHP_STRING.finditer(inner)
+                entry_at = value_at + 1
+            elif re.match(r"array\s*\(", rest):
+                paren = value_at + rest.index("(")
+                inner, _close = _php_span(code, paren)
+                entries = _CSRF002_PHP_STRING.finditer(inner)
+                entry_at = paren + 1
+            else:
+                continue
+            for em in entries:
+                # A string used as an array key is not an exempt URI.
+                if re.match(r"\s*=>", code[entry_at + em.end():]):
+                    continue
+                pattern = em.group(2).strip().lstrip("/")
+                if pattern.startswith("*"):
+                    hits.append(code.count(
+                        "\n", 0, entry_at + em.start()) + 1)
+                    break
+    return hits
+
+
 def rule_CSRF002(ctx):
-    """Rails controller with CSRF protection explicitly disabled (Ruby)."""
+    """CSRF protection explicitly disabled (Rails Ruby / Laravel PHP)."""
+    if ctx.lang == "php":
+        return [ctx.hit(
+            "CSRF002", "medium",
+            "Laravel CSRF protection disabled site-wide "
+            "(VerifyCsrfToken $except wildcard)", line,
+            _CSRF002_PHP_WHY, _CSRF002_PHP_FIX)
+            for line in _csrf002_php_wildcard_lines(ctx.lines)]
     if ctx.lang != "rb":
         return []
     out = []
@@ -21548,7 +21662,7 @@ RULES = [
     ("REDIR001", ("js", "py", "go", "php", "rb", "cs"), rule_REDIR001),
     ("ZIP001", ("js", "py", "php", "go", "rb", "cs"), rule_ZIP001),
     ("CSRF001", ("js", "py", "go", "php", "rs"), rule_CSRF001),
-    ("CSRF002", ("rb",), rule_CSRF002),
+    ("CSRF002", ("rb", "php"), rule_CSRF002),
     ("UPL001", ("js", "py", "php", "go", "rb", "cs"), rule_UPL001),
     ("REDOS001", ("js", "py", "go", "php", "rb", "rs"), rule_REDOS001),
     ("REDOS002", ("js", "py", "go", "php", "rb"), rule_REDOS002),

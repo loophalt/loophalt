@@ -6,6 +6,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **CSRF002 ported to PHP (fixes #973)** — a Laravel
+  `VerifyCsrfToken` middleware whose `$except` list contains a
+  `'*'` or leading-wildcard entry now fires CSRF002 (medium,
+  CWE-352): token verification is switched off site-wide. A narrow
+  exception such as `'stripe/webhook'` and a prefix-scoped
+  trailing wildcard (`'api/webhooks/*'`) stay silent, as do
+  commented-out code, the same text in a string, and an unrelated
+  middleware's `$except` list. PHP fixtures
+  (`php_csrf002_vuln.php` / `php_csrf002_clean.php`) and selftest
+  coverage added (419 of 432 supported pairs pinned);
+  `scan --rules` lists CSRF002 with `rb,php`; `CACHE_VERSION` 142.
+
 - **TMO001 ported to JavaScript (fixes #857)** — Node
   `http.createServer(...)` / `https.createServer(...)` / `new
   http.Server(...)` followed by `.listen(...)` now fires TMO001
