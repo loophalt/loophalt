@@ -451,3 +451,15 @@ public async Task RenderUserTemplate(HttpRequest Request)
     var compiled = RazorEngine.Engine.Razor.RunCompile(userTemplate, "key", null, null); // SSTI001 (RazorEngine)
     var parsedRazor = RazorEngine.Engine.Razor.Parse(userTemplate, null); // SSTI001 (RazorEngine Parse)
 }
+
+// --- Issue #972: CSRF002 C# — [IgnoreAntiforgeryToken] disables antiforgery validation ---
+[IgnoreAntiforgeryToken] // CSRF002
+public class TransferController : Controller
+{
+    [HttpPost, IgnoreAntiforgeryToken] // CSRF002
+    public IActionResult Transfer() { return Ok(); }
+
+    [Microsoft.AspNetCore.Mvc.IgnoreAntiforgeryTokenAttribute] // CSRF002
+    [HttpPost]
+    public IActionResult Payout() { return Ok(); }
+}
