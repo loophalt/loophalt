@@ -438,3 +438,15 @@ public async Task RenderFixedTemplate(HttpRequest Request)
     var parsedRazor = RazorEngine.Engine.Razor.Parse("<h1>Hello</h1>", null);
     var withModel = Scriban.Template.Parse("<h1>{{ name }}</h1>").Render(new { name = Request.Query["name"] });
 }
+
+// --- Issue #972: CSRF002-safe ASP.NET Core antiforgery validation stays on ---
+[AutoValidateAntiforgeryToken]
+public class SafeTransferController : Controller
+{
+    [ValidateAntiForgeryToken]
+    [HttpPost]
+    public IActionResult Transfer() { return Ok(); }
+
+    // [IgnoreAntiforgeryToken] // CSRF002-safe: commented out
+    public IActionResult Note() { var s = "[IgnoreAntiforgeryToken]"; return Ok(s); }
+}
