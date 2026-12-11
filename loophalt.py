@@ -389,6 +389,10 @@ CACHE_VERSION = 140
 # silent Node http.Server starts with no timeout are now reported
 # and caches need rescanning.
 CACHE_VERSION = 141
+# v144: TF006 flags an EKS cluster with endpoint_public_access = true
+# (issue #974), so a previously silent public Kubernetes API endpoint
+# is now reported and caches need rescanning.
+CACHE_VERSION = 144
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -21061,6 +21065,52 @@ def rule_TF004(ctx):
     return out
 
 
+def rule_TF006(ctx):
+    """EKS cluster with a public Kubernetes API endpoint."""
+    out = []
+    lines = list(_iac_lines(ctx))
+    for pos, (i, line) in enumerate(lines):
+        # A mention inside a quoted string is not an attribute, and
+        # Terraform also comments with // (which _iac_lines keeps).
+        code = re.sub(r'"[^"]*"', '""', line)
+        if code.strip().startswith("//"):
+            continue
+        if not re.search(r"\bendpoint_public_access\s*=\s*true\b", code):
+            continue
+        window = "\n".join(text for _, text in
+                           lines[max(0, pos - 10):pos + 11])
+        open_cidrs = ("public_access_cidrs" in window
+                      and "0.0.0.0/0" in window)
+        if not open_cidrs:
+            out.append(ctx.hit(
+                "TF006", "medium",
+                "EKS cluster with a public API endpoint", i,
+                "endpoint_public_access = true puts the EKS "
+                "Kubernetes API endpoint on the public internet — "
+                "the control plane is exposed to scanning and "
+                "credential attacks from anywhere.",
+                "Set endpoint_public_access = false and reach the "
+                "API server privately (VPN / bastion / in-VPC "
+                "tooling), or restrict public_access_cidrs to the "
+                "networks that legitimately administer the cluster."))
+        else:
+            out.append(ctx.hit(
+                "TF006", "high",
+                "EKS cluster with a public API endpoint open to "
+                "0.0.0.0/0", i,
+                "endpoint_public_access = true with "
+                "public_access_cidrs containing 0.0.0.0/0 puts the "
+                "EKS Kubernetes API endpoint on the public internet "
+                "reachable from any source address — the control "
+                "plane is exposed to scanning and credential "
+                "attacks from anywhere.",
+                "Set endpoint_public_access = false and reach the "
+                "API server privately (VPN / bastion / in-VPC "
+                "tooling), or restrict public_access_cidrs to the "
+                "networks that legitimately administer the cluster."))
+    return out
+
+
 def _yaml_scalar_text(text, quote=None):
     """Strip an inline comment without treating quoted # text as a comment."""
     pos = 0
@@ -21609,6 +21659,7 @@ RULES = [
     ("TF002", ("tf",), rule_TF002),
     ("TF003", ("tf",), rule_TF003),
     ("TF004", ("tf",), rule_TF004),
+    ("TF006", ("tf",), rule_TF006),
     ("KUB001", ("yaml",), rule_KUB001),
     ("KUB002", ("yaml",), rule_KUB002),
     ("KUB003", ("yaml",), rule_KUB003),
@@ -21666,7 +21717,7 @@ RULE_CWE = {
     # wildcard IAM (CWE-284), privileged containers (CWE-250),
     # unpinned images (CWE-829).
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
-    "TF004": "CWE-284", "KUB001": "CWE-250", "KUB002": "CWE-250",
+    "TF004": "CWE-284", "TF006": "CWE-200", "KUB001": "CWE-250", "KUB002": "CWE-250",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693",
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",
@@ -24615,6 +24666,13 @@ def suggest_fix(finding, lines, lang=None):
         if new != raw:
             return raw, new, ("Terraform will recreate the instance "
                               "from an encrypted snapshot")
+    if rid == "TF006" and "endpoint_public_access" in raw:
+        new = re.sub(r"(endpoint_public_access\s*=\s*)true\b",
+                     r"\1false", raw)
+        if new != raw:
+            return raw, new, ("the API endpoint becomes private — "
+                              "administer the cluster from inside "
+                              "the VPC or over a VPN")
     if rid == "KUB001" and "privileged:" in raw:
         return raw, raw.replace("privileged: true", "privileged: false"), \
             "the workload must not need host devices or extra capabilities"

@@ -6,6 +6,14 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **TF006 — Terraform EKS cluster with a public API endpoint
+  (fixes #974)** — `endpoint_public_access = true` in an
+  `aws_eks_cluster` `vpc_config` now fires TF006 (medium, CWE-200),
+  raised to high when `public_access_cidrs` contains `0.0.0.0/0`.
+  `endpoint_public_access = false`, commented lines and a mention
+  inside a string stay silent. Terraform fixtures extended and
+  covered by selftest; `CACHE_VERSION` 144.
+
 - **TMO001 ported to JavaScript (fixes #857)** — Node
   `http.createServer(...)` / `https.createServer(...)` / `new
   http.Server(...)` followed by `.listen(...)` now fires TMO001
