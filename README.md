@@ -471,7 +471,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-cry011"></a>CRY011 | medium | AES-128 is quantum-weakened (prefer AES-256) |
 | <a name="rule-cry003"></a>CRY003 | medium | DES / 3DES cipher use |
 | <a name="rule-cry004"></a>CRY004 | medium | Hardcoded IV |
-| <a name="rule-eval001"></a>EVAL001 | critical | `eval()` / `exec()` / `compile()` with dynamic input (Python only for `exec()`/`compile()`) |
+| <a name="rule-eval001"></a>EVAL001 | critical | `eval()` / `exec()` / `compile()` with dynamic input (Python only for `exec()`/`compile()`); C# `CSharpScript.EvaluateAsync` / `Create` with dynamic code, and `RunAsync()` on a script built from one |
 | <a name="rule-eval002"></a>EVAL002 | high | `new Function()` with dynamic input |
 | <a name="rule-eval003"></a>EVAL003 | high | PHP `extract()` / `parse_str()` on request data (variable overwrite) |
 | <a name="rule-eval004"></a>EVAL004 | critical | Ruby `eval`/`instance_eval` with dynamic input |
