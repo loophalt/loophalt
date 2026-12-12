@@ -452,6 +452,9 @@ CACHE_VERSION = 205
 # Version 206 was assigned for this PR by the maintainer (205 was
 # taken by TF012 in #1024, merged ahead of this one).
 CACHE_VERSION = 206
+# v207: DOCK001 now flags explicit final `USER root` / `USER 0` instructions (issue #1022),
+# so previously silent Dockerfiles running as root must be rescanned.
+CACHE_VERSION = 207
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -21929,18 +21932,50 @@ def rule_CLEAR001(ctx):
 # ---------------------------------------------------------------------------
 
 def rule_DOCK001(ctx):
-    """Dockerfile with no USER instruction (container runs as root)."""
-    for line in ctx.lines:
-        if re.match(r"(?i)\s*USER\s+\S+", line):
-            return []
-    return [ctx.hit(
-        "DOCK001", "medium",
-        "Dockerfile has no USER — container runs as root", 1,
-        "Without a USER instruction the container's processes run as "
-        "root, so a single application compromise is a root compromise "
-        "inside the container, with a much shorter path to the host.",
-        "Create an unprivileged user in the image and add "
-        "`USER <name>` before the entrypoint.")]
+    """Dockerfile with no USER instruction or explicit final USER root."""
+    last_user = None
+    in_continuation = False
+    heredoc_delim = None
+    for lineno, line in enumerate(ctx.lines, 1):
+        stripped = line.strip()
+        if heredoc_delim is not None:
+            if stripped == heredoc_delim:
+                heredoc_delim = None
+            continue
+        if in_continuation:
+            if stripped and not stripped.startswith("#"):
+                in_continuation = stripped.endswith("\\")
+            continue
+        if not stripped or stripped.startswith("#"):
+            continue
+        hm = re.search(r"(?<!<)<<-?(?!<)\s*['\"]?([A-Za-z_][A-Za-z0-9_-]*)['\"]?(?=\s|$)", stripped)
+        if hm and any(ctx.lines[j].strip() == hm.group(1) for j in range(lineno, len(ctx.lines))):
+            heredoc_delim = hm.group(1)
+        m = re.match(r"(?i)^\s*USER\s+([^\s#]+)", line)
+        if m:
+            user_part = m.group(1).split(":", 1)[0].strip('\'"').lower()
+            last_user = (lineno, user_part)
+        in_continuation = stripped.endswith("\\")
+    if last_user is None:
+        return [ctx.hit(
+            "DOCK001", "medium",
+            "Dockerfile has no USER — container runs as root", 1,
+            "Without a USER instruction the container's processes run as "
+            "root, so a single application compromise is a root compromise "
+            "inside the container, with a much shorter path to the host.",
+            "Create an unprivileged user in the image and add "
+            "`USER <name>` before the entrypoint.")]
+    lineno, user_part = last_user
+    if user_part in ("root", "0"):
+        return [ctx.hit(
+            "DOCK001", "medium",
+            "Dockerfile sets final USER to root — container runs as root", lineno,
+            "The final USER instruction selects root (UID 0), so the "
+            "container's processes run as root and a single application "
+            "compromise is a root compromise inside the container.",
+            "Switch back to an unprivileged user (for example, `USER app`) "
+            "before the final entrypoint/CMD.")]
+    return []
 
 
 def rule_DOCK002(ctx):

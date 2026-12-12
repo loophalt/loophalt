@@ -402,7 +402,7 @@ CLEAN = ["py_concat_clean.py", "php_concat_clean.php",
          "go_text_template_clean.go", "ruby_clean.rb", "ruby_clean.erb",
          "ruby_redirect_clean.rb", "tf_clean.tf", "k8s_clean.yaml",
          "cs_clean.cs", "cs_razor_clean.cshtml",
-         "rs_clean.rs", "Dockerfile_clean", "vue_clean.vue",
+         "rs_clean.rs", "Dockerfile_clean", "Dockerfile_root_switch_clean", "vue_clean.vue",
          "svelte_clean.svelte"]
 
 # Rule x language firing matrix (issue #99). The EXPECTED lists above
@@ -13731,8 +13731,8 @@ class TestCache(unittest.TestCase):
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 206,
-                         "CACHE_VERSION must be 206 after TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 207,
+                         "CACHE_VERSION must be 207 after DOCK001 explicit USER root detection (issue #1022) landed on top of TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "
@@ -20678,6 +20678,70 @@ class TestIssue912Redos001CSharp(unittest.TestCase):
             {f["severity"] for f in findings
              if f["rule_id"] == "REDOS001"}, {"medium"})
 
+
+class TestIssue1022Dock001(unittest.TestCase):
+    """DOCK001 (issue #1022): explicit final USER root / 0 must fire."""
+
+    def _scan_dockerfile(self, source):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "Dockerfile")
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write(source)
+            _, findings = scan(path)
+            return [f for f in findings if f["rule_id"] == "DOCK001"]
+
+    def test_explicit_root_variants_fire_at_user_line(self):
+        for user_line in (
+            "USER root",
+            "USER 0",
+            "USER root:root",
+            "USER 0:0",
+            "USER root:app",
+            "user ROOT",
+        ):
+            with self.subTest(user_line=user_line):
+                src = f'FROM python:3.12-slim\n{user_line}\nCMD ["python", "app.py"]\n'
+                hits = self._scan_dockerfile(src)
+                self.assertEqual(len(hits), 1)
+                self.assertEqual(hits[0]["line"], 2)
+                self.assertEqual(hits[0]["severity"], "medium")
+
+    def test_build_as_root_then_switch_to_non_root_stays_silent(self):
+        src = (
+            "FROM python:3.12-slim\n"
+            "USER root\n"
+            "RUN apt-get update\n"
+            "USER app\n"
+            'CMD ["python", "app.py"]\n'
+        )
+        self.assertEqual(self._scan_dockerfile(src), [])
+
+    def test_no_user_behavior_unchanged(self):
+        src = 'FROM python:3.12-slim\nCMD ["python", "app.py"]\n'
+        hits = self._scan_dockerfile(src)
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["line"], 1)
+
+    def test_comments_strings_continuations_and_heredocs_stay_silent(self):
+        src = (
+            "FROM python:3.12-slim\n"
+            "USER app\n"
+            "# USER root\n"
+            'RUN echo "USER root"\n'
+            "RUN echo \\\n"
+            "    USER root\n"
+            "RUN <<EOF\n"
+            "USER root\n"
+            "EOF\n"
+            'CMD ["python", "app.py"]\n'
+        )
+        self.assertEqual(self._scan_dockerfile(src), [])
+
+    def test_user_root_fixture_fires_dock001(self):
+        _, findings = scan(os.path.join(FIX, "Dockerfile_user_root"))
+        hits = [f for f in findings if f["rule_id"] == "DOCK001"]
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["line"], 3)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
