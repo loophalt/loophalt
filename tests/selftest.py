@@ -384,7 +384,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005", "TLS002", "CLEAR001", "XPATH001", "MASS001", "LIB002", "DBG001", "CRY003", "LOG001", "CRY008", "CRY009", "CRY010", "CRY011"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005", "TLS002", "CLEAR001", "XPATH001", "MASS001", "LIB002", "DBG001", "CRY003", "LOG001", "CRY008", "CRY009", "CRY010", "CRY011", "CRLF001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -456,7 +456,7 @@ PINNED_MATRIX = {
     ("CRY006", "cs"),
     ("CRY006", "go"), ("CRY006", "js"), ("CRY006", "php"), ("CRY006", "py"),
     ("CRY006", "rb"), ("CRY006", "rs"), ("CRY007", "cs"), ("CRY007", "go"), ("CRY007", "js"),
-    ("CRY007", "php"), ("CRY007", "py"), ("CRY007", "rb"), ("CRY007", "rs"), ("CRY008", "js"), ("CRY008", "py"), ("CRY008", "go"), ("CRY008", "php"), ("CRY008", "cs"), ("CRY008", "rb"), ("CRY008", "rs"), ("CRY009", "js"), ("CRY009", "py"), ("CRY009", "go"), ("CRY009", "php"), ("CRY009", "cs"), ("CRY009", "rb"), ("CRY009", "rs"), ("CRY010", "js"), ("CRY010", "py"), ("CRY010", "go"), ("CRY010", "php"), ("CRY010", "cs"), ("CRY010", "rb"), ("CRY010", "rs"), ("CRY011", "js"), ("CRY011", "py"), ("CRY011", "go"), ("CRY011", "php"), ("CRY011", "cs"), ("CRY011", "rb"), ("CRY011", "rs"), ("CSRF001", "go"), ("CSRF001", "js"),
+    ("CRY007", "php"), ("CRY007", "py"), ("CRY007", "rb"), ("CRY007", "rs"), ("CRY008", "js"), ("CRY008", "py"), ("CRY008", "go"), ("CRY008", "php"), ("CRY008", "cs"), ("CRY008", "rb"), ("CRY008", "rs"), ("CRY009", "js"), ("CRY009", "py"), ("CRY009", "go"), ("CRY009", "php"), ("CRY009", "cs"), ("CRY009", "rb"), ("CRY009", "rs"), ("CRY010", "js"), ("CRY010", "py"), ("CRY010", "go"), ("CRY010", "php"), ("CRY010", "cs"), ("CRY010", "rb"), ("CRY010", "rs"), ("CRY011", "js"), ("CRY011", "py"), ("CRY011", "go"), ("CRY011", "php"), ("CRY011", "cs"), ("CRY011", "rb"), ("CRY011", "rs"), ("CRLF001", "rs"), ("CSRF001", "go"), ("CSRF001", "js"),
     ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DBG001", "rs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"), ("DESER001", "cs"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
     ("DISP001", "cs"), ("DISP001", "go"), ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
@@ -11822,6 +11822,44 @@ class TestFixtures(unittest.TestCase):
             self.assertEqual(len({v["id"] for v in vulns}), 2)
 
 
+    def test_issue834_crlf001_rust(self):
+        """Issue #834: CRLF001 Rust port â€” Actix and Axum tainted header values fire."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def crlf_rs(src):
+            with tempfile.NamedTemporaryFile(
+                    suffix=".rs", mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                return [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "CRLF001"]
+            finally:
+                os.unlink(path)
+
+        actix_vuln = (
+            "use actix_web::{web, HttpResponse};\n"
+            "fn h(q: web::Query<std::collections::HashMap<String, String>>) -> HttpResponse {\n"
+            "    HttpResponse::Ok()\n"
+            '        .insert_header(("X-Next", q.get("next").unwrap().as_str()))\n'
+            "        .finish()\n}\n"
+        )
+        self.assertEqual(len(crlf_rs(actix_vuln)), 1)
+        axum_vuln = (
+            "async fn h(Query(p): Query<HashMap<String, String>>) {\n"
+            "    let val = p.get(\"next\").unwrap();\n"
+            "    let _ = HeaderValue::from_str(val);\n}\n"
+        )
+        self.assertEqual(len(crlf_rs(axum_vuln)), 1)
+        safe = (
+            "fn h() -> HttpResponse {\n"
+            "    HttpResponse::Ok().insert_header((\"X-Frame\", \"DENY\")).finish()\n}\n"
+            "fn h2() { let _ = HeaderValue::from_static(\"DENY\"); }\n"
+            "// .insert_header((\"X-Next\", q.get(\"next\").unwrap()))\n"
+        )
+        self.assertEqual(len(crlf_rs(safe)), 0)
+
 class TestNosqlPhp(unittest.TestCase):
     """NOSQL001 on PHP: MongoDB library calls only, scalar casts silent."""
 
@@ -12121,6 +12159,7 @@ class TestNosqlGo(unittest.TestCase):
             "\tusers.FindOne(context.Background(), filter)\n"
             "}\n")
         self.assertNotIn("NOSQL001", got)
+
 
 
 class TestNosqlCs(unittest.TestCase):
@@ -13252,6 +13291,7 @@ class TestLog002(unittest.TestCase):
         self.assertEqual(got, [])
 
 
+
 class TestPrecommit(unittest.TestCase):
     """pre-commit hook (issue #53): the hooks file parses, the hook
     entry is executable, and the entry fails on vulnerable fixtures
@@ -13727,7 +13767,7 @@ class TestCache(unittest.TestCase):
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 189,
+        self.assertEqual(loophalt.CACHE_VERSION, 190,
                          "CACHE_VERSION must be 189 after the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "

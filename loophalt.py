@@ -430,7 +430,7 @@ CACHE_VERSION = 186
 # rand()/mt_rand()/time()/getmypid() — or fixed names — and written
 # with file_put_contents/fopen/fwrite are now reported and caches
 # need rescanning.
-CACHE_VERSION = 189
+CACHE_VERSION = 190
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -18061,6 +18061,64 @@ def _crlf001_cs(ctx, why, fix):
     return out
 
 
+def _crlf001_rust(ctx, why, fix):
+    """Rust response-header injection (Actix insert_header / Axum HeaderValue)."""
+    out = []
+    # Track functions taking Actix/Axum request extractors.
+    joined = "\n".join(ctx.lines)
+    has_extractor_param = bool(re.search(
+        r"(?:web::(?:Query|Path|Form)|axum::extract::(?:Query|Path)|"
+        r"(?:Query|Path)<[^>]+>|HttpRequest)",
+        joined,
+    ))
+    sink_actix = re.compile(r"\.(?:insert_header|append_header)\s*\(")
+    sink_axum = re.compile(r"\bHeaderValue::from_str\s*\(")
+    sink_map = re.compile(r"\b(?:headers|header_map|resp_headers)\.insert\s*\(")
+    static_val = re.compile(
+        r'^(?:"[^"\\]*(?:\\.[^"\\]*)*"|HeaderValue::from_static\s*\()'
+    )
+    for i, raw in enumerate(ctx.lines, 1):
+        stripped = raw.strip()
+        if stripped.startswith("//") or stripped.startswith("/*") or stripped.startswith("*"):
+            continue
+        code = stripped.split("//", 1)[0]
+        val_expr = None
+        if sink_actix.search(code):
+            args = call_args(code, r"\.(?:insert_header|append_header)")
+            if args:
+                inner = args.strip()
+                if inner.startswith("(") and inner.endswith(")"):
+                    inner = inner[1:-1]
+                if "," in inner:
+                    val_expr = inner.split(",", 1)[1].strip()
+        elif sink_axum.search(code):
+            args = call_args(code, r"HeaderValue::from_str")
+            if args:
+                val_expr = args.strip()
+        elif sink_map.search(code):
+            args = call_args(code, r"\b(?:headers|header_map|resp_headers)\.insert")
+            if args and "," in args:
+                val_expr = args.split(",", 1)[1].strip()
+        if not val_expr:
+            continue
+        if static_val.match(val_expr) or is_string_literal(val_expr):
+            continue
+        taint_var, taint_src = ctx.flow(val_expr, i)
+        dynamic = bool(
+            taint_var
+            or taint_src
+            or re.search(r"\bformat!\s*\(", val_expr)
+            or (has_extractor_param and re.search(r"\b[a-z_]\w*\b", val_expr))
+        )
+        if dynamic:
+            out.append(ctx.hit(
+                "CRLF001", "medium",
+                "HTTP header injection (value from user input)", i,
+                why, fix,
+                taint=_taint_note(taint_var, taint_src, "header")))
+    return out
+
+
 def rule_CRLF001(ctx):
     """User-influenced value written into a response header."""
     out = []
@@ -18075,6 +18133,8 @@ def rule_CRLF001(ctx):
         return _crlf001_rb(ctx, why, fix)
     if ctx.lang == "cs":
         return _crlf001_cs(ctx, why, fix)
+    if ctx.lang == "rs":
+        return _crlf001_rust(ctx, why, fix)
     for i, line in enumerate(ctx.lines, 1):
         args = None
         if ctx.lang == "js":
@@ -22264,7 +22324,7 @@ RULES = [
     ("TLS004", ("go",), rule_TLS004),
     ("TLS005", ("cs",), rule_TLS005),
     ("CORS002", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_CORS002),
-    ("CRLF001", ("js", "py", "php", "rb", "cs"), rule_CRLF001),
+    ("CRLF001", ("js", "py", "php", "rb", "cs", "rs"), rule_CRLF001),
     ("CRLF002", ("php",), rule_CRLF002),
     ("CMP001", ("js", "py", "go", "php", "rb", "cs"), rule_CMP001),
     ("REDIR002", ("js",), rule_REDIR002),
@@ -26010,4 +26070,3 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
-

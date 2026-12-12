@@ -369,3 +369,16 @@ fn commented_and_quoted_dbg(x: u32) {
     // dbg!(x); — removed before shipping.
     let _example = "dbg!(x)";
 }
+
+// --- Issue #834: CRLF001 Rust safe counterparts (must stay silent) ---
+fn crlf_actix_safe() -> HttpResponse {
+    HttpResponse::Ok()
+        .insert_header(("X-Content-Type-Options", "nosniff"))
+        .finish()
+}
+
+async fn crlf_axum_safe() -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert("X-Frame-Options", HeaderValue::from_static("DENY"));
+    headers
+}

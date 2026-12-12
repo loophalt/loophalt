@@ -445,6 +445,19 @@ fn debug_left_in_handler(x: u32) {
     let _ = y;
 }
 
+// --- Issue #834: CRLF001 Rust — actix insert_header / axum HeaderValue::from_str ---
+fn crlf_actix(q: web::Query<std::collections::HashMap<String, String>>) -> HttpResponse {
+    HttpResponse::Ok()
+        .insert_header(("X-Next", q.get("next").unwrap().as_str())) // CRLF001
+        .finish()
+}
+
+async fn crlf_axum(Query(params): Query<HashMap<String, String>>) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    let next = params.get("next").unwrap();
+    headers.insert("X-Next", HeaderValue::from_str(next).unwrap()); // CRLF001
+    headers}
+
 // Post-quantum migration: quantum-vulnerable crypto
 fn pqc_vuln() {
     let _rsa: RsaPrivateKey = todo!(); // CRY008
