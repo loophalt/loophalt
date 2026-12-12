@@ -6,6 +6,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **XPATH001 ported to Go (fixes #715)** — `xmlquery.Query` /
+  `QueryAll` (expression as second argument) and `xpath.Compile`
+  now fire XPATH001 (high) when the expression is built from user
+  input — a tainted variable, concatenation, or `fmt.Sprintf`.
+  A static literal expression stays silent, as do files without an
+  antchfx import and sinks named only in a comment. Go fixtures
+  extended and covered by selftest; `scan --rules` lists XPATH001
+  with `js,py,php,rb,cs,rs,go`; `CACHE_VERSION` 209.
+
 - **CSRF002 ported to Python (fixes #971)** — a Django view decorated
   with `@csrf_exempt` now fires CSRF002 (medium, CWE-352): the decorator
   switches off `CsrfViewMiddleware`'s anti-CSRF token check for that
