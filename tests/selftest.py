@@ -383,6 +383,7 @@ EXPECTED = {
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
                    "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005", "TLS002", "CLEAR001", "XPATH001", "MASS001", "LIB002", "DBG001", "CRY003", "LOG001"},
+    "rs_hdr002_vuln.rs": {"HDR002", "SEC002"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -464,7 +465,7 @@ PINNED_MATRIX = {
     ("EVAL006", "py"), ("EVAL007", "rb"), ("EVAL008", "js"), ("EVAL009", "php"), ("LIB001", "py"), ("LIB001", "php"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
     ("HDR001", "cs"), ("HDR001", "rs"),
-    ("HDR002", "go"), ("HDR002", "js"), ("HDR002", "py"), ("HDR002", "php"), ("HDR002", "rb"), ("JWT001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
+    ("HDR002", "go"), ("HDR002", "js"), ("HDR002", "py"), ("HDR002", "php"), ("HDR002", "rb"), ("HDR002", "rs"), ("JWT001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
      ("JWT001", "rs"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
@@ -3466,6 +3467,89 @@ class TestFixtures(unittest.TestCase):
             "end\n"), [],
             "strong headers in an ActionController::API controller "
             "must stay silent")
+
+    def test_issue856_hdr002_rust(self):
+        """Issue #856: HDR002 — a Rust actix/axum app setting a security
+        header with a weak value fires (medium): insert_header /
+        append_header / HeaderMap::insert with an HSTS max-age below one
+        year, a CSP containing 'unsafe-inline', or an X-Frame-Options
+        value other than DENY/SAMEORIGIN. Strong values, a weak value
+        named only in a comment, a variable value, and a file that is
+        not a served app stay silent. Same served-app gating as
+        HDR001's Rust branch."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def hdr002_rs(source):
+            with tempfile.NamedTemporaryFile(
+                    suffix=".rs", mode="w", delete=False) as tmp:
+                tmp.write(source)
+                path = tmp.name
+            try:
+                return [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "HDR002"]
+            finally:
+                os.unlink(path)
+
+        gate = ("async fn main() {\n"
+                "    HttpServer::new(|| App::new())"
+                ".bind(\"127.0.0.1:8080\").unwrap().run().await;\n"
+                "}\n")
+        # The issue's acceptance fixture: a served actix app setting a
+        # weak HSTS max-age fires once, on the header line.
+        hits = hdr002_rs(
+            "use actix_web::{App, HttpResponse, HttpServer};\n\n"
+            "fn h() -> HttpResponse {\n"
+            "    HttpResponse::Ok().insert_header((\"Strict-Transport-Security\", \"max-age=60\")).finish()\n"
+            "}\n\n" + gate)
+        self.assertEqual(len(hits), 1,
+                         "the issue fixture must fire HDR002 once")
+        self.assertEqual(hits[0].line, 4,
+                         "HDR002 must report on the weak-header line")
+        self.assertEqual(hits[0].severity, "medium")
+        # CSP, X-Frame-Options and HeaderMap::insert fire the same way.
+        self.assertEqual(len(hdr002_rs(
+            "use actix_web::{App, HttpResponse, HttpServer};\n"
+            "use actix_web::http::header::HeaderMap;\n\n"
+            "fn h() -> HttpResponse {\n"
+            "    HttpResponse::Ok().insert_header((\"Content-Security-Policy\", \"default-src 'self' 'unsafe-inline'\")).finish()\n"
+            "}\n\n"
+            "fn g() -> HttpResponse {\n"
+            "    HttpResponse::Ok().append_header((\"X-Frame-Options\", \"ALLOWALL\")).finish()\n"
+            "}\n\n"
+            "fn k(headers: &mut HeaderMap) {\n"
+            "    HeaderMap::insert(headers, \"Strict-Transport-Security\", \"max-age=60\".parse().unwrap());\n"
+            "}\n\n" + gate)), 3,
+            "CSP, X-Frame-Options and HeaderMap::insert must each fire HDR002")
+        # Strong values stay silent.
+        self.assertEqual(hdr002_rs(
+            "use actix_web::{App, HttpResponse, HttpServer};\n\n"
+            "fn h() -> HttpResponse {\n"
+            "    HttpResponse::Ok().insert_header((\"Strict-Transport-Security\", \"max-age=31536000; includeSubDomains\")).finish()\n"
+            "}\n\n"
+            "fn g() -> HttpResponse {\n"
+            "    HttpResponse::Ok().insert_header((\"Content-Security-Policy\", \"default-src 'self'\")).finish()\n"
+            "}\n\n"
+            "fn k() -> HttpResponse {\n"
+            "    HttpResponse::Ok().append_header((\"X-Frame-Options\", \"DENY\")).finish()\n"
+            "}\n\n" + gate), [],
+            "strong header values must stay silent")
+        # A commented-out weak value, a variable value, and a file that
+        # never serves stay silent.
+        self.assertEqual(hdr002_rs(
+            "use actix_web::{App, HttpResponse, HttpServer};\n\n"
+            "fn h() -> HttpResponse {\n"
+            "    // HttpResponse::Ok().insert_header((\"Strict-Transport-Security\", \"max-age=60\")).finish()\n"
+            "    HttpResponse::Ok().insert_header((\"Strict-Transport-Security\", hsts)).finish()\n"
+            "}\n\n" + gate), [],
+            "a commented-out weak value and a variable value must "
+            "stay silent")
+        self.assertEqual(hdr002_rs(
+            "use actix_web::{App, HttpResponse, HttpServer};\n\n"
+            "fn h() -> HttpResponse {\n"
+            "    HttpResponse::Ok().insert_header((\"Strict-Transport-Security\", \"max-age=60\")).finish()\n"
+            "}\n"), [],
+            "a Rust file that never serves must stay silent")
 
     def test_issue368_dos001_unbounded_body_read(self):
         """Issue #368: DOS001 — io.ReadAll / ioutil.ReadAll on a
@@ -13557,12 +13641,12 @@ class TestCache(unittest.TestCase):
         CRY003 was ported to Rust (issue #696; version reserved
         by the maintainer for this PR), and to 163 when LOG001
         was ported to Rust (issue #838), and to 164 when SEC007 was
-        ported to C# (issue #779); the version-3
+        ported to C# (issue #779), and to 183 when HDR002 was ported to Rust (issue #856); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 164,
-                         "CACHE_VERSION must be 164 after the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 183,
+                         "CACHE_VERSION must be 183 after the HDR002 Rust port (issue #856) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "

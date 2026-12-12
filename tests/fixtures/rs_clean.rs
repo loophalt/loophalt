@@ -368,4 +368,15 @@ mod tests {
 fn commented_and_quoted_dbg(x: u32) {
     // dbg!(x); — removed before shipping.
     let _example = "dbg!(x)";
+// Issue #856: HDR002-safe — strong header values stay silent.
+fn hdr002_strong_hsts() -> HttpResponse {
+    HttpResponse::Ok().insert_header(("Strict-Transport-Security", "max-age=31536000; includeSubDomains")).finish()
+}
+
+fn hdr002_strong_csp() -> HttpResponse {
+    HttpResponse::Ok().insert_header(("Content-Security-Policy", "default-src 'self'")).finish()
+}
+
+fn hdr002_strong_xfo() -> HttpResponse {
+    HttpResponse::Ok().append_header(("X-Frame-Options", "DENY")).finish()
 }

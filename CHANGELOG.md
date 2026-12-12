@@ -276,6 +276,19 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   only in a comment stay silent. C# fixtures extended and covered by
   selftest; `scan --rules` lists DESER001 with `js,py,php,cs`;
   `CACHE_VERSION` 83.
+
+- **HDR002 ported to Rust (fixes #856)** — actix/axum `insert_header` /
+  `append_header` and `HeaderMap::insert` calls setting a security header
+  with a weak value now fire HDR002 (medium, CWE-693): an HSTS max-age
+  below one year, a CSP containing `'unsafe-inline'` / `'unsafe-eval'`,
+  or an X-Frame-Options value other than DENY/SAMEORIGIN. A strong HSTS
+  max-age, a CSP without `'unsafe-inline'`/`'unsafe-eval'`, and
+  X-Frame-Options DENY stay silent, as does a header value held in a
+  variable, a weak value named only in a comment, and a file that never
+  serves (no `HttpServer` / `axum::serve`). Rust fixtures extended and
+  covered by selftest; `scan --rules` lists HDR002 with
+  `js,py,go,php,rb,rs`; `CACHE_VERSION` 183.
+
 - **HDR002 ported to PHP (fixes #853)** — `header("Strict-Transport-Security: max-age=60")`,
   `header("Content-Security-Policy: default-src 'self' 'unsafe-inline'")` and
   `header("X-Frame-Options: ALLOWALL")` now fire HDR002 (medium, CWE-693).
