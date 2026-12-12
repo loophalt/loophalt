@@ -359,7 +359,7 @@ EXPECTED = {
                      "REDOS001", "REDOS002", "TLS002", "CRY005", "LOG001", "LOG002", "LDAP001",
                      "RAND004", "JWT001", "JWT002", "NOSQL001", "ERR001", "CORS001", "DBG001",
                      "CRY003", "CRY004", "SEC003", "SEC004", "PATH002", "XPATH001", "CRY006",
-                     "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001", "SES001", "XSS005", "LIB001"},
+                     "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001", "SES001", "XSS005", "LIB001", "TIMEOUT001"},
     "blade_vuln.blade.php": {"XSS005"},
     "mail_php.php": {"CRLF002"},
     "hdr002_vuln.php": {"HDR002", "SEC002"},
@@ -371,7 +371,7 @@ EXPECTED = {
     "v2_vuln.py": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
                    "CMP001", "DESER002", "DOS001"},
     "v2_vuln.php": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
-                    "CMP001", "RAND004", "HDR001"},
+                    "CMP001", "RAND004", "HDR001", "TIMEOUT001"},
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005", "HDR002"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "EVAL007", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
@@ -500,7 +500,7 @@ PINNED_MATRIX = {
     ("SSRF001", "go"), ("SSRF001", "js"), ("SSRF001", "php"), ("SSRF001", "py"),
     ("SSRF001", "rb"), ("SSRF001", "cs"), ("SSRF001", "rs"), ("SSTI001", "cs"), ("SSTI001", "go"), ("SSTI001", "js"), ("SSTI001", "php"),
     ("SSTI001", "py"), ("SSTI001", "rb"), ("SSTI001", "rs"), ("TF001", "tf"), ("TF002", "tf"), ("TF003", "tf"), ("TF004", "tf"),
-    ("TIMEOUT001", "js"), ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TIMEOUT001", "rs"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"),
+    ("TIMEOUT001", "js"), ("TIMEOUT001", "php"), ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TIMEOUT001", "rs"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"),
     ("TLS001", "rb"), ("TLS001", "rs"), ("TLS002", "cs"), ("TLS002", "go"), ("TLS002", "js"),
     ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS002", "rs"), ("TLS003", "js"),
     ("TLS003", "php"), ("TLS003", "py"), ("TLS003", "rb"), ("TLS003", "rs"),
@@ -934,6 +934,64 @@ class TestFixtures(unittest.TestCase):
         _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
         hits = {f["line"] for f in findings if f["rule_id"] == "TIMEOUT001"}
         with open(os.path.join(FIX, "ruby_vuln.rb"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "# TIMEOUT001" in line
+        }
+        self.assertTrue(expected_lines.issubset(hits),
+                        f"TIMEOUT001 missing from fixture lines {sorted(expected_lines - hits)}")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "TIMEOUT001"}, {"medium"})
+
+    def test_timeout001_php_curl_and_file_get_contents(self):
+        """TIMEOUT001 (issue #304): PHP curl_init calls fire when no
+        CURLOPT_TIMEOUT / CURLOPT_CONNECTTIMEOUT appears anywhere in
+        the file, as do file_get_contents() calls on a URL (a literal
+        https:// URL, or a variable / concatenation that could be one)
+        with no stream-context timeout. A curl handle with a timeout
+        set, a URL fetch through a timeout stream context, a static
+        local path and php://input stay silent, as do calls named only
+        in a comment or a string."""
+        code = (
+            "$ch = curl_init($url);\n"                                  # 1 TIMEOUT001
+            "$ch2 = curl_init('https://api.example.com/x');\n"          # 2 TIMEOUT001
+            "$body = file_get_contents('https://api.example.com/data');\n"  # 3 TIMEOUT001
+            "$body2 = file_get_contents($url);\n"                       # 4 TIMEOUT001
+            "$body3 = file_get_contents($url . '/data');\n"             # 5 TIMEOUT001
+            "$data = file_get_contents('/data/static.json');\n"         # 6 silent (local path)
+            "$raw = file_get_contents('php://input');\n"                # 7 silent (php://input)
+            "// $ch = curl_init($url);\n"                               # 8 silent (comment)
+            "$s = \"curl_init($url)\";\n"                                # 9 silent (string)
+            "$page = file_get_contents($_GET['page']);\n"               # 10 TIMEOUT001
+        )
+        findings = self._scan_source(code, ".php")
+        by_rule = {}
+        for f in findings:
+            by_rule.setdefault(f["rule_id"], []).append(f["line"])
+        self.assertEqual(sorted(by_rule.get("TIMEOUT001", [])),
+                         [1, 2, 3, 4, 5, 10])
+        # The guards are file-wide: one CURLOPT_TIMEOUT silences every
+        # curl_init in the file, and one timeout stream context silences
+        # every URL fetch — so the safe forms live in their own file.
+        clean = (
+            "$ch = curl_init($url);\n"                                  # 1 silent
+            "curl_setopt($ch, CURLOPT_TIMEOUT, 10);\n"                   # 2
+            "$ch2 = curl_init($url);\n"                                 # 3 silent (file-wide)
+            "curl_setopt($ch2, CURLOPT_CONNECTTIMEOUT, 5);\n"            # 4
+            "$ctx = stream_context_create(['http' => ['timeout' => 5]]);\n"  # 5
+            "$body = file_get_contents('https://api.example.com/data', false, $ctx);\n"  # 6 silent
+            "$body2 = file_get_contents($url, false, $ctx);\n"          # 7 silent
+            "$body3 = file_get_contents('https://api.example.com/other', false,\n"  # 8 silent
+            "    stream_context_create(['http' => ['timeout' => 3]]));\n"  # 9
+        )
+        findings = self._scan_source(clean, ".php")
+        self.assertEqual([f for f in findings
+                          if f["rule_id"] == "TIMEOUT001"], [])
+        # Fixture lines marked TIMEOUT001 must fire on their own line.
+        _code, findings = scan(os.path.join(FIX, "php_vuln.php"))
+        hits = {f["line"] for f in findings if f["rule_id"] == "TIMEOUT001"}
+        with open(os.path.join(FIX, "php_vuln.php"), encoding="utf-8") as fh:
             lines = fh.readlines()
         expected_lines = {
             i for i, line in enumerate(lines, 1)
@@ -13557,12 +13615,13 @@ class TestCache(unittest.TestCase):
         CRY003 was ported to Rust (issue #696; version reserved
         by the maintainer for this PR), and to 163 when LOG001
         was ported to Rust (issue #838), and to 164 when SEC007 was
-        ported to C# (issue #779); the version-3
+        ported to C# (issue #779), and to 178 when TIMEOUT001 was
+        ported to PHP (issue #304); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 164,
-                         "CACHE_VERSION must be 164 after the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 178,
+                         "CACHE_VERSION must be 178 after the TIMEOUT001 PHP port (issue #304) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "

@@ -256,3 +256,7 @@ dl($_GET['ext']); // LIB001 (direct superglobal)
 $ext = $_REQUEST['ext']; // tainted
 dl($ext); // LIB001 (tainted var)
 dl('/usr/lib/php/' . $_POST['ext']); // LIB001 (concatenated superglobal)
+// --- Issue #304: TIMEOUT001 curl / file_get_contents with no timeout ---
+$ch = curl_init($url); // TIMEOUT001 (no CURLOPT_TIMEOUT anywhere in file)
+$body = file_get_contents('https://api.example.com/data'); // TIMEOUT001 (URL literal, no timeout)
+$body2 = file_get_contents($url); // TIMEOUT001 (variable URL, no timeout)

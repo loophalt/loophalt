@@ -406,10 +406,15 @@ CACHE_VERSION = 162
 # log:: / tracing:: / println! calls writing a password, token or
 # secret are now reported and caches need rescanning.
 CACHE_VERSION = 163
+
 # v164: SEC007 now checks C# files (issue #779), so previously silent
 # HttpClient calls whose URL carries a credential query parameter are
 # now reported and caches need rescanning.
 CACHE_VERSION = 164
+# v178: TIMEOUT001 now checks PHP files (issue #304), so previously silent
+# curl_init / file_get_contents calls without a timeout are now reported
+# and caches need rescanning.
+CACHE_VERSION = 178
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -19636,8 +19641,72 @@ def _rs_statement_text(code_lines, start):
 
 
 def rule_TIMEOUT001(ctx):
-    """HTTP client call with no timeout (Python requests / Ruby HTTParty / JS fetch + axios / Rust reqwest / C# HttpClient)."""
+    """HTTP client call with no timeout (Python requests / Ruby HTTParty / PHP curl / JS fetch + axios / Rust reqwest / C# HttpClient)."""
     out = []
+    if ctx.lang == "php":
+        # PHP (issue #304): curl sets no default timeout either, so a
+        # bare curl_init() hangs forever on a stalled connection, and
+        # file_get_contents() on a URL does the same unless the stream
+        # context sets a timeout. curl_setopt is a separate call, so
+        # the guard is file-wide: any CURLOPT_TIMEOUT /
+        # CURLOPT_CONNECTTIMEOUT anywhere in the file silences every
+        # curl_init, and any stream_context_create() with a 'timeout'
+        # option (or stream_context_set_option(..., 'timeout', ...))
+        # silences URL fetches. A static local path
+        # (file_get_contents('/data/x.json')) or php://input is a
+        # local read, not a network fetch, and stays silent; a
+        # variable or concatenated first argument could be a URL at
+        # runtime, so it fires.
+        has_curl_timeout = False
+        for line in ctx.lines:
+            for m in re.finditer(
+                    r"CURLOPT_(?:CONNECT)?TIMEOUT\b", line):
+                if not _in_string(line, m.start(), "php"):
+                    has_curl_timeout = True
+                    break
+            if has_curl_timeout:
+                break
+        code_text = "\n".join(ctx.lines)
+        has_stream_timeout = (
+            re.search(
+                r"stream_context_create\s*\([\s\S]{0,500}?['\"]timeout['\"]\s*=>",
+                code_text) is not None
+            or re.search(
+                r"stream_context_set_option\s*\([^)]*['\"]timeout['\"]",
+                code_text) is not None)
+        for i, line in enumerate(ctx.lines, 1):
+            if not has_curl_timeout:
+                for _args in call_args_all(line, r"curl_init", lang="php"):
+                    out.append(ctx.hit(
+                        "TIMEOUT001", "medium",
+                        "curl_init without a timeout", i,
+                        "A curl_init call with no timeout can hang "
+                        "forever on a stalled connection, piling up "
+                        "workers/threads until the service stops "
+                        "responding. curl sets no default timeout.",
+                        "Set a timeout, e.g. curl_setopt($ch, "
+                        "CURLOPT_TIMEOUT, 10), sized to the slowest "
+                        "legitimate response."))
+            if has_stream_timeout:
+                continue
+            for args in call_args_all(line, r"file_get_contents",
+                                      lang="php"):
+                first = _first_arg(args) if args is not None else ""
+                if not first.strip():
+                    continue  # call spans lines; cannot judge it here
+                if is_single_string_literal(first):
+                    inner = first.strip()[1:-1]
+                    if not (inner.startswith("http://")
+                            or inner.startswith("https://")):
+                        continue  # static local path / php://input
+                out.append(ctx.hit(
+                    "TIMEOUT001", "medium",
+                    "file_get_contents on a URL without a timeout", i,
+                    "A file_get_contents() fetch of a URL with no "
+                    "timeout can hang forever on a stalled connection. "
+                    "The default stream context sets no timeout.",
+                    "Pass a stream context with a timeout, e.g. "
+                    "stream_context_create(['http' => ['timeout' => 5]])."))
     if ctx.lang == "cs":
         # .NET's HttpClient defaults to 100s (not infinite), so firing at
         # medium only when HttpClient is created and no .Timeout = ...
@@ -21773,7 +21842,7 @@ RULES = [
     ("PERM001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_SSH001),
-    ("TIMEOUT001", ("py", "rb", "js", "rs", "cs"), rule_TIMEOUT001),
+    ("TIMEOUT001", ("py", "rb", "php", "js", "rs", "cs"), rule_TIMEOUT001),
     ("DOS001", ("go", "py", "cs", "js"), rule_DOS001),
     ("PLG001", ("go",), rule_PLG001),
     ("LIB002", ("rs",), rule_LIB002),

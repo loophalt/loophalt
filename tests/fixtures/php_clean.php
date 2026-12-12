@@ -44,7 +44,12 @@ $data = file_get_contents('/data/static.json');
 
 $ch = curl_init('https://api.example.com/hook');
 curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+curl_setopt($ch, CURLOPT_TIMEOUT, 10); // TIMEOUT001-safe: explicit timeout
 curl_exec($ch);
+
+// TIMEOUT001-safe: URL fetch with a stream-context timeout
+$ctx = stream_context_create(['http' => ['timeout' => 5]]);
+$remote = file_get_contents('https://api.example.com/data', false, $ctx);
 
 // --- 2026 expansion: safe counterparts (must stay silent) ---
 $signedToken = JWT::encode($payload, getenv('JWT_SECRET'), 'HS256'); // JWT002-safe

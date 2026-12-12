@@ -263,7 +263,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   the normal, recommended way of making an ID safe was a false
   positive. The same code without the cast still fires, as does a cast
   value mixed with raw input. One regression fixture per language
-  added and covered by selftest; `CACHE_VERSION` 85. (The BENCHMARK.md
+  added and covered by selftest; `CACHE_VERSION` 164. (The BENCHMARK.md
   staleness mentioned in the issue is a separate follow-up, not done
   here.)
 - **DESER001 ported to C# (fixes #842)** — `JsonConvert.DeserializeObject`
@@ -311,6 +311,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   escaped first (`escape(...)`), a value sanitized first
   (`sanitize(...)`), and a sink named only in a comment or a plain
   string stay silent. Ruby fixtures extended and covered by
+
   selftest; `scan --rules` lists XSS005 with `js,go,py,rb`;
   `CACHE_VERSION` 80.
 - **SEC007 ported to C# (fixes #779)** — `HttpClient.GetAsync` /
@@ -325,6 +326,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   and a non-sensitive parameter such as `?page=`, stay silent. C#
   fixtures extended and covered by selftest; `scan --rules` lists
   SEC007 with `py,js,rb,cs`; `CACHE_VERSION` 164.
+- **TIMEOUT001 ported to PHP (fixes #304)** — a bare `curl_init()`
+  now fires TIMEOUT001 (medium, CWE-400) when no `CURLOPT_TIMEOUT` /
+  `CURLOPT_CONNECTTIMEOUT` appears anywhere in the file, and a
+  `file_get_contents()` call on a URL (a literal `https://` URL, or a
+  variable / concatenation that could be one) fires when no stream
+  context with a `'timeout'` option appears. A curl handle with a
+  timeout set, a URL fetch through a timeout stream context, a static
+  local path and `php://input` stay silent, as do calls named only in
+  a comment or a string. PHP fixtures extended and covered by
+  selftest; `scan --rules` lists TIMEOUT001 with `py, rb, php, js, rs, cs`;
+  `CACHE_VERSION` 178.
 
 
 - **PERM001 ported to C# (fixes #839)** — a `FileSystemAccessRule`
@@ -592,6 +604,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   (variable) value stay silent. Fixtures extended and covered by
   selftest; `scan --rules` lists HDR002 with `js, py, go`;
   `CACHE_VERSION` 46.
+
 
 - **CSRF001 ported to PHP (fixes #165)** — a `$_POST` handler (or a
   `REQUEST_METHOD === "POST"` check) with no CSRF token check anywhere
