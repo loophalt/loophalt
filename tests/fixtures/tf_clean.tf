@@ -69,3 +69,9 @@ resource "aws_s3_bucket_public_access_block" "commented" {
   bucket = "x"
   # block_public_policy = false
 }
+
+resource "aws_lambda_function_url" "private" {
+  function_name      = "webhook"
+  authorization_type = "AWS_IAM"
+}
+# authorization_type = "NONE"
