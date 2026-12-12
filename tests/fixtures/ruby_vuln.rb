@@ -467,7 +467,6 @@ raw(xss005_bio) # XSS005 (tainted var) # XSS007
 raw(params[:name]) # XSS005 (direct source) # XSS007
 params[:comment].html_safe # XSS005 (direct source) # XSS007
 "<p>#{params[:name]}</p>".html_safe # XSS005 (interpolation) # XSS007
-
 # --- Issue #854: Rails controller sets weak security headers (HDR002) ---
 # An HSTS max-age below one year, a CSP with 'unsafe-inline', and an
 # X-Frame-Options value other than DENY / SAMEORIGIN.
@@ -494,3 +493,7 @@ pqc_rsa = OpenSSL::PKey::RSA.new(2048) # CRY008
 pqc_ec = OpenSSL::PKey::EC.generate('prime256v1') # CRY009
 pqc_dh = OpenSSL::PKey::DH.new(2048) # CRY010
 pqc_cipher = 'aes-128-gcm' # CRY011
+
+# NOTE (issue #356): the HDR001 Rails entrypoint cannot live in this
+# file — these header-name strings silence HDR001's file-wide
+# heuristic by design, so its entrypoint lives in hdr001_vuln.rb.

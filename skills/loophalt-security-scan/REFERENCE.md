@@ -100,7 +100,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | LOG001 | CWE-532 | js,py,go,php,rb,cs,rs |
 | LOG002 | CWE-117 | js,py,go,php,rb,cs |
 | LDAP001 | CWE-90 | js,py,php,rb,cs,rs |
-| HDR001 | CWE-693 | js,py,go,php,cs,rs |
+| HDR001 | CWE-693 | js,py,go,php,cs,rs,rb |
 | HDR002 | CWE-693 | js,py,go,php,rb |
 | SSTI001 | CWE-1336 | js,py,go,php,rb,rs,cs |
 | COOKIE001 | CWE-614 | js,py,php,rb,rs,go |
