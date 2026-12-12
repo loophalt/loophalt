@@ -446,6 +446,10 @@ CACHE_VERSION = 204
 # Version 205 was assigned for this PR by the maintainer (204 was
 # taken by REDOS001 in #935, merged ahead of this one).
 CACHE_VERSION = 205
+# v209: KUB011 now flags Kubernetes hostPort bindings (issue #1020), so
+# previously silent hostPort exposures are now reported and caches need
+# rescanning. Version 209 assigned by the maintainer for this PR.
+CACHE_VERSION = 209
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -22328,6 +22332,19 @@ def rule_KUB004(ctx):
     return out
 
 
+def rule_KUB011(ctx):
+    """Container binds a hostPort on the node network."""
+    out = []
+    for number, path, value in _yaml_block_values(ctx):
+        if path[-1] != "hostPort":
+            continue
+        out.append(ctx.hit(
+            "KUB011", "medium", "Kubernetes container exposes a hostPort", number,
+            "hostPort binds the container port directly on every node's network interface, bypassing Service routing and NetworkPolicy expectations and risking port collisions with node services.",
+            "Remove hostPort and expose the workload through a Service (ClusterIP, NodePort, or LoadBalancer) instead."))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Wave 3 (competitor study §3 remainder): Brakeman's Rails XSS idiom,
 # Bearer-style browser-storage / postMessage checks, Gosec's pprof
@@ -22716,6 +22733,7 @@ RULES = [
     ("KUB004", ("yaml",), rule_KUB004),
     ("KUB007", ("yaml",), rule_KUB007),
     ("KUB006", ("yaml",), rule_KUB006),
+    ("KUB011", ("yaml",), rule_KUB011),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
     ("SES001", ("php", "py"), rule_SES001),
 
@@ -22770,6 +22788,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF012": "CWE-200", "KUB001": "CWE-250", "KUB002": "CWE-250",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
+    "KUB011": "CWE-200",
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",
     "SQLI004": "CWE-89", "SQLI005": "CWE-89", "SQLI006": "CWE-89", "SQLI007": "CWE-89",

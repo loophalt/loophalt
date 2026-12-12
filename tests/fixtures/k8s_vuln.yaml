@@ -31,3 +31,8 @@ securityContext:
     type: Unconfined
   capabilities:
     add: ["SYS_ADMIN"]
+
+# KUB011
+ports:
+  - containerPort: 8080
+    hostPort: 8080
