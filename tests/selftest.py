@@ -316,6 +316,7 @@ def validate_sarif(sarif, testcase):
 # rule -> fixtures that must trigger it (subset assertion: each listed rule
 # must appear at least once in the fixture's findings)
 EXPECTED = {
+    "kestrel_vuln.cs": {"TMO001"},
     "py_concat_vuln.py": {"CMD002", "PATH001", "SSRF001"},
     "php_concat_vuln.php": {"CMD004"},
     "js_vuln.js": {"SEC006", "EXC001", "SEC001", "SEC002", "SEC005", "SQLI001", "AUTH001", "XSS001", "XSS002", "XSS003", "CRY004",
@@ -394,7 +395,7 @@ EXPECTED = {
 # Same rules must fire for the alternate extensions as for their .php counterpart.
 EXPECTED["php_vuln.phtml"] = EXPECTED["php_vuln.php"]
 
-CLEAN = ["py_concat_clean.py", "php_concat_clean.php",
+CLEAN = ["kestrel_clean.cs", "py_concat_clean.py", "php_concat_clean.php",
          "js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_clean.py", "go_clean.go",
          "php_clean.php", "blade_clean.blade.php", "all_clean.js", "v2_clean.js", "v2_clean.py",
          "v2_clean.php", "v2_clean.go", "mktemp_clean.py", "mktemp_clean.js",
@@ -509,7 +510,7 @@ PINNED_MATRIX = {
     ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS002", "rs"), ("TLS003", "js"),
     ("TLS003", "php"), ("TLS003", "py"), ("TLS003", "rb"), ("TLS003", "rs"),
     ("TLS004", "go"),
-    ("TLS005", "cs"), ("TMO001", "go"), ("TMO001", "js"), ("UPL001", "cs"), ("UPL001", "go"), ("UPL001", "js"),
+    ("TLS005", "cs"), ("TMO001", "go"), ("TMO001", "js"), ("TMO001", "cs"), ("UPL001", "cs"), ("UPL001", "go"), ("UPL001", "js"),
     ("UPL001", "php"), ("UPL001", "py"), ("UPL001", "rb"), ("XPATH001", "js"), ("XPATH001", "php"),
     ("XPATH001", "py"), ("XPATH001", "rb"), ("XSS001", "js"), ("XSS002", "js"), ("XSS003", "js"),
     ("XSS004", "php"), ("XSS005", "cs"), ("XSS005", "go"), ("XSS005", "js"), ("XSS005", "php"), ("XSS005", "py"), ("XSS005", "rb"), ("XSS006", "py"),
@@ -13731,8 +13732,8 @@ class TestCache(unittest.TestCase):
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 205,
-                         "CACHE_VERSION must be 205 after TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 206,
+                         "CACHE_VERSION must be 206 after the Kestrel timeout port (issue #1012) and TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "
@@ -20677,6 +20678,28 @@ class TestIssue912Redos001CSharp(unittest.TestCase):
         self.assertEqual(
             {f["severity"] for f in findings
              if f["rule_id"] == "REDOS001"}, {"medium"})
+
+
+class TestKestrelDisabledTimeouts(unittest.TestCase):
+    def test_disabled_limits_and_inert_examples(self):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        vuln = loophalt.scan_file(os.path.join(FIX, "kestrel_vuln.cs"))
+        hits = [f for f in vuln if f.rule_id == "TMO001"]
+        self.assertEqual([f.line for f in hits], [2, 3])
+        self.assertEqual({f.severity for f in hits}, {"medium"})
+        clean = loophalt.scan_file(os.path.join(FIX, "kestrel_clean.cs"))
+        self.assertEqual([f for f in clean if f.rule_id == "TMO001"], [])
+
+    def test_comment_quotes_do_not_hide_a_later_assignment(self):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        source = [
+            '// an unmatched " in a comment',
+            'options.Limits.KeepAliveTimeout = Timeout.InfiniteTimeSpan;',
+        ]
+        hits = loophalt.scan_lines("example.cs", "cs", source)
+        self.assertEqual([f.line for f in hits if f.rule_id == "TMO001"], [2])
 
 
 if __name__ == "__main__":

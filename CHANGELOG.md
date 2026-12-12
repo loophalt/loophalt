@@ -6,6 +6,11 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- TMO001 detects Kestrel keep-alive and request-header limits set to
+  Timeout.InfiniteTimeSpan (issue #1012), with one finding per disabled
+  limit. Finite limits and examples in comments or strings stay silent.
+  Cache version 206.
+
 - **REDOS001 ported to C# (fixes #912)** — `new Regex("(a+)+$")` and
   the static `Regex.IsMatch` / `Match` / `Matches` / `Replace` / `Split`
   calls with a literal nested-quantifier pattern now fire REDOS001
