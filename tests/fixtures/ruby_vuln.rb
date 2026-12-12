@@ -489,6 +489,11 @@ class ApiHeadersController < ActionController::API
   end
 end
 
+# --- Issue #919: DOS001 unbounded request body read ---
+post '/up' do
+  data = request.body.read
+  data.length.to_s
+end
 # Post-quantum migration: quantum-vulnerable crypto
 pqc_rsa = OpenSSL::PKey::RSA.new(2048) # CRY008
 pqc_ec = OpenSSL::PKey::EC.generate('prime256v1') # CRY009

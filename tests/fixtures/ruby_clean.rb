@@ -381,3 +381,14 @@ class ApiSecureHeadersController < ActionController::API
     response.headers["X-Frame-Options"] = "DENY" # HDR002-safe: DENY
   end
 end
+
+# --- Issue #919: DOS001 bounded request body reads (must stay silent) ---
+post '/up-safe' do
+  data = request.body.read(1024 * 1024)
+  data.to_s.length.to_s
+end
+
+post '/up-guarded' do
+  halt 413 if request.content_length.to_i > 1024 * 1024
+  request.body.read
+end
