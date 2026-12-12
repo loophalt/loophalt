@@ -446,6 +446,14 @@ CACHE_VERSION = 204
 # Version 205 was assigned for this PR by the maintainer (204 was
 # taken by REDOS001 in #935, merged ahead of this one).
 CACHE_VERSION = 205
+# v207: CSRF002 now checks Python files (issue #971), so previously
+# silent Django @csrf_exempt views are now reported and caches need
+# rescanning.
+CACHE_VERSION = 207
+# v207: CSRF002 now checks Python files (issue #971), so previously
+# silent Django @csrf_exempt views are now reported and caches need
+# rescanning.
+CACHE_VERSION = 207
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -13590,9 +13598,11 @@ def _is_app_entrypoint(ctx, start_pat):
     return stem in _ENTRYPOINT_STEMS
 
 
+# A mention of csrf_exempt (or of this rule, CSRF002) is the opposite
+# of protection and must not silence CSRF001 (issue #971).
 _CSRF_MARKERS = re.compile(
-    r"(?i)(csurf|csrf|xsrf|flask_wtf|validate_on_submit|FlaskForm|"
-    r"csrf_exempt_check|authenticity_token|SameSiteStrictMode|"
+    r"(?i)(csurf|csrf(?!_exempt|002)|xsrf|flask_wtf|validate_on_submit|"
+    r"FlaskForm|csrf_exempt_check|authenticity_token|SameSiteStrictMode|"
     r"SameSite\s*=\s*Strict|SameSite\s*::\s*Strict)")
 
 
@@ -13852,6 +13862,60 @@ _CSRF002_HTML_RENDER = re.compile(
     r"template\s*:|file\s*:|action\s*:|partial\s*:|layout\s*:)|"
     r"\brender\s*(?:$|\))|"
     r"\bform_(?:with|for|tag)\b")
+# Django ships the same default (CsrfViewMiddleware) and loses it the
+# same way (issue #971): @csrf_exempt on a view, the class-based
+# @method_decorator(csrf_exempt, name="dispatch") spelling, or wrapping
+# a view callable in csrf_exempt(...) in the URLconf. The import line
+# and csrf_protect stay silent, as do a comment or a string naming the
+# decorator.
+_CSRF002_PY_DECORATOR = re.compile(
+    r"^\s*@(?:[\w]+\.)*csrf_exempt\b\s*(?:\(\s*\))?\s*$")
+_CSRF002_PY_METHOD_DECORATOR = re.compile(
+    r"\bmethod_decorator\s*\(\s*(?:[\w]+\.)*csrf_exempt\b")
+_CSRF002_PY_METHOD_DECORATOR_OPEN = re.compile(
+    r"\bmethod_decorator\s*\(\s*$")
+_CSRF002_PY_WRAP = re.compile(
+    r"(?<!def )(?:[\w]+\.)*\bcsrf_exempt\s*\(\s*[\w]")
+_CSRF002_PY_WHY = ("Django checks an authenticity token on every "
+                   "state-changing request by default — @csrf_exempt "
+                   "removes that check from this view, so a malicious "
+                   "page can ride a logged-in victim's session cookie "
+                   "for any state-changing action it performs. It is "
+                   "safe only for genuinely token-authenticated, "
+                   "non-cookie APIs.")
+_CSRF002_PY_FIX = ("Remove @csrf_exempt and let CsrfViewMiddleware "
+                   "check the token (send it from forms / the "
+                   "X-CSRFToken header), or use @csrf_protect. Keep "
+                   "the exemption only for a genuinely "
+                   "token-authenticated, non-cookie API that never "
+                   "relies on the session cookie.")
+# Django ships the same default (CsrfViewMiddleware) and loses it the
+# same way (issue #971): @csrf_exempt on a view, the class-based
+# @method_decorator(csrf_exempt, name="dispatch") spelling, or wrapping
+# a view callable in csrf_exempt(...) in the URLconf. The import line
+# and csrf_protect stay silent, as do a comment or a string naming the
+# decorator.
+_CSRF002_PY_DECORATOR = re.compile(
+    r"^\s*@(?:[\w]+\.)*csrf_exempt\b\s*(?:\(\s*\))?\s*$")
+_CSRF002_PY_METHOD_DECORATOR = re.compile(
+    r"\bmethod_decorator\s*\(\s*(?:[\w]+\.)*csrf_exempt\b")
+_CSRF002_PY_METHOD_DECORATOR_OPEN = re.compile(
+    r"\bmethod_decorator\s*\(\s*$")
+_CSRF002_PY_WRAP = re.compile(
+    r"(?<!def )(?:[\w]+\.)*\bcsrf_exempt\s*\(\s*[\w]")
+_CSRF002_PY_WHY = ("Django checks an authenticity token on every "
+                   "state-changing request by default — @csrf_exempt "
+                   "removes that check from this view, so a malicious "
+                   "page can ride a logged-in victim's session cookie "
+                   "for any state-changing action it performs. It is "
+                   "safe only for genuinely token-authenticated, "
+                   "non-cookie APIs.")
+_CSRF002_PY_FIX = ("Remove @csrf_exempt and let CsrfViewMiddleware "
+                   "check the token (send it from forms / the "
+                   "X-CSRFToken header), or use @csrf_protect. Keep "
+                   "the exemption only for a genuinely "
+                   "token-authenticated, non-cookie API that never "
+                   "relies on the session cookie.")
 _CSRF002_WHY = ("Rails protects every form POST with an authenticity "
                 "token by default — skipping that check (or answering "
                 "with a null session in a controller that renders HTML "
@@ -13891,7 +13955,31 @@ def _rb_class_body(lines, lineno):
 
 
 def rule_CSRF002(ctx):
-    """Rails controller with CSRF protection explicitly disabled (Ruby)."""
+    """CSRF protection explicitly disabled (Rails / Django)."""
+    if ctx.lang == "py":
+        out = []
+        for i, line in enumerate(ctx.lines, 1):
+            comment_at = _py_comment_at(line)
+            code = line if comment_at is None else line[:comment_at]
+            m = (_CSRF002_PY_DECORATOR.search(code)
+                 or _CSRF002_PY_METHOD_DECORATOR.search(code)
+                 or _CSRF002_PY_WRAP.search(code))
+            if m is None and _CSRF002_PY_METHOD_DECORATOR_OPEN.search(code) \
+                    and i < len(ctx.lines):
+                # @method_decorator( split across lines, with
+                # csrf_exempt as the first argument on the next line.
+                nxt = ctx.lines[i]
+                ncomment = _py_comment_at(nxt)
+                ncode = nxt if ncomment is None else nxt[:ncomment]
+                if re.match(r"\s*(?:[\w]+\.)*csrf_exempt\b", ncode):
+                    m = _CSRF002_PY_METHOD_DECORATOR_OPEN.search(code)
+            if m is not None and not _in_string(code, m.start(), "py"):
+                out.append(ctx.hit(
+                    "CSRF002", "medium",
+                    "Django CSRF protection disabled "
+                    "(@csrf_exempt on a view)", i,
+                    _CSRF002_PY_WHY, _CSRF002_PY_FIX))
+        return out
     if ctx.lang != "rb":
         return []
     out = []
@@ -22648,7 +22736,7 @@ RULES = [
     ("REDIR001", ("js", "py", "go", "php", "rb", "cs"), rule_REDIR001),
     ("ZIP001", ("js", "py", "php", "go", "rb", "cs"), rule_ZIP001),
     ("CSRF001", ("js", "py", "go", "php", "rs"), rule_CSRF001),
-    ("CSRF002", ("rb",), rule_CSRF002),
+    ("CSRF002", ("rb", "py"), rule_CSRF002),
     ("UPL001", ("js", "py", "php", "go", "rb", "cs"), rule_UPL001),
     ("REDOS001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_REDOS001),
     ("REDOS002", ("js", "py", "go", "php", "rb"), rule_REDOS002),
