@@ -374,6 +374,7 @@ EXPECTED = {
     "v2_vuln.php": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
                     "CMP001", "RAND004", "HDR001"},
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005", "HDR002"},
+    "env_vuln.env": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "EVAL007", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
                      "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "CRY007", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005", "HDR002", "CRY008", "CRY009", "CRY010", "CRY011"},
@@ -401,7 +402,7 @@ CLEAN = ["py_concat_clean.py", "php_concat_clean.php",
          "mktemp_clean.php",
          "go_text_template_clean.go", "ruby_clean.rb", "ruby_clean.erb",
          "ruby_redirect_clean.rb", "tf_clean.tf", "k8s_clean.yaml",
-         "cs_clean.cs", "cs_razor_clean.cshtml",
+         "cs_clean.cs", "env_clean.env", "cs_razor_clean.cshtml",
          "rs_clean.rs", "Dockerfile_clean", "vue_clean.vue",
          "svelte_clean.svelte"]
 
@@ -487,13 +488,13 @@ PINNED_MATRIX = {
     ("REDOS001", "py"), ("REDOS001", "rb"), ("REDOS001", "rs"), ("REDOS002", "go"),
     ("REDOS002", "js"), ("REDOS002", "php"), ("REDOS002", "py"), ("REDOS002", "rb"), ("SEC001", "cs"),
     ("SEC001", "go"), ("SEC001", "js"), ("SEC001", "php"), ("SEC001", "py"),
-    ("SEC001", "rb"), ("SEC001", "rs"), ("SEC002", "cs"), ("SEC002", "go"),
+    ("SEC001", "rb"), ("SEC001", "rs"), ("SEC001", "env"), ("SEC002", "cs"), ("SEC002", "go"),
     ("SEC002", "js"), ("SEC002", "php"), ("SEC002", "py"), ("SEC002", "rb"),
-    ("SEC002", "rs"), ("SEC003", "cs"), ("SEC003", "go"), ("SEC003", "js"), ("SEC003", "php"),
-    ("SEC003", "py"), ("SEC003", "rb"), ("SEC003", "rs"), ("SEC004", "cs"), ("SEC004", "go"),
+    ("SEC002", "rs"), ("SEC002", "env"), ("SEC003", "cs"), ("SEC003", "go"), ("SEC003", "js"), ("SEC003", "php"),
+    ("SEC003", "py"), ("SEC003", "rb"), ("SEC003", "rs"), ("SEC003", "env"), ("SEC004", "cs"), ("SEC004", "go"),
     ("SEC004", "js"), ("SEC004", "php"), ("SEC004", "py"), ("SEC004", "rb"),
-    ("SEC004", "rs"), ("SEC005", "cs"), ("SEC005", "go"), ("SEC005", "js"), ("SEC005", "php"),
-    ("SEC005", "py"), ("SEC005", "rb"), ("SEC005", "rs"),
+    ("SEC004", "rs"), ("SEC004", "env"), ("SEC005", "cs"), ("SEC005", "go"), ("SEC005", "js"), ("SEC005", "php"),
+    ("SEC005", "py"), ("SEC005", "rb"), ("SEC005", "rs"), ("SEC005", "env"),
     ("SEC006", "cs"), ("SEC006", "go"), ("SEC006", "js"), ("SEC006", "php"),
     ("SEC006", "py"), ("SEC006", "rb"), ("SEC006", "rs"),
     ("SEC007", "cs"), ("SEC007", "js"), ("SEC007", "py"), ("SEC007", "rb"),
@@ -913,6 +914,83 @@ class TestFixtures(unittest.TestCase):
                     f"{name}: clean fixture produced findings: "
                     f"{[(f['rule_id'], f['line']) for f in findings]}")
                 self.assertEqual(code, 0, f"{name}: exit code should be 0")
+
+    def test_env_files(self):
+        """SEC001–SEC005 run on .env files and nothing else does; a
+        .env.example with placeholder values stays clean."""
+        code, findings = scan(os.path.join(FIX, "env_vuln.env"))
+        got = rule_ids(findings)
+        self.assertEqual(code, 1, "env fixture should exit 1")
+        self.assertTrue({"SEC001", "SEC002", "SEC003", "SEC004",
+                         "SEC005"} <= got,
+                        f"env fixture missing SEC rules (got {sorted(got)})")
+        self.assertTrue(got <= {"SEC001", "SEC002", "SEC003", "SEC004",
+                                "SEC005"},
+                        f"non-SEC rule fired on .env: {sorted(got)}")
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, ".env.example"), "w") as fh:
+                fh.write("AWS_ACCESS_KEY_ID=your_aws_access_key_id\n"
+                         "AWS_SECRET_ACCESS_KEY=your_aws_secret_access_key\n"
+                         "DATABASE_PASSWORD=changeme\n"
+                         "API_KEY=your_api_key_here\n")
+            code, findings = scan(os.path.join(d, ".env.example"))
+            self.assertEqual(findings, [],
+                             ".env.example with placeholders must stay clean: "
+                             f"{[(f['rule_id'], f['line']) for f in findings]}")
+            self.assertEqual(code, 0)
+            # directory scans pick up .env files too
+            with open(os.path.join(d, ".env"), "w") as fh:
+                fh.write("AWS_ACCESS_KEY_ID=" + "AKIA" + "JX7Q4K9M2P5R8T3Y\n")
+            with open(os.path.join(d, "app.py"), "w") as fh:
+                fh.write("x = 1\n")
+            code, findings = scan(d)
+            self.assertTrue(
+                any(f["path"].endswith(".env") and
+                    f["rule_id"] == "SEC004" for f in findings),
+                "directory scan did not flag the .env file")
+
+    def test_env_trailing_comment_values(self):
+        """A live dotenv value with a placeholder in a trailing comment
+        still fires; an assigned placeholder stays clean (CodeRabbit
+        review on #403: check the assigned value, not the comment)."""
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, ".env")
+            with open(path, "w") as fh:
+                fh.write('DB_PASSWORD=Str0ngDbPassw0rd! # "changeme"\n'
+                         'API_KEY=sk-live-9f8e7d6c5b4a39281706 # "your_api_key_here"\n'
+                         'DATABASE_PASSWORD=changeme # "Str0ngDbPassw0rd!"\n'
+                         'SECRET_KEY=placeholder-value # "sk-live-9f8e7d6c5b4a39281706"\n')
+            code, findings = scan(path)
+            by_line = {}
+            for f in findings:
+                by_line.setdefault(f["line"], set()).add(f["rule_id"])
+            self.assertIn("SEC002", by_line.get(1, set()),
+                          "live DB password with placeholder comment must fire")
+            self.assertIn("SEC001", by_line.get(2, set()),
+                          "live API key with placeholder comment must fire")
+            self.assertNotIn(3, by_line,
+                             "assigned placeholder password must stay clean")
+            self.assertNotIn(4, by_line,
+                             "assigned placeholder secret must stay clean")
+
+    def test_env_placeholder_aws_id_stays_clean(self):
+        """The AWS docs example key ID is a placeholder, not a live key
+        (CodeRabbit review on #403); a real AKIA key still fires."""
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, ".env.example")
+            with open(path, "w") as fh:
+                fh.write("AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\n")
+            code, findings = scan(path)
+            self.assertEqual(findings, [],
+                             "documented example AWS key ID must stay clean: "
+                             f"{[(f['rule_id'], f['line']) for f in findings]}")
+            self.assertEqual(code, 0)
+            path2 = os.path.join(d, ".env")
+            with open(path2, "w") as fh:
+                fh.write("AWS_ACCESS_KEY_ID=AKIAJX7Q4K9M2P5R8T3Y\n")
+            code, findings = scan(path2)
+            self.assertTrue(any(f["rule_id"] == "SEC004" for f in findings),
+                            "real AWS key ID must still fire")
 
     def test_ruby_jwt002_each_vulnerable_call(self):
         _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
@@ -13726,13 +13804,15 @@ class TestCache(unittest.TestCase):
         ported to PHP (issue #966), and to 192 when COOKIE001 was
         ported to Go (issue #77; version reserved by the maintainer
         for this PR), and to 204 when REDOS001 was ported to C#
-        (issue #912), and to 205 when TF012 landed (issue #1016);
-        the version-3
+        (issue #912), and to 205 when TF012 landed (issue #1016), and
+        to 206 when SEC001–SEC005 started scanning .env files
+        (issue #147; version 188 assigned earlier was below main's
+        205 at rebase time); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 205,
-                         "CACHE_VERSION must be 205 after TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 206,
+                         "CACHE_VERSION must be 206 after the SEC001–SEC005 .env scan (issue #147) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "
