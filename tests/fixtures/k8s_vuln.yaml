@@ -29,3 +29,5 @@ service:
 securityContext:
   seccompProfile:
     type: Unconfined
+  capabilities:
+    add: ["SYS_ADMIN"]

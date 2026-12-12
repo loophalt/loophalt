@@ -250,3 +250,16 @@ session_id($_GET['PHPSESSID']); // SES001 (direct superglobal)
 $sid = $_REQUEST['sid']; // tainted
 session_id($sid); // SES001 (tainted var)
 session_id('sess-' . $_COOKIE['id']); // SES001 (concatenated superglobal)
+
+// --- Issue #924: dl() with user-controlled extension path (LIB001) ---
+dl($_GET['ext']); // LIB001 (direct superglobal)
+$ext = $_REQUEST['ext']; // tainted
+dl($ext); // LIB001 (tainted var)
+dl('/usr/lib/php/' . $_POST['ext']); // LIB001 (concatenated superglobal)
+
+<?php
+// Post-quantum migration: quantum-vulnerable crypto
+$pqcRsa = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA]); // CRY008
+$pqcEc = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC]); // CRY009
+$pqcDh = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_DH]); // CRY010
+$pqcCipher = 'aes-128-gcm'; // CRY011

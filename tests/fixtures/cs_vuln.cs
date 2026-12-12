@@ -12,6 +12,7 @@ using System.Net.Http;
 using System.Runtime.Serialization.Formatters.Binary;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -450,4 +451,76 @@ public async Task RenderUserTemplate(HttpRequest Request)
     var parsed2 = Scriban.Template.Parse("Hello " + userTemplate); // SSTI001 (Scriban, concat)
     var compiled = RazorEngine.Engine.Razor.RunCompile(userTemplate, "key", null, null); // SSTI001 (RazorEngine)
     var parsedRazor = RazorEngine.Engine.Razor.Parse(userTemplate, null); // SSTI001 (RazorEngine Parse)
+// --- Issue #779: SEC007 credential in URL query string (C#) ---
+public async Task FetchWithCredentialInUrl(string token, string apiKey)
+{
+    var http = new HttpClient();
+    var resp = await http.GetAsync("https://api.example.com/data?api_key=<redacted>"); // SEC007 (literal)
+    var resp2 = await http.GetAsync($"https://api.example.com/data?token=<redacted>"); // SEC007 (interpolated)
+    var keyUrl = "https://api.example.com/data?api_key=" + apiKey;
+    var resp3 = await http.PostAsync(keyUrl, null); // SEC007 (variable-built URL)
+    var request = new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/data?password=<redacted>"); // SEC007 (message URL)
+    var resp4 = await http.SendAsync(request); // SEC007 (request message variable)
+    var resp5 = await http.GetStringAsync("https://api.example.com/data?access_token=<redacted>"); // SEC007 (GetStringAsync)
+    var resp6 = await http.SendAsync(new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/data?token=<redacted>")); // SEC007 (inline message)
+}
+// --- Issue #709: ERR001 exception details sent to the client ---
+public IActionResult LeakExceptionMessage()
+{
+    try { throw new Exception("boom"); }
+    catch (Exception ex) { return StatusCode(500, ex.Message); } // ERR001
+}
+
+public IResult LeakExceptionToString()
+{
+    try { throw new Exception("boom"); }
+    catch (Exception ex) { return Results.Problem(ex.ToString()); } // ERR001
+}
+
+public IResult LeakExceptionBadRequest()
+{
+    try { throw new Exception("boom"); }
+    catch (Exception ex) { return Results.BadRequest(ex.Message); } // ERR001
+}
+
+public IActionResult LeakStackTrace()
+{
+    try { throw new Exception("boom"); }
+    catch (Exception ex) { return Content(ex.StackTrace); } // ERR001
+}
+
+public IResult LeakExceptionAssigned()
+{
+    try { throw new Exception("boom"); }
+    catch (Exception ex)
+    {
+        var problem = Results.Problem(ex.Message); // ERR001
+        return problem;
+    }
+}
+
+public void LeakExceptionWrite(HttpResponse Response)
+{
+    try { throw new Exception("boom"); }
+    catch (Exception ex) { Response.Write(ex.Message); } // ERR001
+}
+
+// Post-quantum migration: quantum-vulnerable crypto
+class PqcVuln {
+    object RsaKey = RSA.Create(2048); // CRY008
+    object EcKey = ECDsa.Create(); // CRY009
+    object DsaKey = DSA.Create(); // CRY010
+    string Cipher = "aes-128-gcm"; // CRY011
+}
+
+// --- Issue #912: REDOS001 nested-quantifier regex literals (C#) ---
+public void ScanWithRegex(string s, string pattern)
+{
+    var r = new Regex("(a+)+$"); // REDOS001
+    var verbatim = new Regex(@"(x+x+)+y"); // REDOS001 (verbatim literal)
+    Regex.IsMatch(s, @"^(\w+\s?)*$"); // REDOS001
+    Regex.Match(s, "(.*a){10}"); // REDOS001
+    Regex.Replace(s, "(x+x+)+y", "safe"); // REDOS001 (pattern argument only)
+    Regex.Split(s, "((a+))*b"); // REDOS001
+    Regex.Matches(s, $@"(a*)*"); // REDOS001 ($@" literal without holes)
 }

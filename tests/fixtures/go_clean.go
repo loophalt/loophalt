@@ -519,3 +519,16 @@ func dispMapLookup(w http.ResponseWriter, r *http.Request) {
 	v := reflect.ValueOf(dispSvcClean{})
 	v.MethodByName(name).Call(nil)
 }
+
+// --- Issue #77: COOKIE001 Go port — HttpOnly cookies stay silent ---
+func cookieHttpOnlyGo(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc", HttpOnly: true})
+}
+
+func cookieHttpOnlyMultiLineGo(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     "session",
+		Value:    "abc",
+		HttpOnly: true,
+	})
+}

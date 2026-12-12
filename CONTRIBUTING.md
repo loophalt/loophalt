@@ -73,6 +73,7 @@ Rule IDs are grouped by family:
 | `REDIR`   | open redirect                                                |
 | `REDOS`   | regular-expression denial of service                         |
 | `SEC`     | secrets, credentials, general security                       |
+| `SES`     | session fixation (client-supplied / unrotated session ID)    |
 | `SQLI`    | SQL injection                                                |
 | `SSH`     | SSH host-key verification disabled                           |
 | `SSRF`    | server-side request forgery                                  |

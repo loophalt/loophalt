@@ -185,3 +185,8 @@ file_get_contents($p); // clean: sanitize() may validate
 session_id('fixed-server-side-id'); // SES001-safe: literal session ID
 $current = session_id(); // SES001-safe: getter form, no argument
 session_regenerate_id(true); // SES001-safe: rotation is the fix, not the hole
+
+// --- Issue #924: dl() with a fixed extension stays clean (LIB001-safe) ---
+dl('gd.so'); // LIB001-safe: literal extension name
+dl("mbstring.so"); // LIB001-safe: literal, no interpolation
+// dl($_GET['ext']); // LIB001-safe: sink named only in a comment

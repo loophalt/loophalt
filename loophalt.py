@@ -331,6 +331,7 @@ CACHE_VERSION = 93
 # response.headers[...] assignments setting weak security-header values
 # in Rails controllers are now reported and caches need rescanning.
 CACHE_VERSION = 101
+
 # v111: DOS001 now checks Python files (issue #916), so previously
 # silent Flask request-body reads with no MAX_CONTENT_LENGTH are now
 # reported and caches need rescanning.
@@ -389,10 +390,78 @@ CACHE_VERSION = 140
 # silent Node http.Server starts with no timeout are now reported
 # and caches need rescanning.
 CACHE_VERSION = 141
-# v143: multi-line sink calls are no longer missed (issue #574) —
+# v142: LIB001 now checks PHP files (issue #924), so previously silent
+# dl() calls with a user-controlled extension path are now reported
+# and caches need rescanning.
+CACHE_VERSION = 142
+# v143: DBG001 now checks Rust files (issue #930), so a previously silent
+# dbg!(...) macro call left in shipped code is now reported and caches
+# need rescanning.
+CACHE_VERSION = 143
+# v162: CRY003 now checks Rust files (issue #696), so previously silent
+# des / rc4 crate cipher uses are now reported and caches need
+# rescanning. Version 162 was reserved for this PR by the maintainer.
+CACHE_VERSION = 162
+# v163: LOG001 now checks Rust files (issue #838), so previously silent
+# log:: / tracing:: / println! calls writing a password, token or
+# secret are now reported and caches need rescanning.
+CACHE_VERSION = 163
+# v164: SEC007 now checks C# files (issue #779), so previously silent
+# HttpClient calls whose URL carries a credential query parameter are
+# now reported and caches need rescanning.
+CACHE_VERSION = 164
+# v167: LIB001 now checks JavaScript files (issue #970), so previously
+# silent ffi-napi / koffi / process.dlopen loads of a user-controlled
+# native library path are now reported and caches need rescanning.
+# Version 167 was assigned for this PR by the maintainer.
+CACHE_VERSION = 167
+# v181: ERR001 now checks C# files (issue #709), so previously silent
+# `return StatusCode(500, ex.Message)` / `Results.Problem(ex.ToString())`
+# responses are now reported. Version 181 was reserved for this PR by
+# the maintainer.
+CACHE_VERSION = 181
+# v186: new post-quantum migration rules CRY008 (RSA), CRY009 (ECDH/
+# ECDSA), CRY010 (DH/DSA) and CRY011 (AES-128) now report previously
+# silent quantum-vulnerable crypto, so caches need rescanning.
+# Versions 182-185 are reserved for in-flight contributor PRs.
+CACHE_VERSION = 186
+# v189: PATH003 now checks PHP files (issue #966), so previously
+# silent sys_get_temp_dir() (or /tmp/) paths built from uniqid()/
+# rand()/mt_rand()/time()/getmypid() — or fixed names — and written
+# with file_put_contents/fopen/fwrite are now reported and caches
+# need rescanning.
+CACHE_VERSION = 189
+# v192: COOKIE001 now checks Go files (issue #77), so previously
+# silent http.Cookie literals without HttpOnly (and .HttpOnly = false
+# assignments) are now reported and caches need rescanning.
+# Version 192 was assigned for this PR by the maintainer (172 was below main's 181).
+CACHE_VERSION = 192
+# v203: broad Kubernetes capability grants must invalidate cached clean scans.
+# v204: REDOS001 now checks C# files (issue #912), so previously silent
+# new Regex / Regex.IsMatch literal nested-quantifier patterns are now
+# reported and caches need rescanning.
+CACHE_VERSION = 204
+# v205: new rule TF012 flags EC2 instances with
+# associate_public_ip_address = true, so caches need rescanning.
+# Version 205 was assigned for this PR by the maintainer (204 was
+# taken by REDOS001 in #935, merged ahead of this one).
+CACHE_VERSION = 205
+# v206: TF011 flags aws_s3_bucket_public_access_block flags set to
+# false (issue #1015), so previously silent public-access-block
+# disables are now reported and caches need rescanning.
+# Version 206 was assigned for this PR by the maintainer (205 was
+# taken by TF012 in #1024, merged ahead of this one).
+CACHE_VERSION = 206
+# v207: CSRF002 now checks Python files (issue #971), so previously
+# silent Django views decorated with @csrf_exempt are now reported and
+# caches need rescanning. Version 207 is the next free slot above main's
+# 206; the maintainer's earlier 150 predates the 140-206 allocations.
+CACHE_VERSION = 207
+# v209: multi-line sink calls are no longer missed (issue #574) —
 # os.system(\n x), eval(\n q), execute(\n "..." + q) and multi-line
 # source assignments now report, so caches need rescanning.
-CACHE_VERSION = 143
+CACHE_VERSION = 209
+
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
 RULE_DOC_URL = "https://github.com/loophalt/loophalt"
@@ -7410,12 +7479,284 @@ def _path003_js(ctx):
     return out
 
 
+# PATH003 — PHP (issue #966): a sys_get_temp_dir() (or /tmp/) path
+# built from uniqid()/rand()/mt_rand()/time()/getmypid() — or a fixed
+# name, which is fully predictable too — is guessable, so a local
+# attacker can pre-create a symlink at that path and redirect the
+# write. tempnam()/tmpfile() create the file atomically with O_EXCL
+# and stay silent, as do fopen() with the 'x'/'r' mode, crypto-random
+# names, and commented-out code.
+_PATH003_PHP_PREDICTABLE = re.compile(
+    r"(?<![\w$.])(?:uniqid|rand|mt_rand|time|getmypid)\s*\(")
+_PATH003_PHP_TMPDIR = re.compile(
+    r"sys_get_temp_dir\s*\(|/tmp(?=/|['\"])")
+_PATH003_PHP_SINK_PATS = (
+    re.compile(r"(?<![\w$.])\\?file_put_contents\b"),
+    re.compile(r"(?<![\w$.])\\?fopen\b"),
+    re.compile(r"(?<![\w$.])\\?(?:fwrite|fputs)\b"),
+)
+_PATH003_PHP_CALL = re.compile(r"(?<![\w$.\\])[A-Za-z_]\w*\s*\(")
+_PATH003_PHP_SAFE_MAKER = re.compile(
+    r"(?<![\w$.])(?:tempnam|tmpfile)\s*\(")
+
+
+def _path003_php_var_used(code, var):
+    """True if $var is used live in code: outside strings, or inside a
+    double-quoted string, where $var interpolates. A use inside a
+    single-quoted string is literal text, not a use.
+    """
+    spans = _php_string_spans(code)
+    for m in re.finditer(r"(?<![\w$])" + re.escape(var) + r"(?!\w)",
+                         code):
+        live = True
+        for s, e in spans:
+            if s <= m.start() < e:
+                live = code[s] == '"'
+                break
+        if live:
+            return True
+    return False
+
+
+def _path003_php_is_fixed(expr):
+    """True if expr is a constant tmp path: no live $variable and no
+    function call other than sys_get_temp_dir(). A fixed name is fully
+    predictable, so it counts the same as a uniqid()/rand() build.
+    """
+    spans = _php_string_spans(expr)
+    for m in re.finditer(r"(?<![\w$])\$[A-Za-z_]\w*", expr):
+        live = True
+        for s, e in spans:
+            if s <= m.start() < e:
+                live = expr[s] == '"'
+                break
+        if live:
+            return False
+    for m in _PATH003_PHP_CALL.finditer(expr):
+        if _php_in_string(spans, m.start()):
+            continue
+        if m.group(0).startswith("sys_get_temp_dir"):
+            continue
+        return False
+    return True
+
+
+def _path003_php_expr_flags(expr, tmp_vars, pred_vars):
+    """(is_tmp, is_predictable) for a PHP path expression fragment.
+
+    A fragment counts as a temp path when it names sys_get_temp_dir()
+    or /tmp/ directly or builds on a variable that does, and as
+    predictable when it calls uniqid()/rand()/mt_rand()/time()/
+    getmypid() outside a string, builds on a predictable variable, or
+    is a fixed name. tempnam()/tmpfile() create the file atomically,
+    so a fragment built on one is never predictable.
+    """
+    tmp = bool(_PATH003_PHP_TMPDIR.search(expr))
+    pred = any(not _in_string(expr, m.start(), "php")
+               for m in _PATH003_PHP_PREDICTABLE.finditer(expr))
+    if not tmp:
+        tmp = any(_path003_php_var_used(expr, v) for v in tmp_vars)
+    if not pred:
+        pred = any(_path003_php_var_used(expr, v) for v in pred_vars)
+    if tmp and not pred:
+        pred = _path003_php_is_fixed(expr)
+    if _PATH003_PHP_SAFE_MAKER.search(expr):
+        pred = False
+    return tmp, pred
+
+
+def _path003_php_fopen_args(rhs):
+    """(path_arg, mode_arg) for the first fopen() call in rhs, else None."""
+    m = re.search(r"(?<![\w$.])\\?fopen\s*\(", rhs)
+    if not m:
+        return None
+    inner, _ = _php_span(rhs, m.end() - 1)
+    parts = _split_top_level_args(inner)
+    if not parts:
+        return None
+    return parts[0].strip(), parts[1].strip() if len(parts) > 1 else ""
+
+
+def _path003_php_write_mode(mode):
+    """True if a fopen() mode argument opens for writing without O_EXCL.
+
+    'x'/'x+' fail when the file exists and 'r' only reads, so both stay
+    silent; a variable mode cannot be proven safe, so it counts as a
+    write.
+    """
+    m = re.match(r"""^['"]([A-Za-z])""", mode.strip())
+    return not (m and m.group(1).lower() in ("x", "r"))
+
+
+def _path003_php(ctx):
+    """Predictable temp path written with file_put_contents/fopen/
+    fwrite (PHP, issue #966).
+
+    A sys_get_temp_dir() (or /tmp/) path built from uniqid(), rand(),
+    mt_rand(), time() or getmypid() — or a fixed name — is guessable:
+    a local attacker can pre-create a symlink at that path and
+    redirect the write. The build may sit in a variable (tracked
+    forward in file order, so a reassignment to a safe value clears
+    it), arrive across `.=` statements, or sit inline in the sink's
+    first argument, including double-quoted interpolation.
+    tempnam()/tmpfile() create the file atomically with O_EXCL, a
+    fopen() with the 'x' mode fails when the file exists, and
+    commented-out code is stripped first — all stay silent. A
+    fwrite()/fputs() on a handle opened with fopen() on such a path
+    fires too.
+    """
+    code_lines = _php_mask_comments("\n".join(ctx.lines)).split("\n")
+    tmp_vars = set()
+    pred_vars = set()
+    handle_vars = set()
+    out = []
+    for i, code in enumerate(code_lines, 1):
+        # Assignments on this line first, so a build and its write on
+        # the same line still connect.
+        seen = set()
+        for m in ASSIGN_PATTERNS["php"][0].finditer(code):
+            if m.group(1) in seen or _in_string(code, m.start(), "php"):
+                continue
+            seen.add(m.group(1))
+            name, rhs = m.group(1), m.group(2)
+            # avoid `==`, `!=`, `<=`, `>=` false matches
+            if re.match(r"\$[A-Za-z_]\w*\s*[=!<>]=\s*",
+                        code[m.start():]):
+                continue
+            if m.start() > 0 and code[m.start() - 1] == "$":
+                # $$var = ... writes through a variable variable, not
+                # to $var itself (issue #360).
+                continue
+            fopen_args = _path003_php_fopen_args(rhs)
+            if fopen_args is not None:
+                # A handle, not a path: never a tmp/pred variable.
+                tmp_vars.discard(name)
+                pred_vars.discard(name)
+                path_arg, mode_arg = fopen_args
+                tmp, pred = _path003_php_expr_flags(
+                    path_arg, tmp_vars, pred_vars)
+                if (tmp and pred
+                        and _path003_php_write_mode(mode_arg)):
+                    handle_vars.add(name)
+                else:
+                    handle_vars.discard(name)
+                continue
+            if _PATH003_PHP_SAFE_MAKER.search(rhs):
+                # tempnam()/tmpfile() create the file atomically, so
+                # the name is safe whatever it is built from.
+                tmp_vars.discard(name)
+                pred_vars.discard(name)
+                handle_vars.discard(name)
+                continue
+            handle_vars.discard(name)
+            tmp, pred = _path003_php_expr_flags(rhs, tmp_vars, pred_vars)
+            if tmp:
+                tmp_vars.add(name)
+            else:
+                tmp_vars.discard(name)
+            if pred:
+                pred_vars.add(name)
+            else:
+                pred_vars.discard(name)
+        # `$p .= <predictable>` after `$p = '/tmp/...'`: the pieces of
+        # the name may arrive in separate statements, and `.=` never
+        # clears a flag the variable already has.
+        m = _AUGASSIGN_PATTERNS["php"].search(code)
+        if m and not _in_string(code, m.start(), "php"):
+            name, rhs = m.group(1), m.group(2)
+            tmp, pred = _path003_php_expr_flags(rhs, tmp_vars, pred_vars)
+            if name in tmp_vars or tmp:
+                tmp_vars.add(name)
+            if name in pred_vars or pred:
+                pred_vars.add(name)
+        for pat in _PATH003_PHP_SINK_PATS:
+            matches = list(re.finditer(pat.pattern + r"\s*\(", code))
+            # _iter_call_args yields one argument string per match in
+            # order, including matches inside strings — keep only the
+            # yields of matches that are real code (issue #151).
+            real = [j for j, m in enumerate(matches)
+                    if not _in_string(code, m.start(), "php")]
+            if not real:
+                continue
+            yields = list(_iter_call_args(code_lines, i, pat.pattern))
+            for j in real:
+                if j >= len(yields):
+                    continue
+                first = _first_arg(yields[j]).strip()
+                if not first:
+                    continue
+                sink = re.sub(r"\s*\($", "", matches[j].group(0))
+                name = sink.lstrip("\\")
+                if name in ("fwrite", "fputs"):
+                    if first not in handle_vars:
+                        continue
+                    taint = _taint_note(first, "predictable /tmp/ path",
+                                        sink + "()")
+                    out.append(ctx.hit(
+                        "PATH003", "high",
+                        "Predictable temporary file name "
+                        "(predictable /tmp/ path written in PHP)",
+                        i,
+                        "A sys_get_temp_dir() (or /tmp/) path built from "
+                        "uniqid(), rand(), mt_rand(), time() or "
+                        "getmypid() — or a fixed name — is guessable, so "
+                        "a local attacker can pre-create a symlink at "
+                        "that path and redirect the write through it.",
+                        "Create the file atomically with "
+                        "tempnam(sys_get_temp_dir(), 'up-') or tmpfile(), "
+                        "which open with O_EXCL, or open with "
+                        "fopen($path, 'x').",
+                        taint=taint))
+                    continue
+                if name == "fopen":
+                    parts = _split_top_level_args(yields[j])
+                    mode = parts[1].strip() if len(parts) > 1 else ""
+                    if not _path003_php_write_mode(mode):
+                        continue
+                tmp, pred = _path003_php_expr_flags(
+                    first, tmp_vars, pred_vars)
+                if not (tmp and pred):
+                    continue
+                marker = next(
+                    (m.group(0) for m in
+                     _PATH003_PHP_PREDICTABLE.finditer(first)
+                     if not _in_string(first, m.start(), "php")),
+                    None)
+                if marker is None:
+                    var = next(
+                        (v for v in sorted(tmp_vars & pred_vars)
+                         if _path003_php_var_used(first, v)), None)
+                    taint = _taint_note(var, "predictable /tmp/ path",
+                                        sink + "()")
+                else:
+                    taint = _taint_note(None, marker, sink + "()")
+                out.append(ctx.hit(
+                    "PATH003", "high",
+                    "Predictable temporary file name "
+                    "(predictable /tmp/ path written in PHP)",
+                    i,
+                    "A sys_get_temp_dir() (or /tmp/) path built from "
+                    "uniqid(), rand(), mt_rand(), time() or getmypid() "
+                    "— or a fixed name — is guessable, so a local "
+                    "attacker can pre-create a symlink at that path "
+                    "and redirect the write through it.",
+                    "Create the file atomically with "
+                    "tempnam(sys_get_temp_dir(), 'up-') or tmpfile(), "
+                    "which open with O_EXCL, or open with "
+                    "fopen($path, 'x').",
+                    taint=taint))
+    return out
+
+
 def rule_PATH003(ctx):
     """tempfile.mktemp() returns a predictable name (race/symlink attack).
 
     Python: tempfile.mktemp(). JavaScript (issue #923): a /tmp/ (or
     os.tmpdir()) path built from Math.random()/Date.now()/process.pid
-    and written with fs.
+    and written with fs. PHP (issue #966): a sys_get_temp_dir() (or
+    /tmp/) path built from uniqid()/rand()/mt_rand()/time()/getmypid()
+    — or a fixed name — and written with file_put_contents/fopen/
+    fwrite.
     """
     if ctx.lang == "py":
         imported = _py_imports_module(ctx.lines, "tempfile") or any(
@@ -7442,6 +7783,8 @@ def rule_PATH003(ctx):
         return out
     if ctx.lang == "js":
         return _path003_js(ctx)
+    if ctx.lang == "php":
+        return _path003_php(ctx)
     return []
 
 
@@ -7887,6 +8230,122 @@ def rule_CRY007(ctx):
     return out
 
 
+# --- Post-quantum cryptography (PQC) migration warnings -----------------
+# RSA, elliptic-curve, Diffie-Hellman and DSA are broken by Shor's
+# algorithm on a cryptographically relevant quantum computer, and
+# AES-128 loses half its strength to Grover's algorithm. Data captured
+# today can be decrypted later ("harvest now, decrypt later"), so new
+# code should plan migration to the NIST post-quantum standards:
+# ML-KEM (FIPS 203), ML-DSA (FIPS 204) and SLH-DSA (FIPS 205), ideally
+# in hybrid form (e.g. X25519 + ML-KEM) during the transition.
+
+_CRY008_PATS = {
+    "js": [re.compile(r"generateKeyPair(?:Sync)?\s*\(\s*['\"]rsa['\"]"),
+           re.compile(r"\bRSA-(?:OAEP|PSS)\b|\bRSASSA\b")],
+    "py": [re.compile(r"\brsa\.generate_private_key\s*\("),
+           re.compile(r"\bRSA\.generate\s*\("),
+           re.compile(r"\brsa\.newkeys\s*\("),
+           re.compile(r"\bPKCS1_(?:v1_5|OAEP)\b")],
+    "go": [re.compile(r"\brsa\.(?:GenerateKey|EncryptOAEP|EncryptPKCS1v15|SignPSS|SignPKCS1v15)\b")],
+    "php": [re.compile(r"\bOPENSSL_KEYTYPE_RSA\b")],
+    "cs": [re.compile(r"\bRSA\.Create\s*\("),
+           re.compile(r"\bRSACryptoServiceProvider\b"),
+           re.compile(r"\bRSAEncryptionPadding\b")],
+    "rb": [re.compile(r"OpenSSL::PKey::RSA\b")],
+    "rs": [re.compile(r"\bRsa(?:Private|Public)Key\b"),
+           re.compile(r"\brsa::Pkcs1v15")],
+}
+
+
+def rule_CRY008(ctx):
+    """RSA key generation/encryption/signing (quantum-vulnerable)."""
+    return regex_rule(
+        ctx, "CRY008", "medium",
+        "RSA is quantum-vulnerable (post-quantum migration)", _CRY008_PATS,
+        "Shor's algorithm breaks RSA on a cryptographically relevant "
+        "quantum computer; traffic captured today can be decrypted "
+        "later (harvest now, decrypt later).",
+        "Plan migration to ML-KEM (FIPS 203) for key establishment and "
+        "ML-DSA (FIPS 204) or SLH-DSA (FIPS 205) for signatures, "
+        "preferably hybrid (e.g. X25519 + ML-KEM) during transition.")
+
+
+_CRY009_PATS = {
+    "js": [re.compile(r"generateKeyPair(?:Sync)?\s*\(\s*['\"]ec['\"]"),
+           re.compile(r"\bcreateECDH\s*\("),
+           re.compile(r"['\"]ECDSA['\"]|['\"]ECDH['\"]")],
+    "py": [re.compile(r"\bec\.generate_private_key\s*\("),
+           re.compile(r"\bECDSA\s*\(|\bECDH\s*\("),
+           re.compile(r"\bec\.(?:SECP256R1|SECP384R1|SECP521R1|SECP256K1)\b")],
+    "go": [re.compile(r"\becdsa\.GenerateKey\b|\becdh\.(?:P256|P384|P521|X25519)\b"),
+           re.compile(r"\belliptic\.(?:P224|P256|P384|P521)\b")],
+    "php": [re.compile(r"\bOPENSSL_KEYTYPE_EC\b")],
+    "cs": [re.compile(r"\bECDsa\.Create\s*\("),
+           re.compile(r"\bECDiffieHellman\.Create\s*\(")],
+    "rb": [re.compile(r"OpenSSL::PKey::EC\b")],
+    "rs": [re.compile(r"\becdsa::|\bp256::|\bk256::|\bp384::")],
+}
+
+
+def rule_CRY009(ctx):
+    """Elliptic-curve crypto ECDH/ECDSA (quantum-vulnerable)."""
+    return regex_rule(
+        ctx, "CRY009", "medium",
+        "Elliptic-curve crypto is quantum-vulnerable (post-quantum "
+        "migration)", _CRY009_PATS,
+        "Shor's algorithm breaks ECDH and ECDSA on a cryptographically "
+        "relevant quantum computer; captured traffic can be decrypted "
+        "later (harvest now, decrypt later).",
+        "Plan migration to ML-KEM (FIPS 203) for key establishment and "
+        "ML-DSA (FIPS 204) or SLH-DSA (FIPS 205) for signatures, "
+        "preferably hybrid (e.g. X25519 + ML-KEM) during transition.")
+
+
+_CRY010_PATS = {
+    "js": [re.compile(r"\bcreateDiffieHellman\s*\("),
+           re.compile(r"generateKeyPair(?:Sync)?\s*\(\s*['\"](?:dsa|dh)['\"]")],
+    "py": [re.compile(r"\bdh\.generate_parameters\s*\("),
+           re.compile(r"\bdsa\.generate_private_key\s*\(")],
+    "go": [re.compile(r"\bdsa\.(?:GenerateParameters|GenerateKey)\b")],
+    "php": [re.compile(r"\bOPENSSL_KEYTYPE_(?:DH|DSA)\b")],
+    "cs": [re.compile(r"\bDSA\.Create\s*\("),
+           re.compile(r"\bDSACryptoServiceProvider\b")],
+    "rb": [re.compile(r"OpenSSL::PKey::(?:DH|DSA)\b")],
+    "rs": [re.compile(r"\bdsa::SigningKey\b|\bDiffieHellman\b")],
+}
+
+
+def rule_CRY010(ctx):
+    """Diffie-Hellman / DSA (quantum-vulnerable)."""
+    return regex_rule(
+        ctx, "CRY010", "medium",
+        "Diffie-Hellman/DSA is quantum-vulnerable (post-quantum "
+        "migration)", _CRY010_PATS,
+        "Shor's algorithm breaks finite-field Diffie-Hellman and DSA "
+        "on a cryptographically relevant quantum computer; captured "
+        "traffic can be decrypted later (harvest now, decrypt later).",
+        "Plan migration to ML-KEM (FIPS 203) for key establishment and "
+        "ML-DSA (FIPS 204) or SLH-DSA (FIPS 205) for signatures, "
+        "preferably hybrid (e.g. X25519 + ML-KEM) during transition.")
+
+
+_CRY011_PATS = {
+    lang: [re.compile(r"(?i)\baes[-_ ]?128\b|\bAes128\b")]
+    for lang in ("js", "py", "go", "php", "cs", "rb", "rs")
+}
+
+
+def rule_CRY011(ctx):
+    """AES-128 (Grover halves its strength; prefer AES-256)."""
+    return regex_rule(
+        ctx, "CRY011", "medium",
+        "AES-128 is quantum-weakened (prefer AES-256)", _CRY011_PATS,
+        "Grover's algorithm halves symmetric key strength, so AES-128 "
+        "offers only about 64 bits of post-quantum security.",
+        "Use AES-256-GCM (or ChaCha20-Poly1305 with a 256-bit key) for "
+        "data that must stay confidential in the quantum era.")
+
+
 _CRY003_PATS = {
     "js": [re.compile(r"createCipher\s*\("), re.compile(r"(?i)['\"]des(-ede3?)?['\"]"),  # loophalt: skip=CRY003
            re.compile(r"(?i)['\"]rc4['\"]")],
@@ -7897,6 +8356,9 @@ _CRY003_PATS = {
     "cs": [re.compile(r"\bDES\.Create\s*\("), re.compile(r"\bTripleDES\.Create\s*\("),
            re.compile(r"\bDESCryptoServiceProvider\b"),
            re.compile(r"\bTripleDESCryptoServiceProvider\b")],
+    "rs": [re.compile(r"\bdes::Des\b"), re.compile(r"\bDes::new\s*\("),
+           re.compile(r"\bTdesEde[23]\b"), re.compile(r"\brc4::Rc4\b"),
+           re.compile(r"\bRc4::new\s*\(")],
 }
 
 
@@ -8355,8 +8817,154 @@ def _lib001_dynamic(first, ctx, lineno):
     return taint_var, taint_src
 
 
+
+_LIB001_PHP_SINK = re.compile(r"(?<![\w$>:])dl\s*\(")
+
+
+def _lib001_php(ctx):
+    """PHP dl() with a user-controlled extension path (issue #924).
+
+    dl() loads a shared extension at runtime and runs its initialisers,
+    so dl($_GET['ext']) is arbitrary native code execution — the PHP
+    counterpart of the ctypes shape above. Flags a tainted argument
+    (superglobal, or a variable assigned from one) and a dynamically
+    built one (concatenation or double-quoted interpolation involving a
+    variable), mirroring the Python dynamic-argument test. A literal
+    path (dl('gd.so')), a bare variable of unknown origin with no
+    taint visible in this file, and method/static/variable-function
+    calls ($obj->dl(), Foo::dl(), $dl(...)) stay silent, as do sinks
+    named only in a comment or a string.
+    """
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        code = _strip_line_comment(line, ("//", "#"))
+        matches = list(_LIB001_PHP_SINK.finditer(code))
+        if not matches:
+            continue
+        real_idx = [j for j, m in enumerate(matches)
+                    if not _in_string(code, m.start(), "php")]
+        if not real_idx:
+            continue
+        yields = list(_iter_call_args(ctx.lines, i,
+                                      r"(?<![\w$>:])dl"))
+        for j in real_idx:
+            if j >= len(yields):
+                continue
+            first = _first_arg(yields[j]).strip()
+            if not first or _is_constant_payload(first):
+                continue
+            tainted_here = _php_tainted_asof(ctx.lines, i)
+            taint_var, taint_src = _flow_in(first, tainted_here, "php")
+            dynamic = (
+                # concatenation with a variable: '/usr/lib/' . $name
+                re.search(r"\$[A-Za-z_]\w*\s*\.|\.\s*\$[A-Za-z_]",
+                          first) is not None
+                # double-quoted interpolation: "{$name}.so" / "$name.so"
+                or (first.startswith('"')
+                    and re.search(r"\$[A-Za-z_{]", first) is not None)
+            )
+            if not (dynamic or taint_var or taint_src):
+                continue
+            out.append(ctx.hit(
+                "LIB001", "high",
+                "Native library loaded from a user-controlled path (PHP)",
+                i,
+                "dl() loads a shared extension at runtime and runs its "
+                "initialisers with the process's privileges — a path "
+                "the user controls is arbitrary native code execution, "
+                "the same risk class as an unsafe deserializer.",
+                "Load only extensions from a fixed, allowlisted set: "
+                "resolve the requested name against a hardcoded list "
+                "and reject anything else, or load extensions via "
+                "php.ini instead of dl().",
+                taint=_taint_note(taint_var, taint_src, "dl")))
+    return out
+
+# Node counterparts of the ctypes sinks (issue #970): ffi-napi's
+# ffi.Library(path, {...}), koffi.load(path) and
+# process.dlopen(module, path) load and initialise arbitrary native
+# code from the given path. The path is the first argument except for
+# process.dlopen, where the module object comes first and the path is
+# second. The inline require(...) forms are the same sinks without a
+# named binding.
+_LIB001_JS_SINKS = [
+    ("ffi.Library", r"(?<![\w$.])ffi\s*\.\s*Library", 0),
+    ("ffi.Library",
+     r"require\s*\(\s*['\"]ffi-napi['\"]\s*\)\s*\.\s*Library", 0),
+    ("koffi.load", r"(?<![\w$.])koffi\s*\.\s*load", 0),
+    ("koffi.load",
+     r"require\s*\(\s*['\"]koffi['\"]\s*\)\s*\.\s*load", 0),
+    ("process.dlopen", r"(?<![\w$.])process\s*\.\s*dlopen", 1),
+]
+
+
+def _lib001_js_dynamic(first, ctx, lineno):
+    """(taint_var, taint_src) for a run-time-chosen JS library path,
+    else (None, None), mirroring _lib001_dynamic for Python.
+
+    A bare string literal (or a concatenation of literals) is a fixed
+    path, and a name resolved through an allowlist map
+    (ALLOWED_LIBS[req.query.name]) can only yield a hardcoded value,
+    so both stay silent. Template interpolation, concatenation with a
+    non-literal, a formatted variable and a tainted value all mean
+    the path is chosen at run time (issue #970).
+    """
+    if _fixed_string_expression(first, "js"):
+        return None, None
+    if is_single_string_literal(first) and "${" not in first:
+        return None, None
+    if re.fullmatch(r"[A-Za-z_$][\w$]*\s*\[.*\]", first, re.S):
+        return None, None  # allowlist-resolved name
+    taint_var, taint_src = ctx.flow(first, lineno)
+    dynamic = (
+        "${" in first
+        or re.search(r"""['"`]\s*\+\s*|\+\s*['"`]""", first) is not None
+        or first in ctx.formatted_at(lineno)
+    )
+    if not (dynamic or taint_var or taint_src):
+        return None, None
+    return taint_var, taint_src
+
+
+def _lib001_js(ctx):
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        for name, pat, arg_index in _LIB001_JS_SINKS:
+            if not _gated_search(pat + r"\s*\(", line):
+                continue
+            for args in call_args_all(line, pat, lang="js"):
+                parts = _split_top_level_args(args)
+                if len(parts) <= arg_index:
+                    continue
+                first = parts[arg_index].strip()
+                if not first:
+                    continue
+                taint_var, taint_src = _lib001_js_dynamic(first, ctx, i)
+                if taint_var is None and taint_src is None:
+                    continue
+                out.append(ctx.hit(
+                    "LIB001", "high",
+                    "Native library loaded from a user-controlled path "
+                    "(JavaScript)",
+                    i,
+                    "ffi.Library() / koffi.load() / process.dlopen() "
+                    "load a shared library and run its initialisers "
+                    "with the process's privileges — a path the user "
+                    "controls is arbitrary native code execution, the "
+                    "same risk class as an unsafe deserializer.",
+                    "Load only libraries from a fixed, allowlisted "
+                    "directory: resolve the requested name against a "
+                    "hardcoded list and reject anything else.",
+                    taint=_taint_note(taint_var, taint_src, name)))
+    return out
+
+
 def rule_LIB001(ctx):
-    """Native library loaded from a user-controlled path (Python)."""
+    """Native library loaded from a user-controlled path (Python/PHP/JS)."""
+    if ctx.lang == "php":
+        return _lib001_php(ctx)
+    if ctx.lang == "js":
+        return _lib001_js(ctx)
     out = []
     sinks = list(_LIB001_SINKS)
     # `from ctypes import CDLL` puts the sink in the module namespace,
@@ -11652,6 +12260,77 @@ def _dbg001_cs(ctx, why, fix):
     return out
 
 
+_RS_DBG_CALL = re.compile(
+    r"(?<![\w:.])(?:(?:std|core)::)?dbg\s*!\s*[(\[{]")
+
+
+def _dbg001_rs_test_file(path):
+    """True when a Rust path looks like a test target.
+
+    Cargo compiles every .rs file directly under a tests/ directory as
+    an integration test, and *_test.rs / *_tests.rs are test-name
+    conventions; debug calls there are ordinary development practice.
+    A file nested below tests/ (this repo's fixtures, for instance) is
+    not a Cargo test target, so it still counts as shipped code.
+    """
+    parts = [p.lower() for p in re.split(r"[/\\]", path or "") if p]
+    if not parts:
+        return False
+    if parts[-1].endswith(("_test.rs", "_tests.rs")):
+        return True
+    return len(parts) >= 2 and parts[-2] == "tests"
+
+
+def _rs_blank_test_fns(code):
+    """Masked Rust code with test-only function bodies blanked, so a
+    debugging aid kept in a #[test] / #[cfg(test)] function is not
+    read as shipped code."""
+    out = list(code)
+    for m in re.finditer(
+            r"#\[\s*(?:test|cfg\s*\(\s*test\s*\))\s*\]\s*"
+            r"(?:#\[[^\]]*\]\s*)*"
+            r"(?:pub\s+)?(?:async\s+)?fn\s+\w+\s*\([^)]*\)[^{;]*\{",
+            code):
+        depth, i = 1, m.end()
+        while i < len(code) and depth:
+            depth += {"{": 1, "}": -1}.get(code[i], 0)
+            if code[i] != "\n":
+                out[i] = " "
+            i += 1
+    return "".join(out)
+
+
+def _dbg001_rs(ctx, why, fix):
+    """Rust DBG001 on comment-, literal- and test-only-code-stripped code.
+
+    The std dbg! macro prints the expression, source file and line to
+    stderr, so a call left in shipped code writes runtime values
+    (often user-controlled) into the logs. Comments, strings and char
+    literals are blanked first, and #[cfg(test)] module bodies and
+    #[test] function bodies are blanked too, so a commented-out or
+    quoted call and a debugging aid kept in unit tests stay silent.
+    Debug calls in test targets (tests/foo.rs, *_test.rs, *_tests.rs)
+    are silent as well. A macro named by a longer identifier (my_dbg!)
+    or reached through a dot or another path (x.dbg!, foo::dbg!) is
+    not std's dbg! and stays silent.
+    """
+    if _dbg001_rs_test_file(ctx.path):
+        return []
+    code = _rs_mask_strings_and_comments("\n".join(ctx.lines))
+    code = _rs_blank_test_modules(code)
+    code = _rs_blank_test_fns(code)
+    out = []
+    seen_line = 0
+    for m in _RS_DBG_CALL.finditer(code):
+        line = code.count("\n", 0, m.start()) + 1
+        if line == seen_line:
+            continue        # one finding per line
+        seen_line = line
+        out.append(ctx.hit("DBG001", "medium", "Debug mode enabled",
+                           line, why, fix))
+    return out
+
+
 _DBG001_PATS = {
     "js": [re.compile(r"(?i)\bdebug\s*:\s*true\b")],
     "py": [re.compile(r"\bapp\.run\s*\([^)]*debug\s*=\s*True"),
@@ -11681,6 +12360,12 @@ def rule_DBG001(ctx):
             "Set config.consider_all_requests_local = false in "
             "production (env-gated config) and remove binding.pry / "
             "byebug / debugger calls before shipping.")
+    if ctx.lang == "rs":
+        return _dbg001_rs(
+            ctx, why,
+            "Remove dbg! calls before shipping and log through "
+            "tracing/log at an appropriate level when diagnostics "
+            "are needed.")
     pats = _DBG001_PATS
     return regex_rule(
         ctx, "DBG001", "medium", "Debug mode enabled", pats, why,
@@ -11777,6 +12462,19 @@ def rule_ERR001(ctx):
         "go": [r"(?i)(http\.Error|WriteHeader)[^;\n]*err\.Error\(\)"],
         "php": [r"\b(die|echo|print)\s*\(\s*\$e->getMessage\s*\(\s*\)",
                 r"\becho\s+\$e->getMessage\s*\(\s*\)"],
+        # C# (issue #709): ASP.NET Core handlers commonly return the
+        # exception straight to the caller — `return StatusCode(500,
+        # ex.Message)`, minimal-API `Results.Problem(ex.ToString())` /
+        # `Results.BadRequest(ex.Message)` and `Content(ex.StackTrace)`.
+        # The first two patterns cover any `return` carrying the
+        # exception's Message / StackTrace / ToString(); the last two
+        # cover the same response helpers when the result is assigned
+        # instead of returned. A generic message or server-side-only
+        # logging (Console.Error.WriteLine(ex.Message)) stays silent.
+        "cs": [r"\breturn\b[^;\n]*\b(?:ex|e|error|exception|err)\.(?:InnerException\.)?(?:Message|StackTrace)\b",
+               r"\breturn\b[^;\n]*\b(?:ex|e|error|exception|err)\.ToString\s*\(\s*\)",
+               r"\b(?:Results\.(?:Problem|BadRequest|Json|Content)|Problem|StatusCode|Ok|BadRequest|Json|Content|Response\.Write)\s*\([^;\n]*\b(?:ex|e|error|exception|err)\.(?:InnerException\.)?(?:Message|StackTrace)\b",
+               r"\b(?:Results\.(?:Problem|BadRequest|Json|Content)|Problem|StatusCode|Ok|BadRequest|Json|Content|Response\.Write)\s*\([^;\n]*\b(?:ex|e|error|exception|err)\.ToString\s*\(\s*\)"],
     }
     return regex_rule(
         ctx, "ERR001", "medium", "Exception details leaked to client", pats,
@@ -13472,6 +14170,50 @@ _CSRF002_FIX = ("Restore the default: remove the skip / "
                 "`:null_session` only for API-only controllers that "
                 "never render HTML forms.")
 
+# Django's @csrf_exempt is the same opt-out shape as Rails'
+# skip_before_action (issue #971): CsrfViewMiddleware stops checking the
+# anti-CSRF token for the decorated view. Only a decorator on a view
+# counts — the name in an import, a comment or a string is inert.
+_CSRF002_PY_EXEMPT = re.compile(r"^\s*@csrf_exempt\b")
+_CSRF002_PY_DEF = re.compile(r"^\s*(?:async\s+)?def\s+\w+\s*\(")
+_CSRF002_PY_WHY = ("Django's CsrfViewMiddleware checks an anti-CSRF token "
+                   "on state-changing requests; @csrf_exempt switches that "
+                   "check off for the decorated view, so a malicious page "
+                   "can make a logged-in victim's browser POST to it — a "
+                   "transfer, a settings change, an account-takeover step.")
+_CSRF002_PY_FIX = ("Remove @csrf_exempt and let CsrfViewMiddleware validate "
+                   "the token (or keep csrf_protect on the view). It is "
+                   "only safe on endpoints that authenticate the request "
+                   "some other way — a signature-verified webhook, a token "
+                   "header — never on cookie-authenticated forms.")
+
+
+def _csrf002_py(ctx):
+    """1-based line numbers of Django views decorated with @csrf_exempt.
+
+    The decorator must sit on a view: blank lines, comments and further
+    decorators are skipped, and a `def`/`async def` has to follow. A
+    `@csrf_exempt` written in a comment or a string never matches, and
+    `csrf_protect` / an undecorated view stay silent.
+    """
+    lines = []
+    for i, line in enumerate(ctx.lines):
+        cut = _py_comment_at(line)
+        if not _CSRF002_PY_EXEMPT.match(line if cut is None else line[:cut]):
+            continue
+        for j in range(i + 1, len(ctx.lines)):
+            nxt = ctx.lines[j]
+            cut = _py_comment_at(nxt)
+            if cut is not None:
+                nxt = nxt[:cut]
+            stripped = nxt.strip()
+            if not stripped or stripped.startswith("@"):
+                continue
+            if _CSRF002_PY_DEF.match(nxt):
+                lines.append(i + 1)
+            break
+    return lines
+
 
 def _rb_class_body(lines, lineno):
     """0-based (start, end) slice of the `class` body enclosing a 1-based
@@ -13500,7 +14242,15 @@ def _rb_class_body(lines, lineno):
 
 
 def rule_CSRF002(ctx):
-    """Rails controller with CSRF protection explicitly disabled (Ruby)."""
+    """Rails controller / Django view with CSRF protection explicitly
+    disabled (Ruby: skip_before_action / skip_forgery_protection;
+    Python: @csrf_exempt on a view)."""
+    if ctx.lang == "py":
+        return [ctx.hit(
+            "CSRF002", "medium",
+            "Django CSRF protection disabled (@csrf_exempt)",
+            lineno, _CSRF002_PY_WHY, _CSRF002_PY_FIX)
+            for lineno in _csrf002_py(ctx)]
     if ctx.lang != "rb":
         return []
     out = []
@@ -13694,6 +14444,9 @@ _REDOS_CONTEXT = {
                      r"(?:=~|!~|===?|\bwhen\b|\breturn\b|[=(:,;{]|\.\s*"
                      r"(?:match\??|gsub!?|sub!?|scan|split)\b)\s*\(?\s*/"),
     "rs": re.compile(r"(?:Regex|RegexBuilder)::new\s*\("),
+    "cs": re.compile(r"new\s+Regex\s*\(|"
+                     r"\bRegex\s*\.\s*(?:IsMatch|Match|Matches|Replace|"
+                     r"Split)\s*\("),
 }
 
 
@@ -13717,6 +14470,184 @@ def _string_literals(line):
             start = i + 1
         i += 1
     return lits
+
+
+def _cs_literal_spans(line):
+    """(start, end, interpolated, is_char) spans of C# literals on a line.
+
+    start/end index the text between the delimiters. Regular "..." uses
+    backslash escapes; a verbatim @"..." (also $@"..." / @$"...") escapes
+    a quote by doubling it and treats a backslash as ordinary text, so a
+    regex like `@"\\d+"` is the pattern `\\d+`. `interpolated` is True for
+    `$`-prefixed strings; whether the string actually has a live `{...}`
+    hole is left to the caller, which knows whether holes matter.
+    """
+    spans = []
+    i, n = 0, len(line)
+    while i < n:
+        ch = line[i]
+        if ch == "'":
+            # Char literal: `'"'` must not open a string.
+            j, closed = i + 1, False
+            while j < n:
+                if line[j] == "\\":
+                    j += 2
+                    continue
+                if line[j] == "'":
+                    spans.append((i + 1, j, False, True))
+                    j += 1
+                    closed = True
+                    break
+                j += 1
+            if not closed:
+                break
+            i = j
+            continue
+        interp = verbatim = False
+        if ch == '"':
+            start = i + 1
+        elif ch == "@" and line.startswith('"', i + 1):
+            verbatim, start = True, i + 2
+        elif ch == "$" and line.startswith('"', i + 1):
+            interp, start = True, i + 2
+        elif ch == "$" and line.startswith('@"', i + 1):
+            interp = verbatim = True
+            start = i + 3
+        elif ch == "@" and line.startswith('$"', i + 1):
+            interp = verbatim = True
+            start = i + 3
+        else:
+            i += 1
+            continue
+        j, closed = start, False
+        while j < n:
+            c = line[j]
+            if verbatim:
+                if c == '"':
+                    if j + 1 < n and line[j + 1] == '"':
+                        j += 2
+                        continue
+                    closed = True
+                    break
+                j += 1
+            else:
+                if c == "\\":
+                    j += 2
+                    continue
+                if c == '"':
+                    closed = True
+                    break
+                j += 1
+        if not closed:
+            break  # unterminated literal: nothing more can be read
+        spans.append((start, j, interp, False))
+        i = j + 1
+    return spans
+
+
+def _cs_string_literals(line):
+    """Contents of the C# string literals on a line.
+
+    Understands regular "..." (backslash escapes) and verbatim @"..."
+    ("" is an escaped quote, a backslash is ordinary text). A `$"..."`
+    string is skipped when it carries a live `{...}` interpolation — its
+    text is not a single literal pattern — while `$@"..."` with only
+    escaped braces is read like a verbatim literal.
+    """
+    lits = []
+    for start, end, interp, is_char in _cs_literal_spans(line):
+        if is_char:
+            continue
+        body = line[start:end]
+        if interp and re.search(r"(?<!\{)\{(?!\{)", body):
+            continue
+        lits.append(body)
+    return lits
+
+
+def _cs_blank_strings(line):
+    """C# line with literal text blanked, so a `;` or option name inside
+    a string is not read as code."""
+    chars = list(line)
+    for start, end, _interp, _is_char in _cs_literal_spans(line):
+        for pos in range(start, end):
+            chars[pos] = " "
+    return "".join(chars)
+
+
+_CS_REDOS_NEW_CALL = re.compile(r"new\s+Regex\s*\(")
+_CS_REDOS_STATIC_CALL = re.compile(
+    r"\bRegex\s*\.\s*(?:IsMatch|Match|Matches|Replace|Split)\s*\(")
+
+
+def _cs_call_paren_text(lines, start_idx, call, max_lines=5):
+    """Argument text of the call whose `(` ends `call`, reading at most
+    max_lines physical lines from `start_idx` until the parens balance."""
+    text = "\n".join(lines[start_idx:start_idx + max_lines])
+    spans = _cs_literal_spans(text)
+    si = 0
+    depth = 1
+    start = i = call.end()  # just past '('
+    while i < len(text):
+        while si < len(spans) and spans[si][1] <= i:
+            si += 1
+        if si < len(spans) and spans[si][0] <= i < spans[si][1]:
+            i = spans[si][1]
+            continue
+        ch = text[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start:i]
+        i += 1
+    return text[start:]  # unterminated; return what we have
+
+
+def _cs_regex_calls(line):
+    """(match, pattern_arg_index) for the C# Regex calls starting on line.
+
+    A call shape quoted inside a string literal is text, not code.
+    """
+    calls = [(m, 0) for m in _CS_REDOS_NEW_CALL.finditer(line)
+             if not _in_string(line, m.start(), "cs")]
+    calls.extend((m, 1) for m in _CS_REDOS_STATIC_CALL.finditer(line)
+                 if not _in_string(line, m.start(), "cs"))
+    calls.sort(key=lambda item: item[0].start())
+    return calls
+
+
+def _cs_call_candidates(calls, lines, start_idx):
+    """Literal pattern arguments of the Regex calls in `calls`."""
+    cands = []
+    for call, arg_index in calls:
+        args = _cs_call_paren_text(lines, start_idx, call)
+        parts = _split_top_level_args(args)
+        if len(parts) > arg_index:
+            cands.extend(_cs_string_literals(parts[arg_index]))
+    return cands
+
+
+def _cs_nonbacktracking_statement(lines, start_idx, call_start=0,
+                                  max_lines=5):
+    """True when the statement the call starts in uses
+    RegexOptions.NonBacktracking before its terminating ';'.
+
+    The statement may span several physical lines; string text is
+    blanked first so a pattern cannot fake the option name.
+    """
+    text = []
+    for idx in range(start_idx, min(start_idx + max_lines, len(lines))):
+        code = _cs_blank_strings(_code_line(lines[idx], "cs"))
+        if idx == start_idx:
+            code = code[call_start:]
+        semi = code.find(";")
+        if semi != -1:
+            text.append(code[:semi])
+            break
+        text.append(code)
+    return re.search(r"\bNonBacktracking\b", "\n".join(text)) is not None
 
 
 def _nested_quantifier(rx):
@@ -13846,14 +14777,27 @@ def rule_REDOS001(ctx):
     for i, line in enumerate(ctx.lines, 1):
         if ctx.lang == "rb":
             line = _rb_code_line(line)
+        elif ctx.lang == "cs":
+            line = _code_line(line, "cs")
         if not pat.search(line):
             continue
-        candidates = _string_literals(line)
-        m = re.search(r"=+\s*/(.+?)/[gimsuy]*", line)
-        if m:
-            candidates.append(m.group(1))
-        if ctx.lang == "rb":
-            candidates.extend(_rb_regex_candidates(line))
+        if ctx.lang == "cs":
+            calls = _cs_regex_calls(line)
+            if not calls:
+                continue
+            # RegexOptions.NonBacktracking disables backtracking
+            # entirely, so the nested-quantifier shape is inert.
+            if _cs_nonbacktracking_statement(
+                    ctx.lines, i - 1, calls[0][0].start()):
+                continue
+            candidates = _cs_call_candidates(calls, ctx.lines, i - 1)
+        else:
+            candidates = _string_literals(line)
+            m = re.search(r"=+\s*/(.+?)/[gimsuy]*", line)
+            if m:
+                candidates.append(m.group(1))
+            if ctx.lang == "rb":
+                candidates.extend(_rb_regex_candidates(line))
         if any(_nested_quantifier(c) for c in candidates):
             out.append(ctx.hit(
                 "REDOS001", "medium",
@@ -14614,6 +15558,13 @@ _LOG_SINKS = {
         r"\.(LogTrace|LogDebug|LogInformation|LogWarning|LogError"
         r"|LogCritical)\s*\(|"
         r"\bLog\.(Verbose|Debug|Information|Warning|Error|Fatal)\s*\("),
+    # Rust (issue #838): log / tracing level macros plus the std
+    # print macros. The `!` is part of the macro name; bare `info!`
+    # etc. are not matched — a bare macro name is too generic
+    # outside log/tracing.
+    "rs": re.compile(
+        r"\b(?:log|tracing)::(trace|debug|info|warn|error)\s*!|"
+        r"\b(?:println|eprintln|print|eprint)\s*!"),
 }
 _LOG_SENSITIVE = re.compile(
     r"(?i)(?<![\w])(password|passwd|pwd|token|secret|api[_-]?key|"
@@ -16810,7 +17761,9 @@ _COOKIE_FIX = ("Set HttpOnly, Secure and SameSite on session cookies: "
                "['httponly' => true, 'secure' => true, "
                "'samesite' => 'Lax']) / Rails cookies[...] = "
                "{ value:, httponly: true, secure: true, "
-               "same_site: :lax }.")
+               "same_site: :lax } / http.SetCookie(w, &http.Cookie{"
+               "..., HttpOnly: true, Secure: true, "
+               "SameSite: http.SameSiteLaxMode}).")
 _COOKIE_SAMESITE_WHY = ("Without a SameSite flag the cookie is sent on "
                         "cross-site requests, so a CSRF attack can ride "
                         "the victim's session; SameSite=None additionally "
@@ -16822,6 +17775,157 @@ def rule_COOKIE001(ctx):
     """Cookies set without HttpOnly / Secure / SameSite (explicit off,
     or not mentioned)."""
     out = []
+    if ctx.lang == "go":
+        # Go (issue #77): an http.Cookie literal with no HttpOnly
+        # field, or HttpOnly: false, is readable from JavaScript.
+        # The literal is collected across lines until its braces
+        # balance (capped at 15 lines), so HttpOnly on a following
+        # line of a multi-line literal stays silent. A literal
+        # inside http.SetCookie(...) is judged once, at the literal;
+        # SetCookie itself is not a second trigger. Only HttpOnly is
+        # judged here — a missing Secure/SameSite does not fire for
+        # Go, so HttpOnly: true is clean. A .HttpOnly = false
+        # assignment fires on its own line; when the literal is bound
+        # to a variable, an assignment to that variable before it is
+        # sent with SetCookie decides instead of the literal, so
+        # `c := &http.Cookie{...}; c.HttpOnly = true` stays silent
+        # and the pair is never reported twice.
+        blanked = _go_blank_multiline("\n".join(ctx.lines))
+        go_code = [_strip_strings(_code_line(line, "go"))
+                   for line in blanked.split("\n")]
+        alias = "http"
+        am = _TMO_IMPORT_ALIAS.search(blanked)
+        if am:
+            alias = am.group(1)
+        quals = sorted({"http", alias})
+        lit_pat = re.compile(
+            r"&?\s*\b(?:" + "|".join(re.escape(q) for q in quals) +
+            r")\s*\.\s*Cookie\s*\{")
+        if re.search(r'(?m)^\s*(?:import\s+)?\.\s*"net/http"', blanked):
+            lit_pat = re.compile(
+                lit_pat.pattern + r"|(?<![\w.])Cookie\s*\{")
+        assign_pat = re.compile(
+            r"\b(\w+)\s*\.\s*HttpOnly\s*=(?!=)\s*([^\s;,}]+)")
+        setcookie_pat = re.compile(
+            r"\b(?:" + "|".join(re.escape(q) for q in quals) +
+            r")\s*\.\s*SetCookie\s*\(")
+        assignments = []  # (line, var, value, col)
+        for j, code in enumerate(go_code, 1):
+            for m in assign_pat.finditer(code):
+                assignments.append((j, m.group(1), m.group(2), m.start()))
+        consumed = set()  # assignment indexes judged via their literal
+        for i, code in enumerate(go_code, 1):
+            for m in lit_pat.finditer(code):
+                # Collect the literal body from its opening brace
+                # until the braces balance, at most 15 lines.
+                depth = 0
+                parts = []
+                closed = False
+                for j in range(i - 1, min(len(go_code), i + 14)):
+                    seg = go_code[j][m.end() - 1:] if j == i - 1 \
+                        else go_code[j]
+                    for ch in seg:
+                        parts.append(ch)
+                        if ch == "{":
+                            depth += 1
+                        elif ch == "}":
+                            depth -= 1
+                            if depth == 0:
+                                closed = True
+                                break
+                    if closed:
+                        break
+                    parts.append("\n")
+                inner = "".join(parts)
+                if closed:
+                    inner = inner[1:-1]
+                else:
+                    inner = inner[1:]
+                top = _tmo_top_level(inner)
+                # Variable this literal is bound to, if any:
+                # `c := &http.Cookie{...}` / `var c = http.Cookie{...}`.
+                vm = re.search(r"(\w+)\s*(?::=|=)\s*&?\s*$",
+                               code[:m.start()])
+                var = vm.group(1) if vm else None
+                if var:
+                    # Assignments to the variable before it is sent
+                    # (the first SetCookie naming it) override the
+                    # literal's own field; the last one decides.
+                    send_line = None
+                    for k in range(i, len(go_code)):
+                        if setcookie_pat.search(go_code[k]) and \
+                                re.search(r"\b" + re.escape(var) + r"\b",
+                                          go_code[k]):
+                            send_line = k + 1
+                            break
+                    later = [(n, a) for n, a in enumerate(assignments)
+                             if a[1] == var and
+                             (a[0], a[3]) > (i, m.end()) and
+                             (send_line is None or a[0] < send_line)]
+                    if later:
+                        last = later[-1][1]
+                        consumed.update(n for n, _a in later)
+                        if last[2] == "false":
+                            out.append(ctx.hit(
+                                "COOKIE001", "medium",
+                                "Cookie HttpOnly explicitly off",
+                                last[0], _COOKIE_WHY, _COOKIE_FIX,
+                                cwe="CWE-1004"))
+                        continue
+                if re.search(r"\bHttpOnly\s*:\s*false\b", top):
+                    out.append(ctx.hit(
+                        "COOKIE001", "medium",
+                        "Cookie HttpOnly explicitly off", i,
+                        _COOKIE_WHY, _COOKIE_FIX, cwe="CWE-1004"))
+                elif not re.search(r"\bHttpOnly\s*:", top):
+                    out.append(ctx.hit(
+                        "COOKIE001", "medium",
+                        "Cookie set without HttpOnly flag", i,
+                        _COOKIE_WHY + " (Heuristic: flags configured "
+                        "elsewhere are not seen by this check.)",
+                        _COOKIE_FIX, cwe="CWE-1004"))
+        # A zero-value declaration (var c http.Cookie) has no literal
+        # to judge: it fires at the declaration only when the file
+        # actually sends it with SetCookie and no assignment before
+        # the send turns HttpOnly on. A .HttpOnly = false before the
+        # send is left to the assignment loop below.
+        var_decl_pat = re.compile(
+            r"\bvar\s+(\w+)\s+\*?\s*(?:" +
+            "|".join(re.escape(q) for q in quals) +
+            r")\s*\.\s*Cookie\b(?!\s*=)")
+        for i, code in enumerate(go_code, 1):
+            vm = var_decl_pat.search(code)
+            if not vm:
+                continue
+            var = vm.group(1)
+            send_line = None
+            for k in range(i, len(go_code)):
+                if setcookie_pat.search(go_code[k]) and \
+                        re.search(r"\b" + re.escape(var) + r"\b",
+                                  go_code[k]):
+                    send_line = k + 1
+                    break
+            if send_line is None:
+                continue
+            later = [a for a in assignments
+                     if a[1] == var and a[0] > i and a[0] < send_line]
+            if later and later[-1][2] == "false":
+                continue  # assignment loop reports the explicit off
+            if not later:
+                out.append(ctx.hit(
+                    "COOKIE001", "medium",
+                    "Cookie set without HttpOnly flag", i,
+                    _COOKIE_WHY + " (Heuristic: flags configured "
+                    "elsewhere are not seen by this check.)",
+                    _COOKIE_FIX, cwe="CWE-1004"))
+        for n, (line_no, _var, value, _col) in enumerate(assignments):
+            if value == "false" and n not in consumed:
+                out.append(ctx.hit(
+                    "COOKIE001", "medium",
+                    "Cookie HttpOnly explicitly off", line_no,
+                    _COOKIE_WHY, _COOKIE_FIX, cwe="CWE-1004"))
+        out.sort(key=lambda f: f.line)
+        return out
     if ctx.lang == "rs":
         rs_code = [_code_line(l, "rs") for l in ctx.lines]
         for i, code in enumerate(rs_code, 1):
@@ -19314,6 +20418,13 @@ _SEC007_SINKS = {
            r"HTTParty\.(get|post|put|delete|patch|head)",
            r"RestClient\.(get|post|put|delete|patch)",
            r"Faraday\.(get|post|put|delete|patch)"],
+    # C# HttpClient methods take the URL as the first argument, except
+    # SendAsync (its argument is an HttpRequestMessage — the variable
+    # resolution in _sec007_url_expr reads the URL off the message
+    # construction) and `new HttpRequestMessage(...)` itself, whose URL
+    # is the second argument (handled in rule_SEC007).
+    "cs": [r"\.(GetAsync|PostAsync|SendAsync|GetStringAsync)\s*\(",
+           r"new\s+HttpRequestMessage\s*\("],
 }
 
 
@@ -19390,8 +20501,15 @@ def rule_SEC007(ctx):
             parts = _split_top_level_args(args)
             if not parts:
                 continue
+            url_arg = parts[0]
+            if "HttpRequestMessage" in m.group(0):
+                # `new HttpRequestMessage(method, url)`: the URL is the
+                # second argument, not the first (issue #779).
+                if len(parts) < 2:
+                    continue
+                url_arg = parts[1]
             url_expr = _sec007_url_expr(
-                code_lines, i, prefix, parts[0])
+                code_lines, i, prefix, url_arg)
             if url_expr is None:
                 continue
             pm = _SEC007_PARAM.search(url_expr)
@@ -21356,6 +22474,54 @@ def rule_TF004(ctx):
     return out
 
 
+def rule_TF012(ctx):
+    """EC2 instance explicitly requesting a public IP address."""
+    out = []
+    pat = re.compile(r"\bassociate_public_ip_address\s*=\s*true\b")
+    for i, line in _iac_lines(ctx):
+        # Drop string literals and trailing comments first, so a quoted
+        # or commented-out assignment cannot fire the rule.
+        code = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
+        code = re.sub(r"'(?:\\.|[^'\\])*'", "''", code)
+        code = re.split(r"#|//", code, 1)[0]
+        if pat.search(code):
+            out.append(ctx.hit(
+                "TF012", "medium",
+                "EC2 instance requests a public IP address", i,
+                "associate_public_ip_address = true gives the instance "
+                "an internet-routable address, so any permissive security "
+                "group rule (or a later one) makes it directly reachable "
+                "for scanning and exploitation. Workloads that only need "
+                "outbound access belong in a private subnet behind NAT.",
+                "Confirm the instance really must be internet-facing. "
+                "Prefer a load balancer in front of private instances "
+                "and set associate_public_ip_address = false."))
+    return out
+
+
+def rule_TF011(ctx):
+    """S3 public access block guardrail disabled."""
+    out = []
+    flags = (r"block_public_acls|block_public_policy|"
+             r"ignore_public_acls|restrict_public_buckets")
+    for i, line in _iac_lines(ctx):
+        m = re.search(r"^\s*(" + flags + r")\s*=\s*false\b", line)
+        if m:
+            out.append(ctx.hit(
+                "TF011", "high",
+                f"S3 public access block disabled ({m.group(1)} = false)",
+                i,
+                "An aws_s3_bucket_public_access_block flag set to false "
+                "turns off the guardrail that blocks public ACLs or "
+                "policies on the bucket, re-opening the path to public "
+                "exposure that other controls (like a public ACL) rely "
+                "on being blocked.",
+                "Set block_public_acls, block_public_policy, "
+                "ignore_public_acls and restrict_public_buckets to true "
+                "so public access stays blocked at the bucket level."))
+    return out
+
+
 def _yaml_scalar_text(text, quote=None):
     """Strip an inline comment without treating quoted # text as a comment."""
     pos = 0
@@ -21453,6 +22619,23 @@ def rule_KUB007(ctx):
                 "KUB007", "high", "Kubernetes seccomp profile is Unconfined", number,
                 "Disabling seccomp removes the syscall filter protecting the host kernel from a compromised container.",
                 "Use seccompProfile type RuntimeDefault, or a restricted Localhost profile."))
+    return out
+
+
+def rule_KUB006(ctx):
+    """Kubernetes container adds broad capabilities."""
+    out = []
+    for number, path, value in _yaml_block_values(ctx):
+        if path[-2:] != ("capabilities", "add"):
+            continue
+        values = value[1:-1].split(",") if value.startswith("[") and value.endswith("]") else [value]
+        unsafe = any(v.strip().strip("\"'") in {"SYS_ADMIN", "NET_ADMIN", "ALL"}
+                     for v in values)
+        if unsafe:
+            out.append(ctx.hit(
+                "KUB006", "high", "Kubernetes container adds broad capabilities", number,
+                "SYS_ADMIN, NET_ADMIN and ALL grant broad powers that weaken the container boundary and increase the impact of a compromise.",
+                "Drop ALL capabilities and add only the narrow capabilities the workload needs, such as NET_BIND_SERVICE."))
     return out
 
 
@@ -21809,7 +22992,7 @@ RULES = [
     ("CMD008", ("rb",), rule_CMD008),
     ("PATH001", ("js", "py", "go", "php", "rb", "rs"), rule_PATH001),
     ("PATH002", ("js", "py", "go", "php", "rs", "cs"), rule_PATH002),
-    ("PATH003", ("py", "js"), rule_PATH003),
+    ("PATH003", ("py", "js", "php"), rule_PATH003),
     ("RAND001", ("js",), rule_RAND001),
     ("RAND002", ("py",), rule_RAND002),
     ("RAND003", ("go",), rule_RAND003),
@@ -21817,7 +23000,11 @@ RULES = [
     ("CRY002", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY002),
     ("CRY006", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY006),
     ("CRY007", ("js", "py", "cs", "php", "go", "rb", "rs"), rule_CRY007),
-    ("CRY003", ("js", "py", "go", "php", "cs"), rule_CRY003),
+    ("CRY008", ("js", "py", "go", "php", "cs", "rb", "rs"), rule_CRY008),
+    ("CRY009", ("js", "py", "go", "php", "cs", "rb", "rs"), rule_CRY009),
+    ("CRY010", ("js", "py", "go", "php", "cs", "rb", "rs"), rule_CRY010),
+    ("CRY011", ("js", "py", "go", "php", "cs", "rb", "rs"), rule_CRY011),
+    ("CRY003", ("js", "py", "go", "php", "cs", "rs"), rule_CRY003),
     ("CRY004", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY004),
     ("EVAL001", ("js", "py", "go", "php"), rule_EVAL001),
     ("EVAL002", ("js",), rule_EVAL002),
@@ -21827,15 +23014,15 @@ RULES = [
     ("EVAL006", ("py",), rule_EVAL006),
     ("EVAL007", ("rb",), rule_EVAL007),
     ("EVAL008", ("js",), rule_EVAL008),
-    ("LIB001", ("py",), rule_LIB001),
+    ("LIB001", ("py", "php", "js"), rule_LIB001),
     ("EVAL009", ("php",), rule_EVAL009),
     ("SSRF001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_SSRF001),
     ("AUTH001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_AUTH001),
     ("CORS001", ("js", "py", "go", "php", "rs"), rule_CORS001),
     ("JWT001", ("js", "py", "php", "go", "rs", "cs"), rule_JWT001),
     ("TLS001", ("js", "py", "php", "rb", "rs"), rule_TLS001),
-    ("DBG001", ("js", "py", "go", "php", "rb", "cs"), rule_DBG001),
-    ("ERR001", ("js", "py", "go", "php", "rb"), rule_ERR001),
+    ("DBG001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_DBG001),
+    ("ERR001", ("js", "py", "go", "php", "rb", "cs"), rule_ERR001),
     ("PROTO001", ("js",), rule_PROTO001),
     ("DESER001", ("js", "py", "php", "cs"), rule_DESER001),
     ("NOSQL001", ("js", "py", "php", "go", "cs", "rs"), rule_NOSQL001),
@@ -21843,20 +23030,20 @@ RULES = [
     ("REDIR001", ("js", "py", "go", "php", "rb", "cs"), rule_REDIR001),
     ("ZIP001", ("js", "py", "php", "go", "rb", "cs"), rule_ZIP001),
     ("CSRF001", ("js", "py", "go", "php", "rs"), rule_CSRF001),
-    ("CSRF002", ("rb",), rule_CSRF002),
+    ("CSRF002", ("rb", "py"), rule_CSRF002),
     ("UPL001", ("js", "py", "php", "go", "rb", "cs"), rule_UPL001),
-    ("REDOS001", ("js", "py", "go", "php", "rb", "rs"), rule_REDOS001),
+    ("REDOS001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_REDOS001),
     ("REDOS002", ("js", "py", "go", "php", "rb"), rule_REDOS002),
     ("JWT002", ("js", "py", "php", "go", "rb", "rs", "cs"), rule_JWT002),
     ("TLS002", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_TLS002),
     ("CRY005", ("js", "py", "php", "go", "cs", "rs"), rule_CRY005),
-    ("LOG001", ("js", "py", "go", "php", "rb", "cs"), rule_LOG001),
+    ("LOG001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_LOG001),
     ("LOG002", ("js", "py", "go", "php", "rb", "cs"), rule_LOG002),
     ("LDAP001", ("js", "py", "php", "rb", "cs", "rs"), rule_LDAP001),
     ("HDR001", ("js", "py", "go", "php", "cs", "rs"), rule_HDR001),
     ("HDR002", ("js", "py", "go", "php", "rb"), rule_HDR002),
     ("SSTI001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_SSTI001),
-    ("COOKIE001", ("js", "py", "php", "rb", "rs"), rule_COOKIE001),
+    ("COOKIE001", ("js", "py", "php", "rb", "rs", "go"), rule_COOKIE001),
     ("RAND004", ("php",), rule_RAND004),
     ("RAND005", ("rb",), rule_RAND005),
     ("TLS003", ("js", "py", "php", "rb", "rs"), rule_TLS003),
@@ -21877,7 +23064,7 @@ RULES = [
     ("DISP001", ("rb", "php", "py", "go", "cs"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
-    ("SEC007", ("py", "js", "rb"), rule_SEC007),
+    ("SEC007", ("py", "js", "rb", "cs"), rule_SEC007),
     ("PERM001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_SSH001),
@@ -21904,11 +23091,14 @@ RULES = [
     ("TF002", ("tf",), rule_TF002),
     ("TF003", ("tf",), rule_TF003),
     ("TF004", ("tf",), rule_TF004),
+    ("TF012", ("tf",), rule_TF012),
+    ("TF011", ("tf",), rule_TF011),
     ("KUB001", ("yaml",), rule_KUB001),
     ("KUB002", ("yaml",), rule_KUB002),
     ("KUB003", ("yaml",), rule_KUB003),
     ("KUB004", ("yaml",), rule_KUB004),
     ("KUB007", ("yaml",), rule_KUB007),
+    ("KUB006", ("yaml",), rule_KUB006),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
     ("SES001", ("php", "py"), rule_SES001),
 
@@ -21961,8 +23151,8 @@ RULE_CWE = {
     # wildcard IAM (CWE-284), privileged containers (CWE-250),
     # unpinned images (CWE-829).
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
-    "TF004": "CWE-284", "KUB001": "CWE-250", "KUB002": "CWE-250",
-    "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693",
+    "TF004": "CWE-284", "TF012": "CWE-200", "TF011": "CWE-284", "KUB001": "CWE-250", "KUB002": "CWE-250",
+    "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",
     "SQLI004": "CWE-89", "SQLI005": "CWE-89", "SQLI006": "CWE-89", "SQLI007": "CWE-89",
@@ -21985,6 +23175,7 @@ RULE_CWE = {
     # Weak / broken crypto (CWE-327); hardcoded IV (CWE-329);
     # password hashing (CWE-916).
     "CRY001": "CWE-916", "CRY002": "CWE-916", "CRY006": "CWE-916", "CRY007": "CWE-916", "CRY003": "CWE-327",
+    "CRY008": "CWE-327", "CRY009": "CWE-327", "CRY010": "CWE-327", "CRY011": "CWE-327",
     "CRY004": "CWE-329", "CRY005": "CWE-327",
     # Code / eval injection (CWE-95); PHP external variable
     # modification (CWE-473); template injection (CWE-1336).
@@ -22380,6 +23571,7 @@ _ALL_RULE_META = None
 # a static catalogue title here; per-finding titles are untouched.
 CATALOGUE_TEXT = {
     "CMD004": {"title": "Command injection via a PHP shell function"},
+    "TF011": {"title": "Terraform: S3 public access block guardrail disabled"},
     "CMD006": {"title": "Shell invocation via a C# process API"},
     "CRY007": {"title": "Weak bcrypt/argon2 cost factor"},
     "EVAL007": {"title": "Ruby require()/require_relative()/load() with a user-controlled path"},
