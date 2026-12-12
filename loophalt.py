@@ -452,6 +452,10 @@ CACHE_VERSION = 205
 # Version 206 was assigned for this PR by the maintainer (205 was
 # taken by TF012 in #1024, merged ahead of this one).
 CACHE_VERSION = 206
+# v207: new rule KUB008 flags Kubernetes hostPath volumes (issue
+# #1017), so previously silent hostPath mounts are now reported
+# and caches need rescanning.
+CACHE_VERSION = 207
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -22199,6 +22203,8 @@ def _yaml_block_values(ctx):
 
     This is a narrow line scanner, not a YAML loader. Flow lists remain
     scalar text for the calling rule to inspect; aliases are not resolved.
+    Keys may contain dots (ConfigMap data keys such as example.yaml),
+    so a text block under such a key is still excluded.
     """
     parents = []
     text_indent = None
@@ -22222,7 +22228,7 @@ def _yaml_block_values(ctx):
                 yield flow[0], flow[1], " ".join(flow[2])
                 flow = None
             continue
-        match = re.match(r"\s*(?:-\s+)?(?P<key>[\w-]+):\s*(?P<value>.*)$", line)
+        match = re.match(r"\s*(?:-\s+)?(?P<key>[\w.-]+):\s*(?P<value>.*)$", line)
         item = re.match(r"\s*-\s+(.+)$", line) if match is None else None
         # YAML permits a sequence at the same indentation as its key.
         while parents and (indent < parents[-1][0] or
@@ -22283,6 +22289,35 @@ def rule_KUB006(ctx):
                 "KUB006", "high", "Kubernetes container adds broad capabilities", number,
                 "SYS_ADMIN, NET_ADMIN and ALL grant broad powers that weaken the container boundary and increase the impact of a compromise.",
                 "Drop ALL capabilities and add only the narrow capabilities the workload needs, such as NET_BIND_SERVICE."))
+    return out
+
+
+def rule_KUB008(ctx):
+    """Kubernetes hostPath volume mounts a node directory."""
+    out = []
+    for number, path, value in _yaml_block_values(ctx):
+        # Block form: hostPath: / path: <dir>. Flow form:
+        # hostPath: {path: <dir>}. Going through _yaml_block_values
+        # keeps hostPath text inside a ConfigMap data: block, a
+        # comment or a quoted string silent.
+        block = path[-2:] == ("hostPath", "path")
+        flow = (path[-1:] == ("hostPath",)
+                and value.lstrip().startswith("{")
+                and "path" in value)
+        if not (block or flow):
+            continue
+        out.append(ctx.hit(
+            "KUB008", "high",
+            "Kubernetes hostPath volume mounts the node filesystem",
+            number,
+            "A hostPath volume gives the container access to a "
+            "directory on the node itself -- a compromised "
+            "container can read kubelet credentials or write to "
+            "the node filesystem, a short path to node takeover.",
+            "Use a PersistentVolumeClaim, emptyDir or projected "
+            "volume instead of hostPath; if node access is "
+            "unavoidable, mount the narrowest directory possible "
+            "and set readOnly: true."))
     return out
 
 
@@ -22746,6 +22781,7 @@ RULES = [
     ("KUB004", ("yaml",), rule_KUB004),
     ("KUB007", ("yaml",), rule_KUB007),
     ("KUB006", ("yaml",), rule_KUB006),
+    ("KUB008", ("yaml",), rule_KUB008),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
     ("SES001", ("php", "py"), rule_SES001),
 
@@ -22800,6 +22836,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF012": "CWE-200", "TF011": "CWE-284", "KUB001": "CWE-250", "KUB002": "CWE-250",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
+    "KUB008": "CWE-200",
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",
     "SQLI004": "CWE-89", "SQLI005": "CWE-89", "SQLI006": "CWE-89", "SQLI007": "CWE-89",

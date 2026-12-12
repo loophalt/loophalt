@@ -31,3 +31,9 @@ securityContext:
     type: Unconfined
   capabilities:
     add: ["SYS_ADMIN"]
+
+# KUB008 (issue #1017): hostPath volume mounts the node root
+volumes:
+  - name: host
+    hostPath:
+      path: /
