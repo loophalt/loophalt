@@ -425,6 +425,10 @@ CACHE_VERSION = 181
 # silent quantum-vulnerable crypto, so caches need rescanning.
 # Versions 182-185 are reserved for in-flight contributor PRs.
 CACHE_VERSION = 186
+# v165: DOS001 now checks PHP files (issue #918), so previously silent
+# file_get_contents('php://input') reads with no CONTENT_LENGTH bound
+# check are now reported and caches need rescanning.
+CACHE_VERSION = 165
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -20146,6 +20150,8 @@ def rule_TIMEOUT001(ctx):
 
 # DOS001 — unbounded request-body read: Go (issue #368), Python (#916),
 # C# (issue #920), JavaScript (#917).
+# DOS001 — unbounded request-body read in Go (issue #368) and PHP
+# (issue #918).
 #
 # Go receiver shapes mirror the Go taint-source table above
 # (io.ReadAll(r.Body) is already a source); the guard spellings are
@@ -20471,13 +20477,15 @@ def _dos001_javascript(ctx):
 
 
 def rule_DOS001(ctx):
-    """Unbounded request-body read: Go, Flask, C# and JS bodies."""
+    """Unbounded request-body read: Go, Flask, C#, JS and PHP bodies."""
     if ctx.lang == "cs":
         return _dos001_csharp(ctx)
     if ctx.lang == "py":
         return _dos001_python(ctx)
     if ctx.lang == "js":
         return _dos001_javascript(ctx)
+    if ctx.lang == "php":
+        return _rule_DOS001_php(ctx)
     out = []
     if ctx.lang != "go":
         return out
@@ -20515,6 +20523,147 @@ def rule_DOS001(ctx):
             "DOS001", "medium",
             "unbounded request-body read (io.ReadAll on r.Body)", i,
             why, fix))
+    return out
+
+
+# DOS001 (PHP, issue #918) — file_get_contents('php://input') slurps the
+# whole raw body into memory, and php://input bypasses the post_max_size
+# expectations developers rely on for $_POST. The safe idiom is a bound
+# check on $_SERVER['CONTENT_LENGTH'] that rejects oversized bodies
+# before the read; a comparison anywhere before the sink (directly, or
+# through a variable assigned from CONTENT_LENGTH) counts as that check.
+# fread()/stream_get_contents() on a php://input handle are the same
+# read; an explicit bounded length argument stays silent.
+_DOS001_PHP_INPUT = re.compile(r"""^\s*(['"])php://input\1\s*$""")
+_DOS001_PHP_CONTENT_LENGTH = re.compile(
+    r"\$_SERVER\s*\[\s*(?:'(?:HTTP_)?CONTENT_LENGTH'"
+    r'|"(?:HTTP_)?CONTENT_LENGTH")\s*\]')
+_DOS001_PHP_CMP = r"(?:>=|<=|(?<![<>=!])>(?!=)|(?<![<>=!])<(?!=))"
+_DOS001_PHP_GUARD = re.compile(
+    _DOS001_PHP_CONTENT_LENGTH.pattern + r"[^;\n]{0,80}?" + _DOS001_PHP_CMP
+    + r"|" + _DOS001_PHP_CMP + r"[^;\n]{0,80}?"
+    + _DOS001_PHP_CONTENT_LENGTH.pattern)
+_DOS001_PHP_SINKS = (
+    ("file_get_contents", re.compile(r"(?<![\w$>:])file_get_contents\s*\(")),
+    ("fread", re.compile(r"(?<![\w$>:])fread\s*\(")),
+    ("stream_get_contents",
+     re.compile(r"(?<![\w$>:])stream_get_contents\s*\(")),
+)
+_DOS001_PHP_FOPEN_INPUT = re.compile(
+    r"(?<![\w$>:])fopen\s*\(\s*(?:'php://input'|\"php://input\")")
+
+
+def _dos001_php_guard_lines(lines):
+    """Line numbers (1-based) holding a CONTENT_LENGTH bound check.
+
+    A direct comparison of $_SERVER['CONTENT_LENGTH'] counts, as does a
+    comparison of a variable assigned from it earlier in the file
+    ($len = (int)($_SERVER['CONTENT_LENGTH'] ?? 0); if ($len > MAX) ...).
+    Commented-out checks do not count.
+    """
+    guard_lines = set()
+    length_vars = set()
+    for i, line in enumerate(lines, 1):
+        code = _strip_line_comment(line, ("//", "#"))
+        if _gated_search(_DOS001_PHP_GUARD, code):
+            guard_lines.add(i)
+            continue
+        assign = re.search(r"(\$[A-Za-z_]\w*)\s*=(?!=)[^;]*"
+                           + _DOS001_PHP_CONTENT_LENGTH.pattern, code)
+        if assign:
+            length_vars.add(assign.group(1))
+            continue
+        for var in length_vars:
+            if re.search(re.escape(var) + r"\b[^;\n]{0,40}?"
+                         + _DOS001_PHP_CMP
+                         + r"|" + _DOS001_PHP_CMP + r"[^;\n]{0,40}?"
+                         + re.escape(var) + r"\b", code):
+                guard_lines.add(i)
+                break
+    return guard_lines
+
+
+def _dos001_php_bounded_length(arg):
+    """True when a fread/stream_get_contents length argument bounds the
+    read: a numeric literal / constant expression that does not itself
+    derive from the declared body size. A missing length, PHP_INT_MAX,
+    or a length taken from CONTENT_LENGTH reads the whole body."""
+    arg = (arg or "").strip()
+    if not arg or arg.lower() == "null":
+        return False
+    if re.search(r"PHP_INT_MAX|CONTENT_LENGTH|filesize\s*\(", arg):
+        return False
+    # A plain number, a named constant, or arithmetic over those bounds
+    # the read; anything else (a variable of unknown origin) may hold
+    # the full body size, so it does not count as a bound.
+    return bool(re.fullmatch(r"[0-9_\s*+()xXa-fA-F]+|[A-Z_][A-Z0-9_]*"
+                             r"(?:\s*[*+]\s*[0-9_]+)?", arg))
+
+
+def _rule_DOS001_php(ctx):
+    """PHP php://input read with no CONTENT_LENGTH bound check."""
+    out = []
+    why = ("Reading php://input loads the entire raw request body "
+           "into memory with no size limit — one oversized request "
+           "can exhaust server memory (CWE-400, uncontrolled "
+           "resource consumption), and php://input bypasses the "
+           "post_max_size expectations developers rely on.")
+    fix = ("Reject oversized bodies before reading: check "
+           "(int)($_SERVER['CONTENT_LENGTH'] ?? 0) against a maximum "
+           "and return 413 when it is exceeded, or read the stream "
+           "in bounded chunks with fread($fp, 8192).")
+    guard_lines = _dos001_php_guard_lines(ctx.lines)
+    # Handles opened on php://input earlier in the file, so a later
+    # fread($fp, ...) / stream_get_contents($fp) is still the body.
+    input_handles = set()
+    for i, line in enumerate(ctx.lines, 1):
+        code = _strip_line_comment(line, ("//", "#"))
+        handle = re.search(r"(\$[A-Za-z_]\w*)\s*=(?!=)\s*"
+                           + _DOS001_PHP_FOPEN_INPUT.pattern, code)
+        if handle:
+            input_handles.add(handle.group(1))
+        if any(g <= i for g in guard_lines):
+            continue  # bound check precedes (or shares) this line
+        for func, sink in _DOS001_PHP_SINKS:
+            matches = list(sink.finditer(code))
+            if not matches:
+                continue
+            real_idx = [j for j, m in enumerate(matches)
+                        if not _in_string(code, m.start(), "php")]
+            if not real_idx:
+                continue
+            yields = list(_iter_call_args(
+                ctx.lines, i, r"(?<![\w$>:])" + func))
+            for j in real_idx:
+                if j >= len(yields):
+                    continue
+                parts = _split_top_level_args(yields[j])
+                if not parts:
+                    continue
+                first = parts[0].strip()
+                if func == "file_get_contents":
+                    if not _DOS001_PHP_INPUT.match(first):
+                        continue
+                    # file_get_contents($f, false, null, 0, $length):
+                    # an explicit length argument bounds the read.
+                    if len(parts) >= 5 and _dos001_php_bounded_length(
+                            parts[4]):
+                        continue
+                    label = "file_get_contents('php://input')"
+                else:
+                    if not (_DOS001_PHP_FOPEN_INPUT.search(first)
+                            or first in input_handles):
+                        continue
+                    # fread($fp, $length) / stream_get_contents($fp,
+                    # $length): a bounded length stays silent.
+                    length = parts[1] if len(parts) >= 2 else ""
+                    if _dos001_php_bounded_length(length):
+                        continue
+                    label = "%s() on php://input" % func
+                out.append(ctx.hit(
+                    "DOS001", "medium",
+                    "unbounded request-body read (%s with no "
+                    "CONTENT_LENGTH check)" % label, i, why, fix))
     return out
 
 
@@ -22003,7 +22152,7 @@ RULES = [
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_SSH001),
     ("TIMEOUT001", ("py", "rb", "js", "rs", "cs"), rule_TIMEOUT001),
-    ("DOS001", ("go", "py", "cs", "js"), rule_DOS001),
+    ("DOS001", ("go", "py", "cs", "js", "php"), rule_DOS001),
     ("PLG001", ("go",), rule_PLG001),
     ("LIB002", ("rs",), rule_LIB002),
     ("EXC001", ("py", "js", "php", "go", "cs"), rule_EXC001),

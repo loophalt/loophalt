@@ -458,7 +458,7 @@ PINNED_MATRIX = {
     ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DBG001", "rs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"), ("DESER001", "cs"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
     ("DISP001", "cs"), ("DISP001", "go"), ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
-    ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("DOS001", "py"), ("DOS001", "cs"), ("DOS001", "js"), ("PLG001", "go"), ("LIB002", "rs"),
+    ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("DOS001", "py"), ("DOS001", "cs"), ("DOS001", "js"), ("PLG001", "go"), ("LIB002", "rs"), ("DOS001", "php"),
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("ERR001", "cs"),
     ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
@@ -3710,6 +3710,68 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(expected_lines.issubset(hits),
                         f"DOS001 missing from fixture lines "
                         f"{sorted(expected_lines - hits)}")
+    def test_issue918_dos001_php_unbounded_body_read(self):
+        """Issue #918: DOS001 ported to PHP — file_get_contents /
+        fread / stream_get_contents on php://input with no preceding
+        $_SERVER['CONTENT_LENGTH'] bound check fires, while a direct
+        or variable-mediated length check before the read, a bounded
+        length argument, and commented-out / in-string sink text stay
+        silent."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def dos_findings(src):
+            with tempfile.NamedTemporaryFile(
+                    suffix=".php", mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                return [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "DOS001"]
+            finally:
+                os.unlink(path)
+
+        # (source, expected DOS001 hit count)
+        cases = [
+            ("<?php $data = file_get_contents('php://input');\n"
+             "echo strlen($data);\n", 1),
+            ('<?php $data = file_get_contents("php://input");\n', 1),
+            ("<?php $data = fread(fopen('php://input', 'r'), "
+             "PHP_INT_MAX);\n", 1),
+            ("<?php $fp = fopen('php://input', 'r');\n"
+             "$data = stream_get_contents($fp);\n", 1),
+            # a bound check after the read does not guard it
+            ("<?php $data = file_get_contents('php://input');\n"
+             "if ($_SERVER['CONTENT_LENGTH'] > 1048576) { exit; }\n", 1),
+            # direct CONTENT_LENGTH bound check before the read
+            ("<?php if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > "
+             "1048576) { http_response_code(413); exit; }\n"
+             "$data = file_get_contents('php://input');\n", 0),
+            # variable-mediated bound check before the read
+            ("<?php $len = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);\n"
+             "if ($len > 1048576) { http_response_code(413); exit; }\n"
+             "$data = file_get_contents('php://input');\n", 0),
+            # bounded length arguments stay silent
+            ("<?php $chunk = fread(fopen('php://input', 'r'), 8192);\n",
+             0),
+            ("<?php $data = file_get_contents('php://input', false, "
+             "null, 0, 1048576);\n", 0),
+            # not the request body, commented out, or only in a string
+            ("<?php $data = file_get_contents('/data/static.json');\n",
+             0),
+            ("<?php // $data = file_get_contents('php://input');\n", 0),
+            ("<?php $note = \"file_get_contents('php://input')\";\n",
+             0),
+        ]
+        for src, want in cases:
+            found = dos_findings(src)
+            self.assertEqual(
+                len(found), want,
+                f"DOS001 (PHP) expected {want} hit(s), got "
+                f"{len(found)} for:\n{src}")
+            if want:
+                self.assertEqual(found[0].severity, "medium",
+                                 "DOS001 must be medium")
 
     def test_csrf001_go(self):
         """Issue #79: CSRF001 Go port — a served Go app that registers
@@ -13626,12 +13688,12 @@ class TestCache(unittest.TestCase):
         ported to C# (issue #779), and to 167 when LIB001 was
         ported to JavaScript (issue #970; version assigned by
         the maintainer for this PR), and to 181 when ERR001 was
-        ported to C# (issue #709); the version-3
+        ported to C# (issue #709), and to 165 when DOS001 was ported to PHP (issue #918); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 186,
-                         "CACHE_VERSION must be 186 after the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 165,
+                         "CACHE_VERSION must be 165 after the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "

@@ -263,3 +263,6 @@ $pqcRsa = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA]); // CRY0
 $pqcEc = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC]); // CRY009
 $pqcDh = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_DH]); // CRY010
 $pqcCipher = 'aes-128-gcm'; // CRY011
+// --- Issue #918: DOS001 unbounded php://input read (no CONTENT_LENGTH check) ---
+$rawBody = file_get_contents('php://input'); // DOS001
+$allBody = fread(fopen('php://input', 'r'), PHP_INT_MAX); // DOS001

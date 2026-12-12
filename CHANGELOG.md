@@ -6,6 +6,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **DOS001 ported to PHP (fixes #918)** —
+  `file_get_contents('php://input')`, and `fread()` /
+  `stream_get_contents()` on a `php://input` handle, now fire DOS001
+  (medium, CWE-400) when no `$_SERVER['CONTENT_LENGTH']` bound check
+  precedes the read: the whole raw body lands in memory, and
+  `php://input` bypasses the `post_max_size` expectations developers
+  rely on. A direct or variable-mediated length check that rejects
+  oversized bodies before the read, a bounded length argument
+  (`fread($fp, 8192)`), and commented-out code stay silent. PHP
+  fixtures extended and covered by selftest; `scan --rules` lists
+  DOS001 with `go,php`; `CACHE_VERSION` 165.
+
 - **LIB001 ported to JavaScript (fixes #970)** — ffi-napi
   `ffi.Library(path, {...})`, `koffi.load(path)` and
   `process.dlopen(module, path)` now fire LIB001 (high, CWE-829)
