@@ -436,10 +436,12 @@ CACHE_VERSION = 189
 # assignments) are now reported and caches need rescanning.
 # Version 192 was assigned for this PR by the maintainer (172 was below main's 181).
 CACHE_VERSION = 192
-# v193: TF010 flags aws_kms_key enable_key_rotation = false (issue #1014),
+# v203: broad Kubernetes capability grants must invalidate cached clean scans.
+CACHE_VERSION = 203
+# v204: TF010 flags aws_kms_key enable_key_rotation = false (issue #1014),
 # so previously silent KMS rotation-disable configs are now reported and
 # caches need rescanning.
-CACHE_VERSION = 193
+CACHE_VERSION = 204
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -22055,6 +22057,23 @@ def rule_KUB007(ctx):
     return out
 
 
+def rule_KUB006(ctx):
+    """Kubernetes container adds broad capabilities."""
+    out = []
+    for number, path, value in _yaml_block_values(ctx):
+        if path[-2:] != ("capabilities", "add"):
+            continue
+        values = value[1:-1].split(",") if value.startswith("[") and value.endswith("]") else [value]
+        unsafe = any(v.strip().strip("\"'") in {"SYS_ADMIN", "NET_ADMIN", "ALL"}
+                     for v in values)
+        if unsafe:
+            out.append(ctx.hit(
+                "KUB006", "high", "Kubernetes container adds broad capabilities", number,
+                "SYS_ADMIN, NET_ADMIN and ALL grant broad powers that weaken the container boundary and increase the impact of a compromise.",
+                "Drop ALL capabilities and add only the narrow capabilities the workload needs, such as NET_BIND_SERVICE."))
+    return out
+
+
 def rule_KUB001(ctx):
     """Privileged container."""
     out = []
@@ -22513,6 +22532,7 @@ RULES = [
     ("KUB003", ("yaml",), rule_KUB003),
     ("KUB004", ("yaml",), rule_KUB004),
     ("KUB007", ("yaml",), rule_KUB007),
+    ("KUB006", ("yaml",), rule_KUB006),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
     ("SES001", ("php", "py"), rule_SES001),
 
@@ -22566,7 +22586,7 @@ RULE_CWE = {
     # unpinned images (CWE-829).
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF010": "CWE-320", "KUB001": "CWE-250", "KUB002": "CWE-250",
-    "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693",
+    "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",
     "SQLI004": "CWE-89", "SQLI005": "CWE-89", "SQLI006": "CWE-89", "SQLI007": "CWE-89",

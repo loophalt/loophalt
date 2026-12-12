@@ -6,6 +6,10 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **TF010** — flag Terraform `aws_kms_key` resources with `enable_key_rotation = false` (fixes #1014). Keys with rotation enabled or left at the default stay silent, as do commented-out or quoted occurrences. CWE-320; cache version 204.
+
+- **KUB006** — flag SYS_ADMIN, NET_ADMIN and ALL in Kubernetes capabilities.add, in flow and block lists. Narrow capabilities and dropping ALL stay silent. CWE-250; cache version 203.
+
 - **LIB001 ported to JavaScript (fixes #970)** — ffi-napi
   `ffi.Library(path, {...})`, `koffi.load(path)` and
   `process.dlopen(module, path)` now fire LIB001 (high, CWE-829)
