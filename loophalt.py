@@ -435,17 +435,12 @@ CACHE_VERSION = 189
 # silent http.Cookie literals without HttpOnly (and .HttpOnly = false
 # assignments) are now reported and caches need rescanning.
 # Version 192 was assigned for this PR by the maintainer (172 was below main's 181).
-CACHE_VERSION = 192
 # v203: broad Kubernetes capability grants must invalidate cached clean scans.
 # v204: REDOS001 now checks C# files (issue #912), so previously silent
 # new Regex / Regex.IsMatch literal nested-quantifier patterns are now
 # reported and caches need rescanning.
-CACHE_VERSION = 204
 # v205: new rule TF012 flags EC2 instances with
 # associate_public_ip_address = true, so caches need rescanning.
-# Version 205 was assigned for this PR by the maintainer (204 was
-# taken by REDOS001 in #935, merged ahead of this one).
-CACHE_VERSION = 205
 # v206: TF011 flags aws_s3_bucket_public_access_block flags set to
 # false (issue #1015), so previously silent public-access-block
 # disables are now reported and caches need rescanning.
@@ -461,6 +456,12 @@ CACHE_VERSION = 207
 # query string of http.Get / http.NewRequest / client calls are now
 # reported and caches need rescanning.
 CACHE_VERSION = 208
+# v213: DOCK008 flags package-manager TLS verification being disabled in
+# Dockerfiles (pip --trusted-host, npm/yarn strict-ssl false, plain-http
+# indexes and gem sources), so caches need rescanning. Version 213 was
+# assigned for this PR by the maintainer in the queue (210/211 were
+# superseded as the PRs ahead of this one merged).
+CACHE_VERSION = 213
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -22123,6 +22124,75 @@ def rule_DOCK005(ctx):
         "entrypoint.")
 
 
+def _docker_code_line(line):
+    """Dockerfile line with comments and quoted string contents blanked.
+
+    A package install named only in a comment or a quoted `echo` argument
+    must not fire, matching the precision bar of the other rules. A
+    quoted URL is kept so `--index-url "http://..."` still counts.
+    """
+    if line.lstrip().startswith("#"):
+        return ""
+    out = list(line)
+    quote = None
+    quote_start = -1
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == "\\" and quote == '"':
+                i += 2
+                continue
+            if ch == quote:
+                inner = line[quote_start + 1:i]
+                if not re.match(r"(?i)\s*https?://", inner):
+                    for j in range(quote_start + 1, i):
+                        if out[j] not in "\r\n":
+                            out[j] = " "
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            quote_start = i
+        elif ch == "#" and (i == 0 or line[i - 1].isspace()):
+            for j in range(i, len(out)):
+                if out[j] not in "\r\n":
+                    out[j] = " "
+            break
+        i += 1
+    return "".join(out)
+
+
+_DOCK008_PATS = [re.compile(p) for p in (
+    r"(?i)--trusted-host\b",
+    r"(?i)\bstrict-ssl\s*[=\s]\s*false\b",
+    r"(?i)--(?:extra-)?index-url(?:=|\s+)[\"']?http://",
+    r"(?i)\bgem\s+sources\b[^\n]*?(?:--add|-a)(?:=|\s+)[\"']?http://",
+)]
+
+
+def rule_DOCK008(ctx):
+    """Package installs that disable TLS verification at build time."""
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        code = _docker_code_line(line)
+        if any(pat.search(code) for pat in _DOCK008_PATS):
+            out.append(ctx.hit(
+                "DOCK008", "high",
+                "Package install with TLS verification disabled", i,
+                "Fetching dependencies over unverified TLS at build time "
+                "lets anyone on the build network inject arbitrary code "
+                "into the image: --trusted-host and strict-ssl false turn "
+                "off certificate checks, and plain-http indexes skip TLS "
+                "entirely.",
+                "Install from HTTPS package indexes with certificate "
+                "verification left on; remove --trusted-host, keep "
+                "strict-ssl true, and use https:// for index and source "
+                "URLs."))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # IaC wave (giants study 2026-12-01): the Snyk IaC / Checkmarx KICS /
 # Sonar IaC lesson — misconfiguration scanning is pattern work a
@@ -22828,6 +22898,7 @@ RULES = [
     ("DOCK003", ("docker",), rule_DOCK003),
     ("DOCK004", ("docker",), rule_DOCK004),
     ("DOCK005", ("docker",), rule_DOCK005),
+    ("DOCK008", ("docker",), rule_DOCK008),
     ("TMO001", ("go", "js"), rule_TMO001),
     ("XSS007", ("rb",), rule_XSS007),
     ("XSS008", ("cs",), rule_XSS008),
@@ -22888,7 +22959,7 @@ RULE_CWE = {
     # baked-in secrets (CWE-798).
     "ASSERT001": "CWE-617", "CLEAR001": "CWE-319",
     "DOCK001": "CWE-250", "DOCK002": "CWE-829", "DOCK003": "CWE-798",
-    "DOCK004": "CWE-829", "DOCK005": "CWE-250",
+    "DOCK004": "CWE-829", "DOCK005": "CWE-250", "DOCK008": "CWE-295",
     # wave 3: Rails XSS (CWE-79), web-storage tokens (CWE-922),
     # postMessage origin (CWE-707), pprof exposure (CWE-489 family —
     # debug code in production), zip-slip extraction (CWE-22).

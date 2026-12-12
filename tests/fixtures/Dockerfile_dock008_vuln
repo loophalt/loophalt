@@ -1,0 +1,9 @@
+# Fixture: package installs with TLS verification disabled (DOCK008).
+FROM python:3.12.1@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+USER app
+RUN pip install --trusted-host pypi.org requests
+RUN npm config set strict-ssl false
+RUN yarn config set strict-ssl false
+RUN pip install --index-url http://pypi.example.com/simple requests
+RUN pip install --extra-index-url http://pypi.example.com/simple requests
+RUN gem sources --add http://rubygems.org

@@ -1,0 +1,10 @@
+# Fixture: clean Dockerfile package installs (DOCK008 stays silent).
+FROM python:3.12.1@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+USER app
+RUN pip install requests
+RUN npm install --production
+RUN npm config set strict-ssl true
+RUN gem sources --add https://rubygems.org
+# RUN pip install --trusted-host pypi.org requests
+RUN echo "npm config set strict-ssl false"
+RUN echo 'pip install --index-url http://example.test/simple requests'
