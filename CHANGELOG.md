@@ -6,6 +6,19 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **KUB008 (fixes #1017)** — new rule: a Kubernetes `hostPath`
+  volume (block form `hostPath:` / `path: <dir>`, or flow form
+  `hostPath: {path: <dir>}`) now fires KUB008 (high, CWE-200),
+  since it mounts a node directory into the pod — a compromised
+  container can read kubelet credentials or write to the node
+  filesystem. Detection goes through `_yaml_block_values` (as
+  KUB007/KUB006 do), so `hostPath` text inside a ConfigMap
+  `data:` block, a comment or a quoted string stays silent, as
+  do `emptyDir` / `persistentVolumeClaim` volumes. Fixtures
+  extended and covered by selftest (460 of 473 supported pairs
+  pinned); `scan --rules` lists KUB008 with `yaml`;
+  `CACHE_VERSION` 207.
+
 - **REDOS001 ported to C# (fixes #912)** — `new Regex("(a+)+$")` and
   the static `Regex.IsMatch` / `Match` / `Matches` / `Replace` / `Split`
   calls with a literal nested-quantifier pattern now fire REDOS001
