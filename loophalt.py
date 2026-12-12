@@ -461,6 +461,10 @@ CACHE_VERSION = 207
 # query string of http.Get / http.NewRequest / client calls are now
 # reported and caches need rescanning.
 CACHE_VERSION = 208
+# v209: PATH001 now checks C# files (issue #563), so previously silent
+# File.* sinks with user-controlled paths are now reported and caches
+# need rescanning.
+CACHE_VERSION = 209
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -6799,10 +6803,15 @@ FILE_SINKS = {
     # the path as their first argument (also matches std::fs:: / tokio::fs::).
     "rs": [r"\bfs::(?:read|read_to_string|write)\s*\(",
            r"\bFile::(?:open|create)\s*\("],
-    # C# (issue #591): System.IO.File.* and FileStream sinks taking path as first arg.
-    "cs": [r"\bFile\.(?:ReadAllText|ReadAllBytes|ReadAllLines|WriteAllText|"
-           r"WriteAllBytes|WriteAllLines|Open|OpenRead|OpenWrite|Create|"
-           r"Delete|Copy|Move|AppendAllText)(?:Async)?\s*\(",
+    # C# (issues #563 and #591): File.* helpers and the FileStream
+    # constructor take a path as their first argument; Copy/Move also
+    # take a destination path as their second argument. Later
+    # arguments are contents or mode, not a path.
+    "cs": [r"\bFile\.(?:ReadAllText|ReadAllBytes|ReadAllLines|ReadLines|"
+           r"WriteAllText|WriteAllBytes|WriteAllLines|AppendAllText|"
+           r"AppendAllBytes|AppendAllLines|AppendText|Open|OpenRead|"
+           r"OpenWrite|OpenText|Create|CreateText|Delete|Copy|Move)"
+           r"(?:Async)?\s*\(",
            r"\bnew\s+FileStream\s*\("],
 }
 
@@ -6855,6 +6864,34 @@ def _path001_rb(ctx, lineno, stripped):
     return None
 
 
+def _cs_path001_allowlisted(ctx, expr, lineno):
+    """True for a C# path built only from generated/allowlisted parts.
+
+    The clean upload shape `Path.Combine("uploads", Guid.NewGuid() +
+    ext)` is safe when `ext` was checked against literal extensions
+    nearby; a tainted path with no such check still fires.
+    """
+    safe = {"Path", "Combine", "Guid", "NewGuid", "ToString", "File",
+            "FileStream", "string", "var"}
+    dynamic_vars = [var for var in _IDENT_RE.findall(_strip_strings(expr))
+                    if var not in safe]
+    if not dynamic_vars:
+        return "Guid.NewGuid" in expr or "Path.Combine" in expr
+    for var in dynamic_vars:
+        ok = False
+        for idx in range(max(1, lineno - 12), lineno):
+            text = ctx.lines[idx - 1]
+            if (re.search(rf"\b{re.escape(var)}\b\s*(?:!=|==)\s*\"[^\"]*\"", text)
+                    or re.search(rf"\"[^\"]*\"\s*(?:!=|==)\s*\b{re.escape(var)}\b", text)
+                    or re.search(rf"\b{re.escape(var)}\b[^\n]*(?:Contains|in_array|include\?)", text)
+                    or re.search(rf"(?:Contains|in_array|include\?)[^\n]*\b{re.escape(var)}\b", text)):
+                ok = True
+                break
+        if not ok:
+            return False
+    return True
+
+
 def rule_PATH001(ctx):
     """File operation on user-influenced path."""
     out = []
@@ -6874,7 +6911,10 @@ def rule_PATH001(ctx):
     flask = _py_uses_flask(ctx) if ctx.lang == "py" else False
     for i, line in enumerate(ctx.lines, 1):
         for pat in FILE_SINKS[ctx.lang]:
-            m = re.search(pat, line)
+            # C# (issue #563): match on the comment-stripped line so a
+            # sink named only in a // comment stays silent.
+            search_line = _code_line(line, "cs") if ctx.lang == "cs" else line
+            m = re.search(pat, search_line)
             if not m:
                 continue
             func = m.group(0)
@@ -6884,12 +6924,45 @@ def rule_PATH001(ctx):
                 # arguments the same way _sqli_rs does (issue #43).
                 args = next(
                     _iter_call_args(ctx.lines, i, re.escape(fname)), None)
+            elif ctx.lang == "cs":
+                args = call_args(search_line, re.escape(fname), lang="cs")
             else:
                 args = call_args(line, re.escape(fname))
-            if args is None:
+            if args is None and ctx.lang != "cs":
                 # PHP allows paren-less: include $file; / require "x.php";
                 rest = line[m.end():].strip().rstrip(";").strip()
                 args = rest if rest else None
+            if ctx.lang == "cs" and args is not None:
+                # Only path arguments count: the first argument for
+                # most C# sinks, plus Copy/Move's destination path.
+                # Later arguments are file contents or mode.
+                parts = _split_top_level_args(args)
+                path_args = (parts[:2] if fname in ("File.Copy", "File.Move")
+                             else parts[:1])
+                args = path_args[0].strip() if path_args else None
+                sanitised = False
+                selected = False
+                for candidate in path_args:
+                    candidate = candidate.strip()
+                    if not candidate or ".." in candidate:
+                        continue
+                    if _cs_path001_allowlisted(ctx, candidate, i):
+                        sanitised = True
+                        continue
+                    if (is_string_literal(candidate)
+                            and not _cs_interp_present(candidate)):
+                        continue
+                    cand_taint_var, cand_taint_src = ctx.flow(candidate, i)
+                    if (cand_taint_var is not None
+                            or cand_taint_src is not None
+                            or re.search(r"\+\s*|\.\s*\$|\$\{",
+                                         candidate) is not None
+                            or _cs_interp_present(candidate)):
+                        args = candidate
+                        selected = True
+                        break
+                if sanitised and not selected:
+                    args = '""'
             if ctx.lang == "py" and fname in ("send_file",
                                                "send_from_directory"):
                 # Flask-only sinks (issue #487). Only the second
@@ -6902,13 +6975,16 @@ def rule_PATH001(ctx):
                     parts = _split_top_level_args(args) if args else []
                     args = (parts[1].strip()
                             if len(parts) > 1 else None)
-            if args is None or _fixed_string_expression(
-                    _first_arg(args), ctx.lang):
+            if args is None or (_fixed_string_expression(
+                    _first_arg(args), ctx.lang)
+                    and not (ctx.lang == "cs"
+                             and _cs_interp_present(args))):
                 continue
             taint_var, taint_src = ctx.flow(args, i)
             dynamic = (taint_var is not None or taint_src is not None
                        or re.search(r"\+\s*|\.\s*\$|\$\{", args)
-                       is not None)
+                       is not None
+                       or (ctx.lang == "cs" and _cs_interp_present(args)))
             if dynamic and ".." not in args:
                 out.append(ctx.hit(
                     "PATH001", "high",
@@ -22738,7 +22814,7 @@ RULES = [
     ("CMD006", ("cs",), rule_CMD006),
     ("CMD007", ("rs",), rule_CMD007),
     ("CMD008", ("rb",), rule_CMD008),
-    ("PATH001", ("js", "py", "go", "php", "rb", "rs"), rule_PATH001),
+    ("PATH001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_PATH001),
     ("PATH002", ("js", "py", "go", "php", "rs", "cs"), rule_PATH002),
     ("PATH003", ("py", "js", "php"), rule_PATH003),
     ("RAND001", ("js",), rule_RAND001),
