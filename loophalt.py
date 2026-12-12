@@ -446,6 +446,12 @@ CACHE_VERSION = 204
 # Version 205 was assigned for this PR by the maintainer (204 was
 # taken by REDOS001 in #935, merged ahead of this one).
 CACHE_VERSION = 205
+# v208: new KUB009 rule flags explicit automountServiceAccountToken: true
+# in Kubernetes manifests, so previously silent token exposure is now
+# reported and caches need rescanning.
+# Version 208 was assigned for this PR by the maintainer (206 and 207
+# are reserved for the in-flight Terraform PRs #1023 and #1025).
+CACHE_VERSION = 208
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -22257,6 +22263,28 @@ def rule_KUB006(ctx):
     return out
 
 
+def rule_KUB009(ctx):
+    """Service account token is automounted into the pod."""
+    out = []
+    for number, path, value in _yaml_block_values(ctx):
+        if path[-1:] != ("automountServiceAccountToken",):
+            continue
+        if value.strip("\"'") != "true":
+            continue
+        out.append(ctx.hit(
+            "KUB009", "medium",
+            "automountServiceAccountToken: true exposes the pod API token",
+            number,
+            "Automounting the service account token writes a Kubernetes "
+            "API credential into the pod filesystem; any SSRF, RCE or "
+            "file read in the app can steal it and call the API with the "
+            "service account's permissions.",
+            "Set automountServiceAccountToken: false on pods that never "
+            "call the Kubernetes API, and grant the service account only "
+            "the RBAC it needs."))
+    return out
+
+
 def rule_KUB001(ctx):
     """Privileged container."""
     out = []
@@ -22716,6 +22744,7 @@ RULES = [
     ("KUB004", ("yaml",), rule_KUB004),
     ("KUB007", ("yaml",), rule_KUB007),
     ("KUB006", ("yaml",), rule_KUB006),
+    ("KUB009", ("yaml",), rule_KUB009),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
     ("SES001", ("php", "py"), rule_SES001),
 
@@ -22770,6 +22799,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF012": "CWE-200", "KUB001": "CWE-250", "KUB002": "CWE-250",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
+    "KUB009": "CWE-522",
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",
     "SQLI004": "CWE-89", "SQLI005": "CWE-89", "SQLI006": "CWE-89", "SQLI007": "CWE-89",
@@ -22897,6 +22927,7 @@ _CWE_NAMES = {
     "CWE-473": "PHP External Variable Modification",
     "CWE-489": "Active Debug Code",
     "CWE-502": "Deserialization of Untrusted Data",
+    "CWE-522": "Insufficiently Protected Credentials",
     "CWE-532": "Insertion of Sensitive Information into Log File",
     "CWE-598": "Use of GET Request Method With Sensitive Query Strings",
     "CWE-601": "URL Redirection to Untrusted Site ('Open Redirect')",
