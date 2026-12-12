@@ -6,6 +6,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **UPL001 ported to Rust (fixes #710)** — axum `multipart.next_field()` / `field.bytes()` saved with `tokio::fs::write` and actix-web `Multipart` payloads streamed to disk with `File::create` / `write_all` now fire UPL001 (high, CWE-434) when no extension/MIME allowlist is present anywhere in the file. An extension allowlist (`Path::extension()`), a `content_type` check, or a `mime_guess` lookup stays silent, as does a commented-out save or an unrelated `fs::write` elsewhere in the file. Rust fixtures extended and covered by selftest; `scan --rules` lists UPL001 with `js,py,php,go,rb,cs,rs`; `CACHE_VERSION` 208. (Maintainer assigned v152 for this port, but upstream main had already reached v206, so UPL001 takes v208 to keep `CACHE_VERSION` monotonic.)
+
 - **REDOS001 ported to C# (fixes #912)** — `new Regex("(a+)+$")` and
   the static `Regex.IsMatch` / `Match` / `Matches` / `Replace` / `Split`
   calls with a literal nested-quantifier pattern now fire REDOS001

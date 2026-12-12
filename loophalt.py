@@ -452,6 +452,12 @@ CACHE_VERSION = 205
 # Version 206 was assigned for this PR by the maintainer (205 was
 # taken by TF012 in #1024, merged ahead of this one).
 CACHE_VERSION = 206
+# v208: UPL001 now checks Rust files (issue #710), so previously silent
+# axum / actix-web multipart uploads saved with no type validation are
+# now reported and caches need rescanning. Maintainer assigned v152
+# for this port, but upstream main had already reached v206, so
+# UPL001 takes v208 to keep CACHE_VERSION monotonic.
+CACHE_VERSION = 208
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -13941,7 +13947,8 @@ _UPL_MARKERS = re.compile(
     r"(?i)(allowed_file|ALLOWED_EXTENSIONS|fileFilter|mimetype|"
     r"content_type|ContentType|Path\.GetExtension\s*\(|"
     r"magic|finfo|getimagesize|pathinfo\s*\([^)]*PATHINFO_EXTENSION"
-    r"|extension\s+in|allowedExtensions|DetectContentType|mime\.|Marcel|File\.extname)")
+    r"|extension\s+in|allowedExtensions|DetectContentType|mime\.|Marcel|File\.extname|"
+    r"allowed_extensions|mime_guess|\.extension\s*\()")
 
 
 def rule_UPL001(ctx):
@@ -14072,6 +14079,53 @@ def rule_UPL001(ctx):
                     "Check Path.GetExtension against an allowlist and sniff "
                     "content type, store uploads outside the served tree, "
                     "and randomise stored names."))
+                break
+    elif ctx.lang == "rs":
+        code_lines = [_code_line(l, "rs") for l in ctx.lines]
+        rs_text = "\n".join(code_lines)
+        if not re.search(
+                r"\bMultipart\b|\.next_field\s*\(",
+                rs_text):
+            return out
+        # Variables holding upload data: the loop variable bound from
+        # next_field() / payload.next(), and locals assigned from a
+        # field (bytes, file name, chunks). A disk write only counts
+        # when it mentions one of them, so an unrelated fs::write
+        # elsewhere in the file stays silent.
+        upload_vars = set()
+        for line in code_lines:
+            m = re.search(
+                r"while\s+let\s+Some\s*\(\s*(?:mut\s+)?(\w+)\s*\)\s*=",
+                line)
+            if m and re.search(r"\.next_field\s*\(|\.next\s*\(\s*\)",
+                               line):
+                upload_vars.add(m.group(1))
+                continue
+            m = re.search(
+                r"\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=;]+)?=\s*(.+)$", line)
+            if m:
+                rhs = m.group(2)
+                if (any(re.search(r"\b" + re.escape(v) + r"\b", rhs)
+                         for v in upload_vars)
+                        or ".bytes(" in rhs or ".file_name(" in rhs
+                        or "content_disposition(" in rhs):
+                    upload_vars.add(m.group(1))
+        sink = re.compile(
+            r"(?:tokio::)?fs::write\s*\(|\bFile::create\s*\("
+            r"|\.write_all\s*\(")
+        for i, line in enumerate(code_lines, 1):
+            if sink.search(line) and any(
+                    re.search(r"\b" + re.escape(v) + r"\b", line)
+                    for v in upload_vars):
+                out.append(ctx.hit(
+                    "UPL001", "high",
+                    "File upload (multipart) without type validation", i,
+                    "Multipart upload is saved with no extension/MIME "
+                    "allowlist anywhere in the file — attackers can upload "
+                    "executable files.",
+                    "Check the file extension against an allowlist and "
+                    "verify content_type, store uploads outside the served "
+                    "tree, and randomise stored names."))
                 break
     return out
 
@@ -22678,7 +22732,7 @@ RULES = [
     ("ZIP001", ("js", "py", "php", "go", "rb", "cs"), rule_ZIP001),
     ("CSRF001", ("js", "py", "go", "php", "rs"), rule_CSRF001),
     ("CSRF002", ("rb",), rule_CSRF002),
-    ("UPL001", ("js", "py", "php", "go", "rb", "cs"), rule_UPL001),
+    ("UPL001", ("js", "py", "php", "go", "rb", "cs", "rs"), rule_UPL001),
     ("REDOS001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_REDOS001),
     ("REDOS002", ("js", "py", "go", "php", "rb"), rule_REDOS002),
     ("JWT002", ("js", "py", "php", "go", "rb", "rs", "cs"), rule_JWT002),
