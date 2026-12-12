@@ -294,6 +294,32 @@ fn cry005_safe(key: &GenericArray<u8, U16>, iv: &GenericArray<u8, U16>) {
     let note = "ecb::Encryptor::<Aes256>::new(&key.into()) in a string is not code";
     let _ = note;
     let _ = (_ok1, _ok2, _ok3);
+// UPL001 clean (issue #710): extension allowlist before saving the upload.
+async fn upload_checked(mut multipart: Multipart) {
+    while let Some(field) = multipart.next_field().await.unwrap() {
+        let fname = field.file_name().unwrap_or("upload").to_string();
+        let ext = std::path::Path::new(&fname).extension().and_then(|e| e.to_str()).unwrap_or("");
+        if !["jpg", "png"].contains(&ext) {
+            continue;
+        }
+        let bytes = field.bytes().await.unwrap();
+        tokio::fs::write(format!("uploads/{fname}"), bytes).await.unwrap();
+    }
+}
+
+// UPL001 clean (issue #710): content-type check before saving the upload.
+async fn upload_typed(mut payload: Multipart) {
+    while let Some(item) = payload.next().await {
+        let mut field = item.unwrap();
+        if field.content_type() != mime::IMAGE_PNG {
+            continue;
+        }
+        let mut f = tokio::fs::File::create("uploads/out.png").await.unwrap();
+        while let Some(chunk) = field.next().await {
+            f.write_all(&chunk.unwrap()).await.unwrap();
+        }
+    }
+}
 }
 
 // MASS001 clean (issue #915): a dedicated CreateUserRequest DTO

@@ -371,6 +371,27 @@ fn zero_iv_and_ecb(key: &GenericArray<u8, U16>) {
     let _c6 = ecb::Encryptor::<Aes256>::new(&key.into()); // CRY005
     let _c7 = Ecb::<Aes256, U16>::new(&key.into()); // CRY005
     let _ = (_c1, _c2, _c3, _c4, _c5, _c6, _c7);
+// UPL001 (issue #710): axum multipart upload saved with no type check.
+async fn upload_axum(mut multipart: Multipart) {
+    while let Some(field) = multipart.next_field().await.unwrap() {
+        let bytes = field.bytes().await.unwrap();
+        tokio::fs::write(format!("uploads/{}", field.file_name().unwrap()), bytes).await.unwrap(); // UPL001
+    }
+}
+
+// UPL001 (issue #710): actix-web Multipart payload streamed to disk,
+// no type check. Only the first unvalidated upload in a file is
+// reported, so this sink line carries no marker (see upload_axum).
+async fn upload_actix(mut payload: Multipart) {
+    while let Some(item) = payload.next().await {
+        let mut field = item.unwrap();
+        let filename = field.content_disposition().get_filename().unwrap_or("upload").to_string();
+        let mut f = tokio::fs::File::create(format!("uploads/{filename}")).await.unwrap();
+        while let Some(chunk) = field.next().await {
+            f.write_all(&chunk.unwrap()).await.unwrap();
+        }
+    }
+}
 }
 
 // MASS001 (issue #915): axum/actix Json<Model> bound straight from
