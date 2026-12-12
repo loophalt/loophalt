@@ -404,3 +404,20 @@ def pqc_safe_keys():
     hybrid = "X25519+ML-KEM-768"  # hybrid key establishment
     cipher_name = "aes-256-gcm"  # CRY011-safe: 256-bit key
     return kem, sig, hybrid, cipher_name
+
+# --- Issue #971: CSRF002-safe Django shapes ---
+@csrf_protect  # CSRF002-safe: token check kept explicitly
+def transfer_funds_protected(request):
+    return request
+
+
+def transfer_funds_plain(request):  # CSRF002-safe: undecorated view
+    return request
+
+
+# @csrf_exempt named only in a comment is inert text.  # CSRF002-safe
+CSRF_NOTE = "@csrf_exempt removes the token check"  # CSRF002-safe: string
+
+
+def csrf_exempt_check(request):  # CSRF002-safe: different name
+    return request
