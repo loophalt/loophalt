@@ -562,7 +562,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-kub007"></a>KUB007 | high | Kubernetes seccomp profile is Unconfined |
 | <a name="rule-kub006"></a>KUB006 | high | Kubernetes container adds broad capabilities |
 | <a name="rule-tmo001"></a>TMO001 | medium | Go `http.ListenAndServe` / `http.Server`, and Node `http.Server`, with no timeouts (Slowloris, app-level heuristic) |
-| <a name="rule-ses001"></a>SES001 | medium | Session fixation — PHP `session_id()` called with user-controlled input; Python Django login that writes `request.session[...]` after `authenticate()` with no `cycle_key()`/`flush()` (CWE-384) |
+| <a name="rule-ses001"></a>SES001 | medium | Session fixation — PHP `session_id()` called with user-controlled input; Python Django login that writes `request.session[...]` after `authenticate()` with no `cycle_key()`/`flush()`; Go gorilla/sessions login that writes an identity key into `session.Values[...]` and Saves with no fresh session / ID rotation (CWE-384) |
 
 Each finding carries: rule id, severity, `file:line`, code snippet, taint
 path (when tracked), *why it matters*, and a *fix suggestion*.
