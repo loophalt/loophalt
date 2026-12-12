@@ -528,3 +528,17 @@ def pqc_vuln_keys():
     dh_params = dh.generate_parameters(generator=2, key_size=2048)  # CRY010
     cipher_name = "aes-128-gcm"  # CRY011
     return rsa_key, ec_key, dh_params, cipher_name
+
+# --- Issue #971: CSRF002 ported to Python (Django @csrf_exempt) ---
+@csrf_exempt  # CSRF002
+def transfer_funds(request):
+    move_money(request.POST["to"], request.POST["amount"])
+    return request
+
+
+@method_decorator(csrf_exempt, name="dispatch")  # CSRF002
+class TransferView:
+    pass
+
+
+urlpatterns = [path("transfer/", csrf_exempt(transfer_funds))]  # CSRF002
