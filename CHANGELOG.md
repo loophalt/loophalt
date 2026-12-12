@@ -6,6 +6,13 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **DOCK006 (fixes #979)** — Dockerfile `RUN` instructions disabling TLS
+  certificate verification (`curl -k`/`--insecure`,
+  `wget --no-check-certificate`) and `ENV NODE_TLS_REJECT_UNAUTHORIZED=0` /
+  `ENV PYTHONHTTPSVERIFY=0` now fire DOCK006 (high, CWE-295). Verified
+  downloads, quoted strings, and commented-out lines stay silent.
+  Dockerfile fixtures, `README.md`, `REFERENCE.md`, and selftest updated;
+  `CACHE_VERSION` 141.
 - **LIB001 ported to JavaScript (fixes #970)** — ffi-napi
   `ffi.Library(path, {...})`, `koffi.load(path)` and
   `process.dlopen(module, path)` now fire LIB001 (high, CWE-829)
@@ -74,6 +81,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   (`WithOrigins(...).AllowCredentials()`) and `AllowAnyOrigin()` without
   credentials stay silent. C# fixtures, `REFERENCE.md`, and selftest
   updated; `CACHE_VERSION` 139.
+
 
 - **KUB007** — Kubernetes seccomp profile is Unconfined. Use seccompProfile type RuntimeDefault, or a restricted Localhost profile. Block-mapping and safe/commented-text regressions added; scanner cache version 135.
 

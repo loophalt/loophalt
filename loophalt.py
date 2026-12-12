@@ -399,26 +399,17 @@ CACHE_VERSION = 142
 # need rescanning.
 CACHE_VERSION = 143
 # v162: CRY003 now checks Rust files (issue #696), so previously silent
-# des / rc4 crate cipher uses are now reported and caches need
-# rescanning. Version 162 was reserved for this PR by the maintainer.
+# des / rc4 crate cipher uses are now reported and caches need rescanning.
 CACHE_VERSION = 162
 # v163: LOG001 now checks Rust files (issue #838), so previously silent
-# log:: / tracing:: / println! calls writing a password, token or
-# secret are now reported and caches need rescanning.
+# log:: / tracing:: / println! calls writing a secret are now reported.
 CACHE_VERSION = 163
-# v164: SEC007 now checks C# files (issue #779), so previously silent
-# HttpClient calls whose URL carries a credential query parameter are
-# now reported and caches need rescanning.
+# v164: SEC007 now checks C# files (issue #779), so credential URLs are reported.
 CACHE_VERSION = 164
-# v167: LIB001 now checks JavaScript files (issue #970), so previously
-# silent ffi-napi / koffi / process.dlopen loads of a user-controlled
-# native library path are now reported and caches need rescanning.
-# Version 167 was assigned for this PR by the maintainer.
+# v167: LIB001 now checks JavaScript files (issue #970), so unsafe native
+# library loads are reported.
 CACHE_VERSION = 167
-# v181: ERR001 now checks C# files (issue #709), so previously silent
-# `return StatusCode(500, ex.Message)` / `Results.Problem(ex.ToString())`
-# responses are now reported. Version 181 was reserved for this PR by
-# the maintainer.
+# v181: ERR001 now checks C# files (issue #709), so leaked server errors are reported.
 CACHE_VERSION = 181
 # v186: new post-quantum migration rules CRY008 (RSA), CRY009 (ECDH/
 # ECDSA), CRY010 (DH/DSA) and CRY011 (AES-128) now report previously
@@ -430,7 +421,7 @@ CACHE_VERSION = 186
 # rand()/mt_rand()/time()/getmypid() — or fixed names — and written
 # with file_put_contents/fopen/fwrite are now reported and caches
 # need rescanning.
-CACHE_VERSION = 189
+CACHE_VERSION = 190
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -21654,6 +21645,40 @@ def rule_DOCK005(ctx):
         "entrypoint.")
 
 
+_DOCK006_TLS_RE = re.compile(
+    r"(?i)(?:^\s*RUN\s+.*(?:"
+    r"\bcurl\b[^#\n]*?(?:\s-[A-Za-z]*k\b|\s--insecure\b)|"
+    r"\bwget\b[^#\n]*?\s--no-check-certificate\b)"
+    r"|^\s*ENV\s+(?:NODE_TLS_REJECT_UNAUTHORIZED|PYTHONHTTPSVERIFY)\s*[=\s]\s*0\b)"
+)
+
+
+def rule_DOCK006(ctx):
+    """Dockerfile downloads or runtime TLS verification disabled."""
+    if ctx.lang != "docker":
+        return []
+    out = []
+    why = ("Disabling TLS certificate verification (`curl -k/--insecure`, "
+           "`wget --no-check-certificate`, or `NODE_TLS_REJECT_UNAUTHORIZED=0` / "
+           "`PYTHONHTTPSVERIFY=0`) accepts any MITM certificate, leaving "
+           "downloaded build artifacts unauthenticated (CWE-295).")
+    fix = ("Remove `-k`/`--insecure`/`--no-check-certificate` and the TLS "
+           "override env vars; install the required CA bundle or verify the "
+           "artifact's published checksum.")
+    for i, raw in enumerate(ctx.lines, 1):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        # Blank quoted string contents so sink-shaped text in echo "..." stays silent.
+        unquoted = re.sub(r'"[^"\\]*(?:\\.[^"\\]*)*"|\'[^\'\\]*(?:\\.[^\'\\]*)*\'', '""', raw)
+        if _DOCK006_TLS_RE.search(unquoted):
+            out.append(ctx.hit(
+                "DOCK006", "high",
+                "TLS verification disabled in Dockerfile", i,
+                why, fix))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # IaC wave (giants study 2026-12-01): the Snyk IaC / Checkmarx KICS /
 # Sonar IaC lesson — misconfiguration scanning is pattern work a
@@ -22294,6 +22319,7 @@ RULES = [
     ("DOCK003", ("docker",), rule_DOCK003),
     ("DOCK004", ("docker",), rule_DOCK004),
     ("DOCK005", ("docker",), rule_DOCK005),
+    ("DOCK006", ("docker",), rule_DOCK006),
     ("TMO001", ("go", "js"), rule_TMO001),
     ("XSS007", ("rb",), rule_XSS007),
     ("XSS008", ("cs",), rule_XSS008),
@@ -22351,7 +22377,7 @@ RULE_CWE = {
     # baked-in secrets (CWE-798).
     "ASSERT001": "CWE-617", "CLEAR001": "CWE-319",
     "DOCK001": "CWE-250", "DOCK002": "CWE-829", "DOCK003": "CWE-798",
-    "DOCK004": "CWE-829", "DOCK005": "CWE-250",
+    "DOCK004": "CWE-829", "DOCK005": "CWE-250", "DOCK006": "CWE-295",
     # wave 3: Rails XSS (CWE-79), web-storage tokens (CWE-922),
     # postMessage origin (CWE-707), pprof exposure (CWE-489 family —
     # debug code in production), zip-slip extraction (CWE-22).
@@ -26010,4 +26036,3 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
-
