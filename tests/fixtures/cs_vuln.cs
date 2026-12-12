@@ -30,6 +30,10 @@ public class Vulnerable
         var userInput = Request.Query["cmd"]; // tainted
         var query = Request.Query["q"]; // tainted
         var stream = Request.Body; // tainted
+        var fileName = Request.Query["file"]; // tainted
+        var text = File.ReadAllText("/var/data/" + fileName); // PATH001
+        File.WriteAllText(fileName, "hello"); // PATH001
+        var fs = new FileStream(fileName, FileMode.Open); // PATH001
 
         var cmd = new SqlCommand($"SELECT * FROM users WHERE id = {id}", conn); // SQLI006 (interpolation)
         var q = "SELECT * FROM users WHERE name = '" + name + "'"; // formatted

@@ -6,6 +6,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **PATH001 ported to C# (fixes #563)** — `File.*` helpers and the
+  `FileStream` constructor with a user-controlled path now fire
+  PATH001 (high), including `Copy`/`Move` destination paths. A fixed
+  literal path, tainted file contents with a fixed path, a sink named
+  only in a comment or a string literal, and a static verbatim path
+  stay silent; live `$"..."` interpolation fires, while `..`
+  traversal remains PATH002. C# fixtures extended and covered by
+  selftest; `scan --rules` lists PATH001 with `js,py,go,php,rb,rs,cs`; `CACHE_VERSION` 209.
+
 - **CSRF002 ported to Python (fixes #971)** — a Django view decorated
   with `@csrf_exempt` now fires CSRF002 (medium, CWE-352): the decorator
   switches off `CsrfViewMiddleware`'s anti-CSRF token check for that
