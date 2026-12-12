@@ -466,5 +466,40 @@ public IResult GenericProblem()
     {
         Console.Error.WriteLine(ex.ToString()); // ERR001-safe: logged server-side only
         return Results.Problem("Something went wrong"); // ERR001-safe: generic message
+// --- Issue #844: MASS001-safe model binding (C#) ---
+[Route("api/users")]
+public class SafeUsersController : ControllerBase
+{
+    private readonly AppDbContext _db;
+    public SafeUsersController(AppDbContext db) { _db = db; }
+
+    // DTO: only the permitted fields are bound.
+    [HttpPost]
+    public IActionResult Create(CreateUserDto dto)
+    {
+        var user = new User { Name = dto.Name, Email = dto.Email };
+        _db.Users.Add(user);
+        _db.SaveChanges();
+        return Ok(user);
+    }
+
+    // [Bind(Include = ...)] narrows the bound properties.
+    [HttpPost("bound")]
+    public IActionResult CreateBound([Bind(Include = "Name,Email")] User user)
+    {
+        _db.Users.Add(user);
+        _db.SaveChanges();
+        return Ok(user);
+    }
+
+    // Explicit-field assignment: the entity is built by hand, so the
+    // bound parameter itself never reaches the sink.
+    [HttpPost("explicit")]
+    public IActionResult CreateExplicit(User user)
+    {
+        var entity = new User { Name = user.Name, Email = user.Email };
+        _db.Users.Add(entity);
+        _db.SaveChanges();
+        return Ok(entity);
     }
 }

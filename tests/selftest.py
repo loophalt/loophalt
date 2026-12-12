@@ -378,7 +378,7 @@ EXPECTED = {
                      "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "CRY007", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005", "HDR002", "CRY008", "CRY009", "CRY010", "CRY011"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001", "XSS005"},    "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001", "ASSERT001", "DISP001", "XSS005", "DOS001", "SSH001", "CORS002", "SSTI001", "SEC007", "ERR001", "CRY008", "CRY009", "CRY010", "CRY011"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001", "ASSERT001", "DISP001", "XSS005", "DOS001", "SSH001", "CORS002", "SSTI001", "SEC007", "ERR001", "CRY008", "CRY009", "CRY010", "CRY011", "MASS001"},
     "cs_razor_vuln.cshtml": {"XSS005"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
@@ -473,7 +473,7 @@ PINNED_MATRIX = {
     ("KUB004", "yaml"), ("KUB007", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
     ("LDAP001", "rb"), ("LDAP001", "cs"), ("LDAP001", "rs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LOG001", "cs"), ("LOG001", "rs"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
-    ("LOG002", "py"), ("LOG002", "rb"), ("LOG002", "cs"), ("LS001", "js"), ("MASS001", "go"), ("MASS001", "py"), ("MASS001", "rb"), ("MASS001", "rs"), ("MSG001", "js"),
+    ("LOG002", "py"), ("LOG002", "rb"), ("LOG002", "cs"), ("LS001", "js"), ("MASS001", "go"), ("MASS001", "py"), ("MASS001", "rb"), ("MASS001", "rs"), ("MASS001", "cs"), ("MSG001", "js"),
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
     ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
@@ -8976,6 +8976,149 @@ class TestFixtures(unittest.TestCase):
             set(),
             "inline Number() cast must stay silent")
 
+    def test_mass001_csharp_mass_assignment(self):
+        """MASS001 (issue #844): a controller action taking an entity
+        type and passing it straight to an EF Add / Update / AddRange /
+        Attach fires; a dedicated DTO / input-model parameter, a
+        [Bind(Include = ...)] parameter, explicit-field construction,
+        a sink named only in a comment, an expression-bodied action
+        and a non-action method in a plain class stay silent; a sink
+        call split across lines still counts."""
+        code = (
+            "using Microsoft.AspNetCore.Mvc;\n"                     # 1
+            "[Route(\"api/users\")]\n"                               # 2
+            "public class UsersController : ControllerBase\n"       # 3
+            "{\n"                                                    # 4
+            "    private readonly AppDbContext _db;\n"              # 5
+            "    public UsersController(AppDbContext db) { _db = db; }\n"  # 6
+            "\n"                                                     # 7
+            "    [HttpPost]\n"                                       # 8
+            "    public IActionResult Create(User user)\n"           # 9
+            "    {\n"                                                # 10
+            "        _db.Users.Add(user);\n"                         # 11 MASS001
+            "        _db.SaveChanges();\n"                           # 12
+            "        return Ok(user);\n"                             # 13
+            "    }\n"                                                # 14
+            "\n"                                                     # 15
+            "    [HttpPut(\"{id}\")]\n"                              # 16
+            "    public IActionResult Replace(int id, User user)\n"  # 17
+            "    {\n"                                                # 18
+            "        _db.Users.Update(user);\n"                      # 19 MASS001
+            "        _db.SaveChanges();\n"                           # 20
+            "        return Ok(user);\n"                             # 21
+            "    }\n"                                                # 22
+            "\n"                                                     # 23
+            "    [HttpPost(\"bulk\")]\n"                             # 24
+            "    public IActionResult CreateMany(List<User> users)\n"  # 25
+            "    {\n"                                                # 26
+            "        _db.Users.AddRange(users);\n"                   # 27 MASS001
+            "        _db.SaveChanges();\n"                           # 28
+            "        return Ok();\n"                                 # 29
+            "    }\n"                                                # 30
+            "\n"                                                     # 31
+            "    [HttpPost]\n"                                       # 32
+            "    public IActionResult CreateDto(CreateUserDto dto)\n"  # 33
+            "    {\n"                                                # 34
+            "        var user = new User { Name = dto.Name };\n"     # 35
+            "        _db.Users.Add(user);\n"                         # 36 silent
+            "        _db.SaveChanges();\n"                           # 37
+            "        return Ok(user);\n"                             # 38
+            "    }\n"                                                # 39
+            "\n"                                                     # 40
+            "    [HttpPost]\n"                                       # 41
+            "    public IActionResult CreateBound([Bind(Include = \"Name,Email\")] User user)\n"  # 42
+            "    {\n"                                                # 43
+            "        _db.Users.Add(user);\n"                         # 44 silent
+            "        _db.SaveChanges();\n"                           # 45
+            "        return Ok(user);\n"                             # 46
+            "    }\n"                                                # 47
+            "\n"                                                     # 48
+            "    [HttpPost]\n"                                       # 49
+            "    public IActionResult CreateExplicit(User user)\n"   # 50
+            "    {\n"                                                # 51
+            "        var entity = new User { Name = user.Name };\n"  # 52
+            "        _db.Users.Add(entity);\n"                       # 53 silent
+            "        _db.SaveChanges();\n"                           # 54
+            "        return Ok(entity);\n"                            # 55
+            "    }\n"                                                # 56
+            "\n"                                                     # 57
+            "    [HttpPost]\n"                                       # 58
+            "    public IActionResult CreateRequest(CreateUserRequest req)\n"  # 59
+            "    {\n"                                                # 60
+            "        var user = new User { Name = req.Name };\n"     # 61
+            "        _db.Users.Add(user);\n"                         # 62 silent
+            "        _db.SaveChanges();\n"                           # 63
+            "        return Ok(user);\n"                             # 64
+            "    }\n"                                                # 65
+            "\n"                                                     # 66
+            "    [HttpPost]\n"                                       # 67
+            "    public IActionResult CreateSplit(User user)\n"      # 68
+            "    {\n"                                                # 69
+            "        _db.Users.Add(\n"                               # 70 MASS001
+            "            user);\n"                                    # 71
+            "        _db.SaveChanges();\n"                           # 72
+            "        return Ok(user);\n"                             # 73
+            "    }\n"                                                # 74
+            "\n"                                                     # 75
+            "    [HttpPost]\n"                                       # 76
+            "    public IActionResult CreateCommented(User user)\n"  # 77
+            "    {\n"                                                # 78
+            "        // _db.Users.Add(user);\n"                      # 79 silent
+            "        _db.SaveChanges();\n"                           # 80
+            "        return Ok(user);\n"                             # 81
+            "    }\n"                                                # 82
+            "\n"                                                     # 83
+            "    [HttpPost]\n"                                       # 84
+            "    public IActionResult CreateExpr(User user) => Ok(user);\n"  # 85 silent
+            "}\n"                                                    # 86
+            "\n"                                                     # 87
+            "public class UserService\n"                            # 88
+            "{\n"                                                    # 89
+            "    public void SaveUser(User user)\n"                  # 90
+            "    {\n"                                                # 91
+            "        _db.Users.Add(user);\n"                         # 92 silent
+            "        _db.SaveChanges();\n"                           # 93
+            "    }\n"                                                # 94
+            "}\n"                                                    # 95
+        )
+        findings = self._scan_source(code, ".cs")
+        by_key = {(f["rule_id"], f["line"]): f for f in findings}
+        for ln in (11, 19, 27, 70):
+            self.assertIn(("MASS001", ln), by_key,
+                          f"MASS001 line {ln} missing")
+            self.assertEqual(by_key[("MASS001", ln)]["severity"], "high")
+        self.assertIn("user", by_key[("MASS001", 11)]["taint_flow"])
+        self.assertIn("Add", by_key[("MASS001", 11)]["taint_flow"])
+        for ln in (36, 44, 53, 62, 79, 85, 92):
+            self.assertNotIn(ln, {f["line"] for f in findings},
+                             f"line {ln}: safe counterpart flagged")
+        self.assertEqual(
+            [f["rule_id"] for f in findings if f["line"] == 36], [])
+        self.assertEqual(
+            [f["rule_id"] for f in findings if f["line"] == 92], [])
+
+    def test_csharp_mass001_fixture_lines(self):
+        """Issue #844: every MASS001-marked line in cs_vuln.cs fires
+        MASS001 (high), and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "cs_vuln.cs"))
+        mass_lines = {f["line"] for f in findings
+                      if f["rule_id"] == "MASS001"}
+        with open(os.path.join(FIX, "cs_vuln.cs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// MASS001" in line
+        }
+        self.assertEqual(
+            mass_lines, expected_lines,
+            "MASS001 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - mass_lines)}, "
+            f"extra {sorted(mass_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "MASS001"}, {"high"})
+
     def test_disp001_ruby_dynamic_dispatch(self):
         """DISP001 (issue #215): send / public_send / __send__ with a
         tainted method name and .constantize on a tainted class name
@@ -13626,12 +13769,14 @@ class TestCache(unittest.TestCase):
         ported to C# (issue #779), and to 167 when LIB001 was
         ported to JavaScript (issue #970; version assigned by
         the maintainer for this PR), and to 181 when ERR001 was
-        ported to C# (issue #709); the version-3
+        ported to C# (issue #709), and to 186 for the post-quantum
+        CRY008-CRY011 rules, and to 193 when MASS001 was ported
+        to C# (issue #844); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 186,
-                         "CACHE_VERSION must be 186 after the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 193,
+                         "CACHE_VERSION must be 193 after the MASS001 C# port (issue #844) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "

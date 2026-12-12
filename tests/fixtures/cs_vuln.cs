@@ -511,3 +511,42 @@ class PqcVuln {
     object DsaKey = DSA.Create(); // CRY010
     string Cipher = "aes-128-gcm"; // CRY011
 }
+// --- Issue #844: MASS001 mass assignment via model binding (C#) ---
+[Route("api/users")]
+public class UsersController : ControllerBase
+{
+    private readonly AppDbContext _db;
+    public UsersController(AppDbContext db) { _db = db; }
+
+    [HttpPost]
+    public IActionResult Create(User user)
+    {
+        _db.Users.Add(user); // MASS001
+        _db.SaveChanges();
+        return Ok(user);
+    }
+
+    [HttpPut("{id}")]
+    public IActionResult Replace(int id, User user)
+    {
+        _db.Users.Update(user); // MASS001
+        _db.SaveChanges();
+        return Ok(user);
+    }
+
+    [HttpPost("bulk")]
+    public IActionResult CreateMany(List<User> users)
+    {
+        _db.Users.AddRange(users); // MASS001
+        _db.SaveChanges();
+        return Ok();
+    }
+
+    [HttpPost("attach")]
+    public IActionResult AttachUser(User user)
+    {
+        _db.Users.Attach(user); // MASS001
+        _db.SaveChanges();
+        return Ok();
+    }
+}
