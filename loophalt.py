@@ -441,7 +441,7 @@ CACHE_VERSION = 203
 # v204: CSRF002 now checks JavaScript files (issue #1011), so previously
 # silent csurf/csrf-csrf ignoreMethods lists naming POST/PUT/PATCH/DELETE
 # are now reported and caches need rescanning.
-CACHE_VERSION = 204
+CACHE_VERSION = 215
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
