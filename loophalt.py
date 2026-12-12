@@ -452,6 +452,10 @@ CACHE_VERSION = 205
 # Version 206 was assigned for this PR by the maintainer (205 was
 # taken by TF012 in #1024, merged ahead of this one).
 CACHE_VERSION = 206
+# v209: SES001 now checks Ruby files (issue #926), so previously
+# silent Rails logins that write session[:user_id] without calling
+# reset_session first are now reported and caches need rescanning.
+CACHE_VERSION = 209
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -17733,6 +17737,74 @@ _SES001_PY_FIX = ("Call django.contrib.auth.login(request, user), or call "
                   "request.session.cycle_key() before writing the identity, "
                   "so the session key changes at login.")
 
+# SES001, Ruby half (issue #926). A Rails login that authenticates and
+# then writes the identity into session[:user_id] without calling
+# reset_session first keeps the pre-login session ID valid — the same
+# fixation hole the PHP and Python branches report (CWE-384).
+_SES001_RB_AUTH = re.compile(
+    r"\b(?:authenticate_by|authenticate|log_in|login)\b|valid_password\?")
+_SES001_RB_WRITE = re.compile(
+    r"(?<![\w$])session\s*\[\s*"
+    r"(?::(?:user_id|current_user_id|user|current_user|account_id|"
+    r"admin_id|member_id)|[\"'](?:user_id|current_user_id|user|"
+    r"current_user|account_id|admin_id|member_id)[\"'])\s*\]"
+    r"\s*=(?!=)")
+_SES001_RB_RESET = re.compile(r"\breset_session\b")
+_SES001_RB_WHY = ("Authenticating and then writing the identity into "
+                  "session[:user_id] without calling reset_session "
+                  "first keeps the pre-login session ID valid. An "
+                  "attacker who fixates that ID and then gets the "
+                  "victim to log in owns the authenticated session "
+                  "(CWE-384).")
+_SES001_RB_FIX = ("Call reset_session before writing the identity "
+                  "into the session, so the session ID changes at "
+                  "login.")
+
+
+def _ses001_rb(ctx):
+    """Line numbers (1-based) of Rails logins that never reset the session.
+
+    Fires on the session identity write when the enclosing method (or,
+    with no enclosing method, the file) authenticates before the write
+    and never calls reset_session before it. A reset_session before
+    the write stays silent, as do commented-out writes, writes named
+    only in a string, and ordinary session writes with no
+    authentication in scope.
+    """
+    code_lines = [_code_line(line, "rb") for line in ctx.lines]
+    # Method spans by def/end at the same indentation.
+    spans = []
+    for idx, code in enumerate(code_lines):
+        m = re.match(r"^(\s*)def\s+[A-Za-z_]\w*[!?=]?", code)
+        if not m:
+            continue
+        indent = m.group(1)
+        end = len(code_lines) - 1
+        for j in range(idx + 1, len(code_lines)):
+            if re.match(r"^" + re.escape(indent) + r"end\b",
+                        code_lines[j]):
+                end = j
+                break
+        spans.append((idx, end))
+    lines = []
+    for idx, code in enumerate(code_lines):
+        m = _SES001_RB_WRITE.search(code)
+        if not m or _in_string(code, m.start(), "rb"):
+            continue
+        span = None
+        for start, end in spans:
+            if start <= idx <= end and (
+                    span is None or end - start < span[1] - span[0]):
+                span = (start, end)
+        lo = span[0] if span else 0
+        before = code_lines[lo:idx]
+        if any(_SES001_RB_RESET.search(c) for c in before):
+            continue
+        if not any(_SES001_RB_AUTH.search(c) for c in before):
+            continue
+        lines.append(idx + 1)
+    return lines
+
 
 def _ses001_py(ctx):
     """Line numbers (1-based) of Python logins that never rotate the key.
@@ -17804,6 +17876,12 @@ def rule_SES001(ctx):
     """PHP session fixation: session_id() with user-controlled input;
     Python: a manual Django login (authenticate() then request.session[...])
     that never rotates the session key."""
+    if ctx.lang == "rb":
+        return [ctx.hit(
+            "SES001", "medium",
+            "Rails login without reset_session (session fixation)",
+            lineno, _SES001_RB_WHY, _SES001_RB_FIX)
+            for lineno in _ses001_rb(ctx)]
     if ctx.lang == "py":
         return [ctx.hit(
             "SES001", "medium",
@@ -22747,7 +22825,7 @@ RULES = [
     ("KUB007", ("yaml",), rule_KUB007),
     ("KUB006", ("yaml",), rule_KUB006),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
-    ("SES001", ("php", "py"), rule_SES001),
+    ("SES001", ("php", "py", "rb"), rule_SES001),
 
 ]
 

@@ -381,3 +381,18 @@ class ApiSecureHeadersController < ActionController::API
     response.headers["X-Frame-Options"] = "DENY" # HDR002-safe: DENY
   end
 end
+
+# --- Issue #926: reset_session before the identity write stays silent ---
+class SafeSessionsController < ApplicationController
+  def create
+    user = User.authenticate(params[:email], params[:password])
+    reset_session
+    session[:user_id] = user.id
+    redirect_to root_path
+  end
+
+  def theme
+    session[:theme] = "dark"
+  end
+end
+# session[:user_id] = user.id

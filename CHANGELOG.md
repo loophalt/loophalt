@@ -6,6 +6,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **SES001 ported to Ruby (fixes #926)** — a Rails login that authenticates and then writes `session[:user_id]` (or a similar identity key) with no `reset_session` call before the write in the same action now fires SES001 (medium, CWE-384). `reset_session` before the assignment, commented-out writes, writes named only in a string, and ordinary session writes with no authentication in scope stay silent. Ruby fixtures extended and covered by selftest (the pinned pair is `SES001 rb`); `scan --rules` lists SES001 with `php,py,rb`; `CACHE_VERSION` 209.
+
 - **REDOS001 ported to C# (fixes #912)** — `new Regex("(a+)+$")` and
   the static `Regex.IsMatch` / `Match` / `Matches` / `Replace` / `Split`
   calls with a literal nested-quantifier pattern now fire REDOS001

@@ -494,3 +494,12 @@ pqc_rsa = OpenSSL::PKey::RSA.new(2048) # CRY008
 pqc_ec = OpenSSL::PKey::EC.generate('prime256v1') # CRY009
 pqc_dh = OpenSSL::PKey::DH.new(2048) # CRY010
 pqc_cipher = 'aes-128-gcm' # CRY011
+
+# --- Issue #926: Rails login without reset_session (SES001) ---
+class SessionsController < ApplicationController
+  def create
+    user = User.authenticate(params[:email], params[:password])
+    session[:user_id] = user.id # SES001
+    redirect_to root_path
+  end
+end
