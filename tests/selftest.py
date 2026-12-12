@@ -345,7 +345,7 @@ EXPECTED = {
     "mktemp_vuln.js": {"PATH003", "PATH001"},
     "mktemp_vuln.php": {"PATH003", "PATH001"},
     "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", "TF012", "TF011", },
-    "k8s_vuln.yaml": {"KUB006", "KUB007", "KUB001", "KUB002", "KUB003", "KUB004", "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", },
+    "k8s_vuln.yaml": {"KUB006", "KUB007", "KUB001", "KUB002", "KUB003", "KUB004", "KUB005", "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", },
     "go_vuln.go": {"SEC006", "SEC001", "SEC002", "SEC005", "SQLI003", "CMD003", "CRY003", "CRY004", "RAND003",
                    "TLS004", "TLS002", "REDOS001", "LOG001", "LOG002", "XSS005", "AUTH001",
                    "HDR001", "UPL001", "CRY005", "ERR001", "CORS001", "JWT002",
@@ -472,7 +472,7 @@ PINNED_MATRIX = {
      ("JWT001", "rs"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
-    ("KUB004", "yaml"), ("KUB007", "yaml"), ("KUB006", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
+    ("KUB004", "yaml"), ("KUB005", "yaml"), ("KUB007", "yaml"), ("KUB006", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
     ("LDAP001", "rb"), ("LDAP001", "cs"), ("LDAP001", "rs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LOG001", "cs"), ("LOG001", "rs"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
     ("LOG002", "py"), ("LOG002", "rb"), ("LOG002", "cs"), ("LS001", "js"), ("MASS001", "go"), ("MASS001", "py"), ("MASS001", "rb"), ("MASS001", "rs"), ("MSG001", "js"),
@@ -1710,8 +1710,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 134, "SARIF should list all 134 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 134,
+        self.assertEqual(len(rules), 135, "SARIF should list all 135 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 135,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -2020,7 +2020,7 @@ class TestFixtures(unittest.TestCase):
         validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 134 rules with full        descriptions and help links (issue #7), and the empty document
+        """A clean scan (0 results) still lists all 135 rules with full        descriptions and help links (issue #7), and the empty document
         validates — zero results is a valid SARIF document, not a
         defect (Sourcery follow-up to PRs #65/#67)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
@@ -2028,7 +2028,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 134)
+        self.assertEqual(len(rules), 135)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -2437,7 +2437,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("134 rules total", proc.stdout)
+        self.assertIn("135 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2778,8 +2778,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 134,
-                         "--rules should list 134 rule IDs")
+        self.assertEqual(len(ids), 135,
+                         "--rules should list 135 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -13727,12 +13727,12 @@ class TestCache(unittest.TestCase):
         ported to Go (issue #77; version reserved by the maintainer
         for this PR), and to 204 when REDOS001 was ported to C#
         (issue #912), and to 205 when TF012 landed (issue #1016),
-        and to 206 when TF011 landed (issue #1015); the version-3
+        and to 206 when TF011 landed (issue #1015), and to 207 when KUB005 was added (issue #929); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 206,
-                         "CACHE_VERSION must be 206 after TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 207,
+                         "CACHE_VERSION must be 207 after KUB005 was added (issue #929) landed on top of TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "
@@ -20677,6 +20677,368 @@ class TestIssue912Redos001CSharp(unittest.TestCase):
         self.assertEqual(
             {f["severity"] for f in findings
              if f["rule_id"] == "REDOS001"}, {"medium"})
+
+
+
+class TestIssue929Kub005RunAsRoot(unittest.TestCase):
+    """KUB005: container runs as root (issue #929)."""
+
+    @staticmethod
+    def _scan_yaml(code):
+        with tempfile.NamedTemporaryFile(suffix=".yaml", mode="w",
+                                         delete=False) as tmp:
+            tmp.write(code)
+            path = tmp.name
+        try:
+            _code, findings = scan(path)
+        finally:
+            os.unlink(path)
+        return findings
+
+    def _kub005(self, code):
+        return [f for f in self._scan_yaml(code) if f["rule_id"] == "KUB005"]
+
+    def test_run_as_root_fires(self):
+        # Issue #929: the probe snippet must fire on the
+        # runAsUser / runAsNonRoot lines.
+        code = (
+            "apiVersion: apps/v1\n"
+            "kind: Deployment\n"
+            "spec:\n"
+            "  template:\n"
+            "    spec:\n"
+            "      containers:\n"
+            "        - name: app\n"
+            "          image: nginx:1.25\n"
+            "          securityContext:\n"
+            "            runAsUser: 0\n"
+            "            runAsNonRoot: false\n"
+        )
+        hits = self._kub005(code)
+        self.assertEqual({f["line"] for f in hits}, {10, 11},
+                         "runAsUser: 0 / runAsNonRoot: false should fire")
+        self.assertEqual({f["severity"] for f in hits}, {"medium"})
+        self.assertEqual({f["cwe"] for f in hits}, {"CWE-250"})
+
+    def test_safe_forms_stay_silent(self):
+        # Issue #929: a non-root UID, runAsNonRoot: true and
+        # commented-out code must stay silent.
+        code = (
+            "apiVersion: apps/v1\n"
+            "kind: Deployment\n"
+            "spec:\n"
+            "  template:\n"
+            "    spec:\n"
+            "      containers:\n"
+            "        - name: app\n"
+            "          image: nginx:1.25\n"
+            "          securityContext:\n"
+            "            runAsUser: 10001\n"
+            "            runAsNonRoot: true\n"
+            "# runAsUser: 0\n"
+        )
+        self.assertEqual(self._kub005(code), [],
+                         "safe runAsUser / runAsNonRoot forms should stay silent")
+
+    def test_k8s_fixture_lines(self):
+        """Every KUB005 line in k8s_vuln.yaml fires KUB005, and
+        k8s_clean.yaml stays silent for KUB005."""
+        _code, findings = scan(os.path.join(FIX, "k8s_vuln.yaml"))
+        hit_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "KUB005"}
+        self.assertEqual(hit_lines, {16, 17},
+                         "k8s_vuln.yaml: KUB005 fixture lines mismatch")
+        _code, clean = scan(os.path.join(FIX, "k8s_clean.yaml"))
+        self.assertEqual([f for f in clean if f["rule_id"] == "KUB005"], [],
+                         "k8s_clean.yaml: KUB005 must stay silent")
+
+class TestXss005CSharp(unittest.TestCase):
+    """Issue #848: XSS005 C# Html.Raw() rendering dynamic values
+    without HTML encoding, in .cs and in Razor (.cshtml) views."""
+
+    def _scan(self, src, suffix=".cs"):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=suffix, mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "XSS005"]
+        finally:
+            os.unlink(path)
+
+    def test_dynamic_html_raw_fires_high(self):
+        cases = [
+            ("public class T {\n"
+             "    public void M(string name) {\n"
+             "        var h = Html.Raw(name);\n"
+             "    }\n}\n", ".cs"),
+            ("@model string Name\n"
+             "<h1>@Html.Raw(Model.Name)</h1>\n", ".cshtml"),
+            ("public class T {\n"
+             "    public void M(HttpRequest Request) {\n"
+             "        var h = Html.Raw(Request.Query[\"bio\"]);\n"
+             "    }\n}\n", ".cs"),
+            ("public class T {\n"
+             "    public void M(string name) {\n"
+             "        var h = Html.Raw($\"Hello {name}\");\n"
+             "    }\n}\n", ".cs"),
+            ("public class T {\n"
+             "    public void M(string name) {\n"
+             "        var h = Html.Raw(\"Hello \" + name);\n"
+             "    }\n}\n", ".cs"),
+        ]
+        for src, suffix in cases:
+            hits = self._scan(src, suffix)
+            self.assertEqual(len(hits), 1,
+                             f"expected 1 XSS005 for ({suffix}):\n{src}")
+            self.assertEqual(hits[0].severity, "high")
+
+    def test_literal_and_encoded_stay_silent(self):
+        clean_cs = (
+            "using System.Web;\n"
+            "public class T {\n"
+            "    public void M(string name) {\n"
+            "        var a = Html.Raw(\"<b>static</b>\");\n"
+            "        var b = Html.Raw(HttpUtility.HtmlEncode(name));\n"
+            "        var c = Html.Raw(HtmlEncoder.Default.Encode(name));\n"
+            "    }\n}\n"
+        )
+        self.assertEqual(self._scan(clean_cs, ".cs"), [])
+        clean_cshtml = (
+            "@model string Name\n"
+            "<h1>@Html.Raw(\"static\")</h1>\n"
+            "<h1>@Html.Raw(HtmlEncoder.Default.Encode(Model.Name))</h1>\n"
+            "<h1>@Model.Name</h1>\n"
+        )
+        self.assertEqual(self._scan(clean_cshtml, ".cshtml"), [])
+
+    def test_commented_sink_stays_silent(self):
+        src = ("public class T {\n"
+               "    public void M(string name) {\n"
+               "        // Html.Raw(name);\n"
+               "        var ok = 1;\n"
+               "    }\n}\n")
+        self.assertEqual(self._scan(src, ".cs"), [])
+
+
+
+class TestIssue913Xss005PhpBlade(unittest.TestCase):
+    """Issue #913: XSS005 PHP / Laravel Blade unescaped output."""
+
+    def _scan_php(self, src, suffix=".blade.php"):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=suffix, mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "XSS005"]
+        finally:
+            os.unlink(path)
+
+    def test_direct_request_sources_fire_high(self):
+        cases = [
+            "<div>{!! $request->input('name') !!}</div>\n",
+            "<div>{!! $request->name !!}</div>\n",
+            "<div>{!! $request->query('page') !!}</div>\n",
+            "<div>{!! $request->get('q') !!}</div>\n",
+            "<div>{!! $_GET['q'] !!}</div>\n",
+            "<div>{!! $_POST['q'] !!}</div>\n",
+            "<div>{!! $_SERVER['REQUEST_URI'] !!}</div>\n",
+            "<div>{!! request('q') !!}</div>\n",
+            "<div>{!! request()->input('q') !!}</div>\n",
+            "<div>{!! Request::input('q') !!}</div>\n",
+            "<div>{!! Input::get('q') !!}</div>\n",
+            "<div>{!! Route::input('user') !!}</div>\n",
+            "<div>{!! strip_tags($request->input('bio')) !!}</div>\n",
+        ]
+        for src in cases:
+            hits = self._scan_php(src)
+            self.assertEqual(len(hits), 1,
+                             f"expected 1 XSS005 for:\n{src}")
+            self.assertEqual(hits[0].severity, "high")
+            self.assertEqual(hits[0].line, 1)
+
+    def test_tainted_variable_and_interpolation_fire(self):
+        cases = [
+            "<?php $n = $_GET['n']; ?>\n<div>{!! $n !!}</div>\n",
+            "<?php $n = $_POST['n']; ?>\n<div>{!! $n !!}</div>\n",
+            '<?php $n = $_GET[\'n\']; ?>\n'
+            '<div>{!! "<p>$n</p>" !!}</div>\n',
+            '<?php $n = $_GET[\'n\']; ?>\n'
+            '<div>{!! "<p>{$n}</p>" !!}</div>\n',
+            "<div>{!!\n    $request->input('name')\n!!}</div>\n",
+        ]
+        for src in cases:
+            hits = self._scan_php(src)
+            self.assertEqual(len(hits), 1,
+                             f"expected 1 XSS005 for:\n{src}")
+            self.assertEqual(hits[0].severity, "high")
+        self.assertEqual(self._scan_php(cases[-1])[0].line, 1,
+                         "a multi-line directive is reported where it opens")
+
+    def test_escaped_literal_and_comment_forms_stay_silent(self):
+        clean = (
+            "<div>{{ $name }}</div>\n"
+            "<div>{{ $request->input('name') }}</div>\n"
+            "<div>{!! '<b>static</b>' !!}</div>\n"
+            '<div>{!! "<b>x</b>" !!}</div>\n'
+            "<div>{!! 'a' . 'b' !!}</div>\n"
+            "<div>{!! e($request->input('n')) !!}</div>\n"
+            "<div>{!! htmlspecialchars($_GET['n'], ENT_QUOTES) !!}</div>\n"
+            "<div>{!! htmlentities($request->input('n')) !!}</div>\n"
+            "{{-- {!! $request->input('x') !!} --}}\n"
+            "{{--\n{!! $_GET['x'] !!}\n--}}\n"
+            "<div>@{!! $request->input('x') !!}</div>\n"
+            "<div>{!! $trustedHtml !!}</div>\n"
+            "<?php // {!! $request->input('x') !!} ?>\n"
+            "<?php /* {!! $_GET['x'] !!} */ ?>\n"
+            '<?php $note = "{!! $request->input(\'x\') !!}"; ?>\n'
+        )
+        self.assertEqual(self._scan_php(clean), [],
+                         "escaped/literal/comment Blade forms stay silent")
+
+    def test_php_suffix_also_scans(self):
+        hits = self._scan_php(
+            "<div>{!! $request->input('name') !!}</div>\n", ".php")
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].severity, "high")
+
+    def test_php_fixture_lines(self):
+        """Every XSS005-marked {!! line in the PHP fixtures fires
+        XSS005, and no other line in them does."""
+        for name in ("php_vuln.php", "php_vuln.phtml"):
+            _code, findings = scan(os.path.join(FIX, name))
+            hit_lines = {f["line"] for f in findings
+                         if f["rule_id"] == "XSS005"}
+            with open(os.path.join(FIX, name), encoding="utf-8") as fh:
+                lines = fh.readlines()
+            expected_lines = {
+                i for i, line in enumerate(lines, 1)
+                if "{!!" in line and "XSS005" in line
+            }
+            self.assertEqual(
+                hit_lines, expected_lines,
+                f"{name}: XSS005 fixture lines mismatch: "
+                f"missing {sorted(expected_lines - hit_lines)}, "
+                f"extra {sorted(hit_lines - expected_lines)}")
+            self.assertEqual(
+                {f["severity"] for f in findings
+                 if f["rule_id"] == "XSS005"}, {"high"})
+
+    def test_blade_fixture_lines(self):
+        """Every XSS005-marked {!! line in blade_vuln.blade.php fires
+        XSS005, and no other line in it does."""
+        name = "blade_vuln.blade.php"
+        _code, findings = scan(os.path.join(FIX, name))
+        hit_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "XSS005"}
+        with open(os.path.join(FIX, name), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "{!!" in line and "XSS005" in line
+        }
+        self.assertEqual(
+            hit_lines, expected_lines,
+            f"{name}: XSS005 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - hit_lines)}, "
+            f"extra {sorted(hit_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "XSS005"}, {"high"})
+
+
+
+class TestKubernetesSeccomp(unittest.TestCase):
+    def test_block_settings(self):
+        cases = [('securityContext:\n  seccompProfile:\n    type: Unconfined\n', 1),
+         ("seccompProfile:\n  type: 'Unconfined' # unsafe\n", 1),
+         ('seccompProfile:\n  type: RuntimeDefault\n', 0),
+         ('seccompProfile:\n  type: Localhost\n', 0),
+         ('# seccompProfile:\n#   type: Unconfined\n', 0),
+         ('note: "seccompProfile: type: Unconfined"\n', 0),
+         ('note: |\n  seccompProfile:\n    type: Unconfined\n', 0),
+         ('seccompProfile:\n  type: RuntimeDefault\nother:\n  type: Unconfined\n', 0),
+         ('note: "example\n  seccompProfile:\n    type: Unconfined\nend"\n', 0),
+         ('notes:\n  - |\n    seccompProfile:\n      type: Unconfined\n', 0),
+         ('notes:\n  - "example\n    seccompProfile:\n      type: Unconfined\n    end"\n', 0),
+         ('metadata:\n'
+          '  annotations:\n'
+          '    example: "a # comment"\n'
+          'spec:\n'
+          '  securityContext:\n'
+          '    seccompProfile:\n'
+          '      type: Unconfined\n',
+          1),
+         ("note: user's example\nseccompProfile:\n  type: Unconfined\n", 1)]
+        for source, expected in cases:
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as directory:
+                path = os.path.join(directory, "pod.yaml")
+                with open(path, "w", encoding="utf-8") as stream:
+                    stream.write(source)
+                _, findings = scan(path)
+                hits = [f for f in findings if f["rule_id"] == "KUB007"]
+                self.assertEqual(len(hits), expected)
+
+
+
+
+class TestIssue705Ssti001CSharp(unittest.TestCase):
+    """SSTI001 must catch C# RazorLight / Scriban / RazorEngine renders
+    of a user-controlled template string, and stay silent on fixed
+    templates (issue #705)."""
+
+    def _ssti_lines(self, code):
+        with tempfile.NamedTemporaryFile(suffix=".cs", mode="w",
+                                         delete=False) as tmp:
+            tmp.write(code)
+            path = tmp.name
+        try:
+            _code, findings = scan(path)
+        finally:
+            os.unlink(path)
+        return [f["line"] for f in findings if f["rule_id"] == "SSTI001"]
+
+    def test_csharp_dynamic_template_positive_cases(self):
+        cases = [
+            ('await engine.CompileRenderStringAsync("key", Request.Query["tpl"], null);\n', [1]),
+            ('await engine.CompileRenderStringAsync("key", "Hi " + Request.Query["tpl"], null);\n', [1]),
+            ('await engine.CompileRenderStringAsync("key", $"Hi {Request.Query["tpl"]}", null);\n', [1]),
+            ('await engine.CompileRenderAsync(Request.Query["tpl"], null);\n', [1]),
+            ('var html = Template.Parse(Request.Query["tpl"]).Render(model);\n', [1]),
+            ('var html = Template.Parse("Hello " + Request.Query["tpl"]).Render(model);\n', [1]),
+            ('var html = Engine.Razor.RunCompile(Request.Query["tpl"], "key", null, null);\n', [1]),
+            ('var html = Engine.Razor.Parse(Request.Query["tpl"], model);\n', [1]),
+            ('var t = Request.Query["tpl"];\n'
+             'await engine.CompileRenderStringAsync("key", t, null);\n', [2]),
+            ('var t = Request.Query["tpl"];\n'
+             'var html = Template.Parse(t).Render(model);\n', [2]),
+        ]
+        for src, expected in cases:
+            with self.subTest(src=src.strip().splitlines()[-1]):
+                self.assertEqual(self._ssti_lines(src), expected)
+
+    def test_csharp_fixed_template_negative_cases(self):
+        cases = [
+            'await engine.CompileRenderStringAsync("key", "<h1>Hello</h1>", null);\n',
+            'await engine.CompileRenderAsync("welcome", null);\n',
+            'var html = Template.Parse("<h1>Hello</h1>").Render(model);\n',
+            'var html = Engine.Razor.RunCompile("<h1>Hello</h1>", "key", null, null);\n',
+            'var html = Engine.Razor.Parse("<h1>Hello</h1>", model);\n',
+            # Fixed template, user data only as the model.
+            'var html = Template.Parse("<h1>{{ name }}</h1>").Render(new { name = Request.Query["name"] });\n',
+            # A sink named only in a comment stays silent.
+            '// await engine.CompileRenderStringAsync("key", Request.Query["tpl"], null);\n',
+        ]
+        for src in cases:
+            with self.subTest(src=src.strip()):
+                self.assertEqual(self._ssti_lines(src), [])
 
 
 if __name__ == "__main__":
