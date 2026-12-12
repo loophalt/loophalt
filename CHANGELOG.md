@@ -6,6 +6,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **COOKIE001 ported to C# (fixes #465)** — ASP.NET
+  `Response.Cookies.Append(...)`, `new Cookie(...)` and
+  `HttpCookie` setups that omit `Secure` / `HttpOnly` / `SameSite`
+  (or explicitly disable them) now fire COOKIE001 (medium,
+  CWE-614). Cookies configured with all three attributes stay
+  silent. C# fixtures extended and covered by selftest;
+  `scan --rules` lists COOKIE001 with `js,py,php,rb,rs,go,cs`;
+  `CACHE_VERSION` 209 (the maintainer-assigned 177 predates main reaching 208).
+
 - **CSRF002 ported to Python (fixes #971)** — a Django view decorated
   with `@csrf_exempt` now fires CSRF002 (medium, CWE-352): the decorator
   switches off `CsrfViewMiddleware`'s anti-CSRF token check for that

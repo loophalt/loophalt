@@ -384,7 +384,7 @@ EXPECTED = {
                      "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "CRY007", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005", "HDR002", "CRY008", "CRY009", "CRY010", "CRY011"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001", "XSS005"},    "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001", "ASSERT001", "DISP001", "XSS005", "DOS001", "SSH001", "CORS002", "SSTI001", "SEC007", "ERR001", "CRY008", "CRY009", "CRY010", "CRY011", "REDOS001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001", "ASSERT001", "DISP001", "XSS005", "DOS001", "SSH001", "CORS002", "SSTI001", "SEC007", "ERR001", "CRY008", "CRY009", "CRY010", "CRY011", "REDOS001", "COOKIE001"},
     "cs_razor_vuln.cshtml": {"XSS005"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
@@ -441,7 +441,7 @@ PINNED_MATRIX = {
     ("CLEAR001", "py"), ("CLEAR001", "rb"), ("CLEAR001", "cs"), ("CLEAR001", "rs"), ("CMD001", "js"), ("CMD002", "py"),
     ("CMD003", "go"), ("CMD004", "php"), ("CMD005", "rb"), ("CMD006", "cs"),
     ("CMD007", "rs"), ("CMD008", "rb"), ("CMP001", "go"), ("CMP001", "js"), ("CMP001", "php"),
-    ("CMP001", "py"), ("CMP001", "rb"), ("CMP001", "cs"), ("COOKIE001", "js"), ("COOKIE001", "php"), ("COOKIE001", "py"), ("COOKIE001", "rb"), ("COOKIE001", "rs"), ("COOKIE001", "go"),
+    ("CMP001", "py"), ("CMP001", "rb"), ("CMP001", "cs"), ("COOKIE001", "js"), ("COOKIE001", "php"), ("COOKIE001", "py"), ("COOKIE001", "rb"), ("COOKIE001", "rs"), ("COOKIE001", "go"), ("COOKIE001", "cs"),
     ("CORS001", "go"), ("CORS001", "js"), ("CORS001", "php"), ("CORS001", "py"),
     ("CORS001", "rs"),
     ("CORS002", "go"), ("CORS002", "js"), ("CORS002", "php"), ("CORS002", "py"),
@@ -12893,6 +12893,18 @@ class TestCookieSecureExplicitOff(unittest.TestCase):
         self.assertEqual([(f["title"], f["line"]) for f in got],
                          [("Cookie Secure explicitly off", 2)])
 
+    def test_secure_explicitly_off_cs(self):
+        got = self._cookie_findings(
+            "using Microsoft.AspNetCore.Http;\n"
+            "public class C {\n"
+            "public void M(HttpResponse Response, string token) {\n"
+            "Response.Cookies.Append(\"session\", token, "
+            "new CookieOptions { HttpOnly = true, Secure = false });\n"
+            "}\n"
+            "}\n", ".cs")
+        self.assertEqual([(f["title"], f["line"]) for f in got],
+                         [("Cookie Secure explicitly off", 4)])
+
     def test_secure_true_controls_stay_silent(self):
         for source, suffix in (
                 ("const express = require('express');\n"
@@ -12912,7 +12924,15 @@ class TestCookieSecureExplicitOff(unittest.TestCase):
                 ("<?php\n"
                  "setcookie('session', $sid, "
                  "['httponly' => true, 'secure' => true, "
-                 "'samesite' => 'Lax']);\n", ".php")):
+                 "'samesite' => 'Lax']);\n", ".php"),
+                ("using Microsoft.AspNetCore.Http;\n"
+                 "public class C {\n"
+                 "public void M(HttpResponse Response, string token) {\n"
+                 "Response.Cookies.Append(\"session\", token, "
+                 "new CookieOptions { HttpOnly = true, Secure = true, "
+                 "SameSite = SameSiteMode.Lax });\n"
+                 "}\n"
+                 "}\n", ".cs")):
             with self.subTest(suffix=suffix):
                 self.assertEqual(self._cookie_findings(source, suffix), [])
 
@@ -12988,6 +13008,18 @@ class TestCookieSecureExplicitOff(unittest.TestCase):
                          [("Cookie HttpOnly explicitly off", 6)])
 
 
+    def test_httponly_explicitly_off_cs(self):
+        got = self._cookie_findings(
+            "using Microsoft.AspNetCore.Http;\n"
+            "public class C {\n"
+            "public void M(HttpResponse Response, string token) {\n"
+            "Response.Cookies.Append(\"session\", token, "
+            "new CookieOptions { HttpOnly = false, Secure = true });\n"
+            "}\n"
+            "}\n", ".cs")
+        self.assertEqual([(f["title"], f["line"]) for f in got],
+                         [("Cookie HttpOnly explicitly off", 4)])
+
 class TestCookieSameSite(unittest.TestCase):
     """COOKIE001 (issue #477): a cookie set with HttpOnly and Secure
     but no SameSite must fire, while an explicit SameSite stays
@@ -13033,6 +13065,18 @@ class TestCookieSameSite(unittest.TestCase):
             "['httponly' => true, 'secure' => true]);\n", ".php")
         self.assertEqual([(f["title"], f["line"]) for f in got],
                          [("Cookie set without SameSite flag", 2)])
+
+    def test_missing_samesite_cs(self):
+        got = self._cookie_findings(
+            "using Microsoft.AspNetCore.Http;\n"
+            "public class C {\n"
+            "public void M(HttpResponse Response, string token) {\n"
+            "Response.Cookies.Append(\"session\", token, "
+            "new CookieOptions { HttpOnly = true, Secure = true });\n"
+            "}\n"
+            "}\n", ".cs")
+        self.assertEqual([(f["title"], f["line"]) for f in got],
+                         [("Cookie set without SameSite flag", 4)])
 
     def test_samesite_none_without_secure_py(self):
         got = self._cookie_findings(
@@ -13767,12 +13811,12 @@ class TestCache(unittest.TestCase):
         ported to Go (issue #77; version reserved by the maintainer
         for this PR), and to 204 when REDOS001 was ported to C#
         (issue #912), and to 205 when TF012 landed (issue #1016),
-        and to 206 when TF011 landed (issue #1015), and to 207 when CSRF002 was ported to Python (issue #971); the version-3
+        and to 206 when TF011 landed (issue #1015), and to 207 when CSRF002 was ported to Python (issue #971), and to 208 when SEC007 was ported to Go (issue #717), and to 209 when COOKIE001 was ported to C# (issue #465; the maintainer-assigned 177 predates main reaching 208); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 208,
-                         "CACHE_VERSION must be 208 after the SEC007 Go port (issue #717) landed on top of the CSRF002 Python port (issue #971) landed on top of TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 209,
+                         "CACHE_VERSION must be 209 after the COOKIE001 C# port (issue #465) landed on top of the SEC007 Go port (issue #717) landed on top of the CSRF002 Python port (issue #971) landed on top of TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "
