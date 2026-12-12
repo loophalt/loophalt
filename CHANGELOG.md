@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **DOCK001 fires on explicit `USER root` (fixes #1022)** — DOCK001
+  used to be satisfied by any `USER` instruction, so a Dockerfile
+  whose final user was `USER root` / `USER 0` (including
+  `root:root` / `0:0`) scanned clean while running as root. The rule
+  now judges the last `USER` instruction: root/0 fires DOCK001
+  (medium, CWE-250) at that line, while `USER app` as the last user
+  stays silent, including the build-as-root-then-switch pattern
+  (`USER root` … `USER app`). No-`USER` behaviour is unchanged, and
+  commented-out or string-literal occurrences stay silent. Docker
+  fixtures extended and covered by selftest; `CACHE_VERSION` 209.
+
 - **REDOS001 ported to C# (fixes #912)** — `new Regex("(a+)+$")` and
   the static `Regex.IsMatch` / `Match` / `Matches` / `Replace` / `Split`
   calls with a literal nested-quantifier pattern now fire REDOS001

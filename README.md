@@ -538,7 +538,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-exc001"></a>EXC001 | medium | Exception silently swallowed: Python `except: pass`, JavaScript empty `catch` blocks and `.catch()` handlers, PHP empty `catch` blocks, Go empty `if err != nil {}` blocks, and C# empty `catch` blocks |
 | <a name="rule-assert001"></a>ASSERT001 | medium | `assert` used as runtime validation — Python `assert` (stripped under `-O`), PHP `assert()` (compiled out when `zend.assertions=-1`) and C# `Debug.Assert` / `Trace.Assert` (stripped from Release builds) guarding user input, auth or permissions |
 | <a name="rule-clear001"></a>CLEAR001 | medium | Cleartext FTP/Telnet protocol use |
-| <a name="rule-dock001"></a>DOCK001 | medium | Dockerfile with no `USER` (container runs as root) |
+| <a name="rule-dock001"></a>DOCK001 | medium | Dockerfile with no `USER`, or final `USER root` / `USER 0` (container runs as root) |
 | <a name="rule-dock002"></a>DOCK002 | medium | Base image unpinned or `:latest` |
 | <a name="rule-dock003"></a>DOCK003 | high | Secret value baked into Dockerfile `ENV`/`ARG` |
 | <a name="rule-dock004"></a>DOCK004 | high | Remote script piped to shell / remote `ADD` in Dockerfile |

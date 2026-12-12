@@ -1,5 +1,9 @@
 # Fixture: clean Dockerfile — pinned base image, unprivileged user, no secrets.
 FROM python:3.12.1@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 RUN groupadd -r app && useradd -r -g app app
+# Build/setup steps run as root, then switch to the app user
+# for the entrypoint (issue #1022: last USER decides).
+USER root
+# USER root
 USER app
 CMD ["python", "app.py"]
