@@ -6,6 +6,21 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **ZIP001 ported to Rust (fixes #475)** — the zip crate's
+  `ZipArchive::extract()` bulk extraction and manual extraction
+  (`File::create` / `fs::write` into a path built from
+  `file.name()`, directly or through a variable) now fire ZIP001
+  (high, CWE-22), mirroring the Go and Ruby branches. A file only
+  counts when it uses the zip crate (`ZipArchive` / `zip::`), and a
+  guarded extraction (resolved path verified to stay inside the
+  destination — `canonicalize` / `absolutize` plus `starts_with`) or
+  the crate's sanitised `enclosed_name()` stays silent, as does a
+  fixed destination, read-only entry access, and sink-shaped text in
+  a comment or a string. Rust fixtures extended and covered by
+  selftest; `scan --rules` lists ZIP001 with `rs`; `CACHE_VERSION`
+  175.
+
+
 - **LIB001 ported to JavaScript (fixes #970)** — ffi-napi
   `ffi.Library(path, {...})`, `koffi.load(path)` and
   `process.dlopen(module, path)` now fire LIB001 (high, CWE-829)
@@ -754,7 +769,6 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   (`:show`, `"name"`, `json:`, `plain:`), commented-out sinks, and
   sinks named only inside a string literal. Ruby fixtures (`.rb`
   and `.erb`) extended and covered by selftest.
-
 - **Scan `<script>` blocks of .vue / .svelte components (fixes #146)** — Vue and Svelte single-file components are now recognised as JavaScript and only their `<script>` blocks (plain, `setup`, `lang="ts"`) are scanned, with template markup and styles blanked so reported line numbers and snippets point at the real lines in the component file. A component with `eval(location.search)` in its script block now fires EVAL001; the same text in `<template>` markup stays silent. Fixtures for both extensions added and covered by selftest.
 
 - **JWT001 ported to C# (fixes #470)** — `new JwtSecurityToken(token)`

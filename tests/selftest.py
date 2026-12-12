@@ -518,6 +518,7 @@ PINNED_MATRIX = {
     ("PATH002", "cs"),
     ("REDIR001", "cs"),
     ("NOSQL001", "rs"),
+    ("ZIP001", "rs"),
     ("JWT002", "cs"),
     ("TIMEOUT001", "cs"),
     ("XPATH001", "cs"),
@@ -3922,7 +3923,7 @@ class TestFixtures(unittest.TestCase):
         # the first new registration, and never on rs_clean.rs.
         _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
         hits = [f for f in findings if f["rule_id"] == "CSRF001"]
-        self.assertEqual([f["line"] for f in hits], [296],
+        self.assertEqual([f["line"] for f in hits], [312],
                          "CSRF001 must fire exactly once on rs_vuln.rs")
         _code, findings = scan(os.path.join(FIX, "rs_clean.rs"))
         self.assertEqual([f for f in findings if f["rule_id"] == "CSRF001"],
@@ -4553,6 +4554,196 @@ class TestFixtures(unittest.TestCase):
                 f"{name}: EVAL001 lines mismatch: "
                 f"missing {sorted(expected_lines - eval_lines)}, "
                 f"extra {sorted(eval_lines - expected_lines)}")
+    def test_zip001_rs(self):
+        """Issue #475: ZIP001 Rust port — ZipArchive::extract bulk
+        extraction, and File::create / fs::write whose path is built
+        from a zip member name (directly, through a variable, via
+        format!, or entry.extract) fires once per sink when the file
+        uses the zip crate; a guarded extraction (canonicalize +
+        starts_with, or absolutize + starts_with), a fixed
+        destination, read-only entry access, enclosed_name() paths, a
+        sink named only in a comment or a string, and a file with no
+        zip crate use stay silent."""
+        head = ("use std::fs::File;\nuse std::io;\n"
+                "use zip::ZipArchive;\n\n")
+        # (source, text the single hit must land on, or None = silent)
+        cases = [
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    archive.extract(dest).unwrap();\n"
+             "}\n",
+             "archive.extract(dest)"),
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    for i in 0..archive.len() {\n"
+             "        let mut entry = archive.by_index(i).unwrap();\n"
+             "        let mut out = File::create(dest.join(entry.name())).unwrap();\n"
+             "        io::copy(&mut entry, &mut out).unwrap();\n"
+             "    }\n"
+             "}\n",
+             "File::create(dest.join(entry.name()))"),
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    let mut entry = archive.by_name(\"a.txt\").unwrap();\n"
+             "    let target = dest.join(entry.name());\n"
+             "    let mut buf = Vec::new();\n"
+             "    io::copy(&mut entry, &mut buf).unwrap();\n"
+             "    std::fs::write(&target, &buf).unwrap();\n"
+             "}\n",
+             "std::fs::write(&target"),
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    let mut entry = archive.by_index(0).unwrap();\n"
+             "    entry.extract(dest).unwrap();\n"
+             "}\n",
+             "entry.extract(dest)"),
+            # sink call split across lines still fires on its first line
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    for i in 0..archive.len() {\n"
+             "        let mut entry = archive.by_index(i).unwrap();\n"
+             "        let mut out = File::create(\n"
+             "            dest.join(entry.name())).unwrap();\n"
+             "        io::copy(&mut entry, &mut out).unwrap();\n"
+             "    }\n"
+             "}\n",
+             "let mut out = File::create("),
+            # path built with format! from a member name
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    for i in 0..archive.len() {\n"
+             "        let mut entry = archive.by_index(i).unwrap();\n"
+             "        let target = format!(\"{}/{}\", dest.display(), entry.name());\n"
+             "        let mut out = File::create(&target).unwrap();\n"
+             "        io::copy(&mut entry, &mut out).unwrap();\n"
+             "    }\n"
+             "}\n",
+             "File::create(&target)"),
+            # guarded extraction: canonicalize + starts_with stays silent
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    for i in 0..archive.len() {\n"
+             "        let mut entry = archive.by_index(i).unwrap();\n"
+             "        let target = dest.join(entry.name()).canonicalize().unwrap();\n"
+             "        if !target.starts_with(dest) { continue; }\n"
+             "        let mut out = File::create(&target).unwrap();\n"
+             "        io::copy(&mut entry, &mut out).unwrap();\n"
+             "    }\n"
+             "}\n",
+             None),
+            # guarded extraction: absolutize + starts_with stays silent
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    for i in 0..archive.len() {\n"
+             "        let mut entry = archive.by_index(i).unwrap();\n"
+             "        let target = dest.join(entry.name()).absolutize().unwrap();\n"
+             "        if !target.starts_with(dest) { continue; }\n"
+             "        let mut out = File::create(&target).unwrap();\n"
+             "        io::copy(&mut entry, &mut out).unwrap();\n"
+             "    }\n"
+             "}\n",
+             None),
+            # fixed destination stays silent
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    for i in 0..archive.len() {\n"
+             "        let mut entry = archive.by_index(i).unwrap();\n"
+             "        let _ = entry.name();\n"
+             "        let mut out = File::create(dest.join(\"fixed.txt\")).unwrap();\n"
+             "        io::copy(&mut entry, &mut out).unwrap();\n"
+             "    }\n"
+             "}\n",
+             None),
+            # read-only entry access stays silent
+            (head + "fn ex(zip_path: &str) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    for i in 0..archive.len() {\n"
+             "        let mut entry = archive.by_index(i).unwrap();\n"
+             "        let mut buf = Vec::new();\n"
+             "        io::copy(&mut entry, &mut buf).unwrap();\n"
+             "    }\n"
+             "}\n",
+             None),
+            # enclosed_name() is the crate's sanitised path: stays silent
+            (head + "fn ex(zip_path: &str, dest: &std::path::Path) {\n"
+             "    let f = File::open(zip_path).unwrap();\n"
+             "    let mut archive = ZipArchive::new(f).unwrap();\n"
+             "    for i in 0..archive.len() {\n"
+             "        let mut entry = archive.by_index(i).unwrap();\n"
+             "        let target = dest.join(entry.enclosed_name().unwrap());\n"
+             "        let mut out = File::create(&target).unwrap();\n"
+             "        io::copy(&mut entry, &mut out).unwrap();\n"
+             "    }\n"
+             "}\n",
+             None),
+            # sink named only in a comment stays silent
+            (head + "fn ex() {\n"
+             "    // archive.extract(dest) is dangerous\n"
+             "}\n",
+             None),
+            # sink named only in a string stays silent
+            (head + "fn ex() {\n"
+             "    let s = \"archive.extract(dest)\";\n"
+             "    let _ = s;\n"
+             "}\n",
+             None),
+            # no zip crate use: an .extract call elsewhere is not an extraction
+            ("fn ex(dest: &std::path::Path) {\n"
+             "    let mut out = File::create(dest.join(\"fixed.txt\")).unwrap();\n"
+             "}\n",
+             None),
+        ]
+        for source, want in cases:
+            findings = self._scan_source(source, ".rs")
+            hits = [f for f in findings if f["rule_id"] == "ZIP001"]
+            lines = source.splitlines()
+            if want is None:
+                self.assertEqual(
+                    hits, [],
+                    "ZIP001 must stay silent, got "
+                    f"{[(f['rule_id'], f['line']) for f in hits]}:\n{source}")
+            else:
+                self.assertEqual(
+                    len(hits), 1,
+                    "ZIP001 must fire exactly once, got "
+                    f"{[(f['rule_id'], f['line']) for f in hits]}:\n{source}")
+                hit_line = lines[hits[0]["line"] - 1]
+                self.assertIn(
+                    want, hit_line,
+                    "ZIP001 hit the wrong line "
+                    f"(want {want!r} on {hit_line!r}):\n{source}")
+
+    def test_rust_zip001_fixture_lines(self):
+        """Issue #475: every ZIP001-marked line in rs_vuln.rs fires
+        ZIP001, and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        zip_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "ZIP001"}
+        with open(os.path.join(FIX, "rs_vuln.rs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// ZIP001" in line
+        }
+        self.assertEqual(
+            zip_lines, expected_lines,
+            "ZIP001 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - zip_lines)}, "
+            f"extra {sorted(zip_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "ZIP001"}, {"high"})
 
     def test_ruby_zip001_fixture_lines(self):
         """Issue #213: every ZIP001-marked line in ruby_vuln.rb fires
@@ -13626,12 +13817,12 @@ class TestCache(unittest.TestCase):
         ported to C# (issue #779), and to 167 when LIB001 was
         ported to JavaScript (issue #970; version assigned by
         the maintainer for this PR), and to 181 when ERR001 was
-        ported to C# (issue #709); the version-3
+        ported to C# (issue #709), and to 175 when ZIP001 was ported to Rust (issue #475); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 186,
-                         "CACHE_VERSION must be 186 after the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 175,
+                         "CACHE_VERSION must be 175 after the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "

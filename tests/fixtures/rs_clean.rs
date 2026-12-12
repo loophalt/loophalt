@@ -3,6 +3,7 @@ use std::fs;
 use std::fs::File;
 use std::process::Command;
 use std::time::Duration;
+use zip::ZipArchive;
 
 fn main() {
     // Secrets come from the environment, never from literals.
@@ -117,6 +118,20 @@ fn verified_jwt_hs256(token: &str, key: &DecodingKey) {
 async fn find_static_user(collection: &mongodb::Collection<Document>) {
     let filter = doc! { "role": "viewer" };
     let _cur = collection.find(filter).await.unwrap(); // NOSQL001-safe
+// Zip extraction guarded by a destination-containment check (ZIP001).
+fn extract_zip_guarded(zip_path: &str, dest: &std::path::Path) {
+    let zip_file = File::open(zip_path).unwrap();
+    let mut archive = ZipArchive::new(zip_file).unwrap();
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).unwrap();
+        let target = dest.join(entry.name());
+        let target = target.canonicalize().unwrap();
+        if !target.starts_with(dest) {
+            continue;
+        }
+        let mut out = File::create(&target).unwrap();
+        std::io::copy(&mut entry, &mut out).unwrap();
+    }
 }
 
 fn hash_password_safe(password: &str) -> String {
