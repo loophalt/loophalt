@@ -518,3 +518,23 @@ func cookieMultiLineGo(w http.ResponseWriter) {
 		Secure: true,
 	})
 }
+
+// --- Issue #1010: SES001 Go port — gorilla/sessions login without
+// session-ID rotation (identity written into the existing session) ---
+func sesLoginGo(w http.ResponseWriter, r *http.Request) {
+	session, _ := store.Get(r, "session")
+	session.Values["user_id"] = user.ID // SES001
+	session.Save(r, w)
+}
+
+func sesLoginGoUserID(w http.ResponseWriter, r *http.Request) {
+	sess, _ := store.Get(r, "session")
+	sess.Values["userID"] = user.ID // SES001
+	sess.Save(r, w)
+}
+
+func sesLoginGoAuthenticated(w http.ResponseWriter, r *http.Request) {
+	session, _ := store.Get(r, "session")
+	session.Values["authenticated"] = true // SES001
+	session.Save(r, w)
+}

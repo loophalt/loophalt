@@ -6,6 +6,20 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **SES001 ported to Go (fixes #1010)** — a gorilla/sessions login
+  that loads the existing session with `store.Get`, writes an
+  identity key (`user_id`/`userID`/`uid`/`authenticated`) into
+  `session.Values[...]` and calls `session.Save(...)` now fires
+  SES001 (medium, CWE-384) when nothing in the handler rotates the
+  session ID. A fresh session from `store.New`, deleting the old
+  session first (`Options.MaxAge = -1`), a regenerate/rotate step,
+  a non-identity `Values` write, an identity write that is never
+  saved, and writes named only in a comment or a string stay
+  silent; a `MaxAge = -1` in a separate logout handler does not
+  silence the login. Go fixtures extended and covered by selftest
+  (460 of 473 supported pairs pinned); `scan --rules` lists SES001
+  with `php,py,go`; `CACHE_VERSION` 207.
+
 - **REDOS001 ported to C# (fixes #912)** — `new Regex("(a+)+$")` and
   the static `Regex.IsMatch` / `Match` / `Matches` / `Replace` / `Split`
   calls with a literal nested-quantifier pattern now fire REDOS001

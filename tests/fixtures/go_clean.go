@@ -532,3 +532,32 @@ func cookieHttpOnlyMultiLineGo(w http.ResponseWriter) {
 		HttpOnly: true,
 	})
 }
+
+// --- Issue #1010: SES001 Go port — a fresh session, a deleted old
+// session, a non-identity write and an unsaved identity stay silent ---
+func sesLoginFreshGo(w http.ResponseWriter, r *http.Request) {
+	session, _ := store.New(r, "session")
+	session.Values["user_id"] = user.ID
+	session.Save(r, w)
+}
+
+func sesLoginRotateGo(w http.ResponseWriter, r *http.Request) {
+	old, _ := store.Get(r, "session")
+	old.Options.MaxAge = -1
+	old.Save(r, w)
+	session, _ := store.New(r, "session")
+	session.Values["user_id"] = user.ID
+	session.Save(r, w)
+}
+
+func sesThemeGo(w http.ResponseWriter, r *http.Request) {
+	session, _ := store.Get(r, "session")
+	session.Values["theme"] = "dark"
+	session.Save(r, w)
+}
+
+func sesUnsavedGo(w http.ResponseWriter, r *http.Request) {
+	session, _ := store.Get(r, "session")
+	session.Values["uid"] = user.ID
+	_ = session
+}
