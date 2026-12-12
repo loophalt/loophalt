@@ -1,4 +1,5 @@
 # Clean Kubernetes fixture — no IaC rule may fire.
+# runAsUser: 0
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -13,6 +14,7 @@ spec:
             privileged: false
             allowPrivilegeEscalation: false
             runAsNonRoot: true
+            runAsUser: 10001
         - name: sidecar
           image: myapp@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 

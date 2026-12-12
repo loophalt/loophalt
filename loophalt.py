@@ -452,6 +452,12 @@ CACHE_VERSION = 205
 # Version 206 was assigned for this PR by the maintainer (205 was
 # taken by TF012 in #1024, merged ahead of this one).
 CACHE_VERSION = 206
+# v207: KUB005 (new rule, issue #929) flags runAsUser: 0 and
+# runAsNonRoot: false in a securityContext, so previously silent
+# containers running as root are now reported and caches need
+# rescanning. (151 was assigned earlier, but main has since moved
+# to 206, so 207 is the next free slot; maintainer may reassign.)
+CACHE_VERSION = 207
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -22357,6 +22363,32 @@ def rule_KUB004(ctx):
     return out
 
 
+def rule_KUB005(ctx):
+    """Container runs as root (runAsUser: 0 / runAsNonRoot: false)."""
+    out = []
+    for i, line in _iac_lines(ctx):
+        if re.search(r"\brunAsUser:\s*0\b", line):
+            out.append(ctx.hit(
+                "KUB005", "medium", "Container runs as root (runAsUser: 0)",
+                i,
+                "runAsUser: 0 runs the container's processes as root — "
+                "a single application compromise is a root compromise "
+                "inside the container, with a much shorter path to the "
+                "host.",
+                "Run as an unprivileged user instead, e.g. "
+                "runAsUser: 10001 with runAsNonRoot: true."))
+        elif re.search(r"\brunAsNonRoot:\s*false\b", line):
+            out.append(ctx.hit(
+                "KUB005", "medium",
+                "Container may run as root (runAsNonRoot: false)", i,
+                "runAsNonRoot: false explicitly allows the container "
+                "to run as root — a single application compromise is "
+                "a root compromise inside the container.",
+                "Set runAsNonRoot: true and run as an unprivileged "
+                "user, e.g. runAsUser: 10001."))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Wave 3 (competitor study §3 remainder): Brakeman's Rails XSS idiom,
 # Bearer-style browser-storage / postMessage checks, Gosec's pprof
@@ -22744,6 +22776,7 @@ RULES = [
     ("KUB002", ("yaml",), rule_KUB002),
     ("KUB003", ("yaml",), rule_KUB003),
     ("KUB004", ("yaml",), rule_KUB004),
+    ("KUB005", ("yaml",), rule_KUB005),
     ("KUB007", ("yaml",), rule_KUB007),
     ("KUB006", ("yaml",), rule_KUB006),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
@@ -22799,7 +22832,8 @@ RULE_CWE = {
     # unpinned images (CWE-829).
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF012": "CWE-200", "TF011": "CWE-284", "KUB001": "CWE-250", "KUB002": "CWE-250",
-    "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
+    "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB005": "CWE-250",
+    "KUB007": "CWE-693", "KUB006": "CWE-250",
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",
     "SQLI004": "CWE-89", "SQLI005": "CWE-89", "SQLI006": "CWE-89", "SQLI007": "CWE-89",
@@ -25760,6 +25794,13 @@ def suggest_fix(finding, lines, lang=None):
             if a in raw:
                 return raw, raw.replace(a, a.replace("true", "false")), \
                     "expose the workload through a Service instead"
+    if rid == "KUB005":
+        if "runAsUser: 0" in raw:
+            return raw, raw.replace("runAsUser: 0", "runAsUser: 10001"), \
+                "use a non-root UID your image actually provides"
+        if "runAsNonRoot: false" in raw:
+            return raw, raw.replace("runAsNonRoot: false",
+                                    "runAsNonRoot: true"), None
     return None
 
 

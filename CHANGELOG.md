@@ -6,6 +6,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **KUB005 (fixes #929)** — new rule: `runAsUser: 0` / `runAsNonRoot: false` in a `securityContext` now fires KUB005 (medium, CWE-250) — the manifest counterpart of DOCK001 (Dockerfile with no `USER`): the container's processes run as root. `runAsUser: 10001` / `runAsNonRoot: true` and commented-out code stay silent. Kubernetes fixtures extended and covered by selftest; `scan --rules` lists KUB005 with `yaml`; 135 rules total, `CACHE_VERSION` 207.
+
 - **REDOS001 ported to C# (fixes #912)** — `new Regex("(a+)+$")` and
   the static `Regex.IsMatch` / `Match` / `Matches` / `Replace` / `Split`
   calls with a literal nested-quantifier pattern now fire REDOS001
