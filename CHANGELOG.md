@@ -6,6 +6,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **KUB011** — flag Kubernetes containers that expose a `hostPort` on the node network. Containers with only `containerPort`, commented-out `hostPort`, or `hostPort` mentioned only in a string stay silent. CWE-200; cache version 209.
+
 - **REDOS001 ported to C# (fixes #912)** — `new Regex("(a+)+$")` and
   the static `Regex.IsMatch` / `Match` / `Matches` / `Replace` / `Split`
   calls with a literal nested-quantifier pattern now fire REDOS001
