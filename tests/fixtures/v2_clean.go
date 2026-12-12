@@ -24,3 +24,8 @@ func login(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("in"))
 	}
 }
+
+func crlf(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Location", "/home")
+	w.Header().Set("X-Request-ID", "fixed-id")
+}

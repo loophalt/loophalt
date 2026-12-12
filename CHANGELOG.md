@@ -6,6 +6,12 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **CRLF001 ported to Go (fixes #159)** — `w.Header().Set` /
+  `w.Header().Add` with a tainted or dynamically built value now fires
+  CRLF001 (medium, CWE-113); static values and `r.Header.Set`
+  (request headers) stay silent. Go fixtures extended and covered by
+  selftest; `scan --rules` lists CRLF001 with `js,py,go,php,rb,cs`;
+
 - **LIB001 ported to JavaScript (fixes #970)** — ffi-napi
   `ffi.Library(path, {...})`, `koffi.load(path)` and
   `process.dlopen(module, path)` now fire LIB001 (high, CWE-829)

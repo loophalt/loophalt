@@ -33,3 +33,10 @@ func main() {
 	http.HandleFunc("/", page)
 	http.HandleFunc("/secure", secureHeaders)
 }
+
+func crlf(w http.ResponseWriter, r *http.Request) {
+	next := r.FormValue("next")
+	w.Header().Set("X-Redirect-Target", next)
+	w.Header().Set("Location", "/home")
+	w.Write([]byte("ok"))
+}

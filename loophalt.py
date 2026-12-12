@@ -425,6 +425,10 @@ CACHE_VERSION = 181
 # silent quantum-vulnerable crypto, so caches need rescanning.
 # Versions 182-185 are reserved for in-flight contributor PRs.
 CACHE_VERSION = 186
+# v176: CRLF001 now checks Go files (issue #159), so previously silent
+# w.Header().Set/Add calls with a tainted or dynamically built value
+# are now reported and caches need rescanning.
+CACHE_VERSION = 176
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -17810,6 +17814,16 @@ def rule_CRLF001(ctx):
             if re.search(r"\bheader\s*\(", line) \
                     and "Location:" not in line:
                 args = call_args(line, r"\bheader")
+        elif ctx.lang == "go":
+            # w.Header().Set/Add(name, value) — the value is the 2nd arg.
+            # r.Header.Set (request headers) has no () after Header, so
+            # it never matches: only the ResponseWriter form is a sink.
+            if re.search(r"\.Header\(\)\.(?:Set|Add)\s*\(", line):
+                raw = call_args(line, r"\.Header\(\)\.(?:Set|Add)")
+                if raw:
+                    parts = _split_top_level_args(raw)
+                    if len(parts) >= 2:
+                        args = parts[1]
         if args is None:
             continue
         if is_string_literal(args.strip().rstrip(";")):
@@ -21984,7 +21998,7 @@ RULES = [
     ("TLS004", ("go",), rule_TLS004),
     ("TLS005", ("cs",), rule_TLS005),
     ("CORS002", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_CORS002),
-    ("CRLF001", ("js", "py", "php", "rb", "cs"), rule_CRLF001),
+    ("CRLF001", ("js", "py", "go", "php", "rb", "cs"), rule_CRLF001),
     ("CRLF002", ("php",), rule_CRLF002),
     ("CMP001", ("js", "py", "go", "php", "rb", "cs"), rule_CMP001),
     ("REDIR002", ("js",), rule_REDIR002),
