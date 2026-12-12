@@ -436,6 +436,10 @@ CACHE_VERSION = 189
 # assignments) are now reported and caches need rescanning.
 # Version 192 was assigned for this PR by the maintainer (172 was below main's 181).
 CACHE_VERSION = 192
+# v193: TF010 flags aws_kms_key enable_key_rotation = false (issue #1014),
+# so previously silent KMS rotation-disable configs are now reported and
+# caches need rescanning.
+CACHE_VERSION = 193
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -21910,6 +21914,46 @@ def rule_TF004(ctx):
                 "exact ARNs."))
     return out
 
+def rule_TF010(ctx):
+    """KMS key with automatic rotation disabled."""
+    out = []
+    for i, line in _iac_lines(ctx):
+        m = re.search(r"(?:^|[{\s])(enable_key_rotation\s*=\s*false)\b", line)
+        if m:
+            before = line[:m.start(1)]
+            # skip if inside quotes or after an inline comment
+            in_q = None
+            commented = False
+            j = 0
+            while j < len(before):
+                ch = before[j]
+                if in_q:
+                    if in_q == '"' and ch == '\\':
+                        j += 2
+                        continue
+                    if ch == in_q:
+                        in_q = None
+                elif ch in ('"', "'"):
+                    in_q = ch
+                elif ch == '#':
+                    commented = True
+                    break
+                j += 1
+            if commented or in_q:
+                continue
+            out.append(ctx.hit(
+                "TF010", "medium",
+                "KMS key rotation disabled (symmetric keys)", i,
+                "A customer-managed KMS key with automatic rotation "
+                "explicitly disabled keeps the same key material "
+                "encrypting data indefinitely, so a single key "
+                "compromise exposes everything ever encrypted under it. "
+                "For symmetric keys, rotation should be enabled.",
+                "Set enable_key_rotation = true for symmetric CMKs. "
+                "Note: asymmetric and HMAC keys do not support "
+                "automatic rotation."))
+    return out
+
 
 def _yaml_scalar_text(text, quote=None):
     """Strip an inline comment without treating quoted # text as a comment."""
@@ -22463,6 +22507,7 @@ RULES = [
     ("TF002", ("tf",), rule_TF002),
     ("TF003", ("tf",), rule_TF003),
     ("TF004", ("tf",), rule_TF004),
+    ("TF010", ("tf",), rule_TF010),
     ("KUB001", ("yaml",), rule_KUB001),
     ("KUB002", ("yaml",), rule_KUB002),
     ("KUB003", ("yaml",), rule_KUB003),
@@ -22520,7 +22565,7 @@ RULE_CWE = {
     # wildcard IAM (CWE-284), privileged containers (CWE-250),
     # unpinned images (CWE-829).
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
-    "TF004": "CWE-284", "KUB001": "CWE-250", "KUB002": "CWE-250",
+    "TF004": "CWE-284", "TF010": "CWE-320", "KUB001": "CWE-250", "KUB002": "CWE-250",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693",
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",

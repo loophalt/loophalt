@@ -18,6 +18,11 @@ resource "aws_db_instance" "main" {
   storage_encrypted = false
 }
 
+resource "aws_kms_key" "data" {
+  description         = "data key"
+  enable_key_rotation = false
+}
+
 resource "aws_iam_policy" "admin" {
   policy = <<JSON
 {
