@@ -461,6 +461,10 @@ CACHE_VERSION = 207
 # query string of http.Get / http.NewRequest / client calls are now
 # reported and caches need rescanning.
 CACHE_VERSION = 208
+# v209: XPATH001 now checks Go files (issue #715), so previously silent
+# antchfx xmlquery/xpath calls with user-built expressions are now
+# reported and caches need rescanning.
+CACHE_VERSION = 209
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -15987,6 +15991,13 @@ _CS_XPATH_CALL_RE = re.compile(
     r"(\b[A-Za-z_]\w*(?:\s*\(\s*\))?)\s*\.\s*"
     r"(SelectSingleNode|SelectNodes|Select|Evaluate)\s*\(")
 
+# Go antchfx calls: xmlquery.Query/QueryAll take (doc, expr), while
+# xpath.Compile takes (expr) — the expression is the second argument
+# for the former, the first for the latter.
+_GO_XPATH_CALL_RE = re.compile(
+    r"\b(?:xmlquery\s*\.\s*(QueryAll|Query)|xpath\s*\.\s*(Compile))"
+    r"\s*\(")
+
 
 _RS_XPATH_GATE_RE = re.compile(r"\bsxd_(?:xpath|document)\b")
 _RS_XPATH_FACTORY_VAR_RE = re.compile(
@@ -16246,6 +16257,14 @@ def rule_XPATH001(ctx):
         sink_pat = None
     elif ctx.lang == "rs":
         return _xpath_rs(ctx)
+    elif ctx.lang == "go":
+        # Same gate shape as the lxml/Nokogiri gates: Query/QueryAll/
+        # Compile exist on other types too, so only files importing
+        # antchfx/xmlquery or antchfx/xpath are in scope.
+        if not any("antchfx/xmlquery" in l or "antchfx/xpath" in l
+                   for l in ctx.lines):
+            return out
+        sink_pat = None
     else:
         return out
     for i, line in enumerate(ctx.lines, 1):
@@ -16272,6 +16291,25 @@ def rule_XPATH001(ctx):
                     continue
                 sink_args.append(args)
             sink = "xpath"
+        elif ctx.lang == "go":
+            # antchfx: the expression is the second argument of
+            # Query/QueryAll (the first is the document) and the first
+            # argument of xpath.Compile. Match on the comment-stripped
+            # line so a sink named only in a // comment stays silent.
+            code = _code_line(line, "go")
+            sink_args = []
+            sink = "Query"
+            for m in _GO_XPATH_CALL_RE.finditer(code):
+                method = m.group(1) or m.group(2)
+                extracted = call_args(
+                    code[m.start():], r"\.\s*" + method, lang="go")
+                if extracted is None:
+                    continue
+                parts = _split_top_level_args(extracted)
+                idx = 1 if method in ("Query", "QueryAll") else 0
+                if len(parts) > idx:
+                    sink_args.append(parts[idx])
+                    sink = method
         elif ctx.lang == "cs":
             code = cs_code[i - 1]
             sink_args = []
@@ -16350,6 +16388,12 @@ def rule_XPATH001(ctx):
                            "XPathExpression.Compile and pass parameters "
                            "via XsltArgumentList / CustomContext instead "
                            "of concatenating or interpolating user input.")
+                elif ctx.lang == "go":
+                    fix = ("Validate the value against an allowlist (or "
+                           "escape it) instead of concatenating raw input "
+                           "into the expression — xmlquery has no "
+                           "bound-variable API; never concat raw input "
+                           "into the expression.")
                 else:
                     fix = ("Bind variables instead of interpolating input "
                            "(lxml xpath() with $variables, or a "
@@ -22847,7 +22891,7 @@ RULES = [
     ("KUB004", ("yaml",), rule_KUB004),
     ("KUB007", ("yaml",), rule_KUB007),
     ("KUB006", ("yaml",), rule_KUB006),
-    ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
+    ("XPATH001", ("js", "py", "php", "rb", "cs", "rs", "go"), rule_XPATH001),
     ("SES001", ("php", "py"), rule_SES001),
 
 ]

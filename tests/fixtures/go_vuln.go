@@ -32,6 +32,8 @@ import (
 	"regexp"
 	texttemplate "text/template"
 
+	"github.com/antchfx/xmlquery"
+	"github.com/antchfx/xpath"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/reiver/go-telnet" // CLEAR001: cleartext Telnet client (issue #497)
 )
@@ -506,6 +508,16 @@ func dispHandler(w http.ResponseWriter, r *http.Request) {
 	v.MethodByName(name).Call(nil)                    // DISP001
 	m, _ := reflect.TypeOf(dispSvc{}).MethodByName(action) // DISP001
 	_ = m
+
+// --- Issue #715: XPATH001 ported to Go (antchfx) ---
+func queryXML(w http.ResponseWriter, r *http.Request) {
+	username := r.URL.Query().Get("user") // tainted
+	doc, _ := xmlquery.LoadURL("https://example.com/users.xml")
+	_ = xmlquery.Query(doc, "//user[name='"+username+"']") // XPATH001 (concat)
+	_ = xmlquery.QueryAll(doc, username) // XPATH001 (tainted var)
+	expr, _ := xpath.Compile("//user[name='" + username + "']") // XPATH001 (concat)
+	_ = expr
+	_ = xmlquery.Query(doc, "//user[name='alice']") // silent (literal)
 }
 
 // Post-quantum migration: quantum-vulnerable crypto

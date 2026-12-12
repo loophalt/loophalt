@@ -158,6 +158,6 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | KUB004 | CWE-829 | yaml |
 | KUB007 | CWE-693 | yaml |
 | KUB006 | CWE-250 | yaml |
-| XPATH001 | CWE-643 | js,py,php,rb,cs,rs |
+| XPATH001 | CWE-643 | js,py,php,rb,cs,rs,go |
 | SES001 | CWE-384 | php,py |
 
