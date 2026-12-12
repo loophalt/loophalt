@@ -395,3 +395,12 @@ def store_display_preference(request):
     # No authenticate() in this function: an ordinary session write.
     request.session["theme"] = "dark"  # SES001-safe
     return request
+
+
+# --- Post-quantum safe counterparts (must stay silent) ---
+def pqc_safe_keys():
+    kem = "ML-KEM-768"  # CRY008/CRY009-safe: FIPS 203
+    sig = "ML-DSA-65"  # CRY010-safe: FIPS 204
+    hybrid = "X25519+ML-KEM-768"  # hybrid key establishment
+    cipher_name = "aes-256-gcm"  # CRY011-safe: 256-bit key
+    return kem, sig, hybrid, cipher_name

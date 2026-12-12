@@ -32,6 +32,15 @@ resource "aws_db_instance" "main" {
   storage_encrypted = true
 }
 
+# A private instance stays silent, and so do the commented-out and
+# string-literal occurrences of the public-IP setting.
+resource "aws_instance" "private" {
+  ami                         = "ami-12345678"
+  associate_public_ip_address = false
+  # associate_public_ip_address = true
+  description                 = "associate_public_ip_address = true"
+}
+
 resource "aws_iam_policy" "reader" {
   policy = <<JSON
 {
@@ -46,4 +55,17 @@ JSON
 # reference, not a literal: reads from a variable or data source
 resource "aws_db_instance" "main" {
   password = var.db_password
+}
+
+resource "aws_s3_bucket_public_access_block" "safe" {
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+# block_public_acls = false
+resource "aws_s3_bucket_public_access_block" "commented" {
+  bucket = "x"
+  # block_public_policy = false
 }

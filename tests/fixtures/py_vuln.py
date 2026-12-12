@@ -519,3 +519,12 @@ def login_view_two_step(request):
     if user is not None:
         request.session["_auth_user_id"] = str(user.pk)  # SES001
     return user
+
+
+# --- Post-quantum migration: quantum-vulnerable crypto ---
+def pqc_vuln_keys():
+    rsa_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)  # CRY008
+    ec_key = ec.generate_private_key(ec.SECP256R1())  # CRY009
+    dh_params = dh.generate_parameters(generator=2, key_size=2048)  # CRY010
+    cipher_name = "aes-128-gcm"  # CRY011
+    return rsa_key, ec_key, dh_params, cipher_name

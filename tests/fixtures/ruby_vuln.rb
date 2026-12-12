@@ -488,3 +488,9 @@ class ApiHeadersController < ActionController::API
     response.headers["X-Frame-Options"] = "ALLOWALL" # HDR002 (not DENY/SAMEORIGIN)
   end
 end
+
+# Post-quantum migration: quantum-vulnerable crypto
+pqc_rsa = OpenSSL::PKey::RSA.new(2048) # CRY008
+pqc_ec = OpenSSL::PKey::EC.generate('prime256v1') # CRY009
+pqc_dh = OpenSSL::PKey::DH.new(2048) # CRY010
+pqc_cipher = 'aes-128-gcm' # CRY011

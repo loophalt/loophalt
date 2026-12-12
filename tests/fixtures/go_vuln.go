@@ -507,3 +507,27 @@ func dispHandler(w http.ResponseWriter, r *http.Request) {
 	m, _ := reflect.TypeOf(dispSvc{}).MethodByName(action) // DISP001
 	_ = m
 }
+
+// Post-quantum migration: quantum-vulnerable crypto
+var pqcRsa, _ = rsa.GenerateKey(rand.Reader, 2048) // CRY008
+var pqcEc, _ = ecdsa.GenerateKey(elliptic.P256(), rand.Reader) // CRY009
+var pqcDsaParams dsa.Parameters // CRY010
+var _ = dsa.GenerateParameters(&pqcDsaParams, rand.Reader, dsa.L2048N256) // CRY010
+const pqcCipher = "aes-128-gcm" // CRY011
+
+// --- Issue #77: COOKIE001 Go port — http.Cookie without HttpOnly ---
+func cookieBareGo(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc"}) // COOKIE001
+}
+
+func cookieHttpOnlyOffGo(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc", HttpOnly: false}) // COOKIE001
+}
+
+func cookieMultiLineGo(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{ // COOKIE001
+		Name:   "session",
+		Value:  "abc",
+		Secure: true,
+	})
+}

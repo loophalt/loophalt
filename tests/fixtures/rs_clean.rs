@@ -195,11 +195,11 @@ fn connect_pinned(expected_key: &[u8]) {
 // CRY004 clean (issue #698): IVs from OsRng / a variable / a short
 // literal stay silent.
 fn random_iv_cbc(key: &GenericArray<u8, U16>, iv: &GenericArray<u8, U16>) {
-    let _ok1 = cbc::Encryptor::<Aes128>::new(key.into(), iv); // CRY004-safe: variable IV
+    let _ok1 = cbc::Encryptor::<Aes256>::new(key.into(), iv); // CRY004-safe: variable IV
     let mut rng_iv = [0u8; 16];
     OsRng.fill_bytes(&mut rng_iv);
-    let _ok2 = cbc::Encryptor::<Aes128>::new(key.into(), rng_iv.into()); // CRY004-safe: RNG IV
-    let _ok3 = cbc::Decryptor::<Aes128>::new(key.into(), b"short".into()); // CRY004-safe: short literal
+    let _ok2 = cbc::Encryptor::<Aes256>::new(key.into(), rng_iv.into()); // CRY004-safe: RNG IV
+    let _ok3 = cbc::Decryptor::<Aes256>::new(key.into(), b"short".into()); // CRY004-safe: short literal
 }
 
 // LDAP001 clean (issue #707): static filter literals stay silent —
@@ -318,6 +318,17 @@ async fn mass_read_only(Json(user): Json<User>) {
 async fn mass_config_safe() {
     let cfg: Config = serde_json::from_str(include_str!("config.json")).unwrap();
     db.insert(cfg).await;
+// Issue #838: LOG001 stays silent — a user id, a token fingerprint,
+// a sensitive word in the message alone, or a guarded value.
+fn log001_rust_clean() {
+    let user_id = "user-42";
+    let fingerprint = "tok_9f8e";
+    log::info!("user {} logged in", user_id);
+    tracing::info!("token fingerprint: {}", fingerprint);
+    println!("Password reset requested");
+    eprintln!("login failed for user {}", user_id);
+    log::warn!("auth token rejected for user {}", user_id);
+    let _ = (user_id, fingerprint);
 }
 
 // libloading with fixed paths (issue #859): literal, literal-var,
@@ -335,4 +346,26 @@ fn load_fixed_library(user: &str) {
     reassigned = "/opt/plugins/auth.so".to_string();
     let _l5 = unsafe { libloading::Library::new(&reassigned).unwrap() };
     let _ = (_l1, _l2, _l3, _l4, _l5);
+// Strong ciphers stay silent (CRY003, issue #696).
+fn strong_ciphers(key: &[u8]) {
+    let _aes = aes::Aes256::new(key.into()); // CRY003-safe
+    let _chacha = chacha20::ChaCha20Poly1305::new(key.into()); // CRY003-safe
+}
+}
+
+// DBG001 clean (issue #930): a debugging aid inside a test module is
+// development practice, and a call named only in a comment or a string
+// literal is not live code.
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn debug_in_test() {
+        let value = 1;
+        dbg!(value);
+    }
+}
+
+fn commented_and_quoted_dbg(x: u32) {
+    // dbg!(x); — removed before shipping.
+    let _example = "dbg!(x)";
 }
