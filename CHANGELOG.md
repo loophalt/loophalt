@@ -202,6 +202,20 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   fixtures extended and covered by selftest; `scan --rules` lists
   HDR002 with `js,py,go,php,rb`; `CACHE_VERSION` 101.
 
+- **LIB001 ported to Ruby (fixes #925)** — `Fiddle.dlopen(...)` /
+  `Fiddle::Handle.new(...)` now fire LIB001 (high, CWE-829) when
+  the path argument is user-controlled (a direct `params` source, a
+  tainted variable, `#{...}` interpolation, concatenation, a
+  multi-line call or a command-style call without parens), mirroring
+  the Python `ctypes.CDLL` branch: `Fiddle.dlopen` loads a shared
+  library and runs its initialisers in-process, so a user-chosen
+  path is arbitrary native code execution. A literal path
+  (`Fiddle.dlopen('libm.so.6')`), a literal-valued variable,
+  single-quoted `'#{...}'` (no interpolation), a commented-out call
+  and a sink named inside a string stay silent. Ruby fixtures
+  extended and covered by selftest; `scan --rules` lists LIB001
+  with `py,php,js,rb`; `CACHE_VERSION` 187.
+
 - **CLEAR001 ported to Rust (fixes #840)** — `FtpStream::connect(...)`
   (the `ftp` / `suppaftp` crates, including fully-qualified
   `suppaftp::FtpStream::connect(...)`) now fires CLEAR001 (medium,

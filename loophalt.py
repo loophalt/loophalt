@@ -420,6 +420,10 @@ CACHE_VERSION = 167
 # responses are now reported. Version 181 was reserved for this PR by
 # the maintainer.
 CACHE_VERSION = 181
+# v187: LIB001 now checks Ruby files (issue #925), so previously silent
+# Fiddle.dlopen / Fiddle::Handle.new calls with a user-controlled path
+# are now reported and caches need rescanning.
+CACHE_VERSION = 187
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -8070,6 +8074,11 @@ _LIB001_SINKS = [
     ("cdll.LoadLibrary", r"(?<![\w.])cdll\s*\.\s*LoadLibrary"),
 ]
 
+_LIB001_RB_SINKS = [
+    ("Fiddle.dlopen", r"Fiddle\s*\.\s*dlopen"),
+    ("Fiddle::Handle.new", r"Fiddle\s*::\s*Handle\s*\.\s*new"),
+]
+
 
 def _lib001_dynamic(first, ctx, lineno):
     """(taint_var, taint_src) for a run-time-chosen library path, else
@@ -8237,12 +8246,71 @@ def _lib001_js(ctx):
 
 
 def rule_LIB001(ctx):
-    """Native library loaded from a user-controlled path (Python/PHP/JS)."""
+    """Native library loaded from a user-controlled path (Python/PHP/JS/Ruby)."""
     if ctx.lang == "php":
         return _lib001_php(ctx)
     if ctx.lang == "js":
         return _lib001_js(ctx)
     out = []
+    if ctx.lang == "rb":
+        # Fiddle.dlopen / Fiddle::Handle.new with a user-controlled
+        # path (issue #925): mirror the Python branch — a literal
+        # path is clean, and interpolation, concatenation or a
+        # tainted value means the path is chosen at run time.
+        # _rb_call_args collects parenthesised calls across lines
+        # and command-style calls without parens, on
+        # comment-stripped lines; the _in_string guard keeps a
+        # sink named inside a string silent.
+        for i, line in enumerate(ctx.lines, 1):
+            seen = set()
+            for name, pat in _LIB001_RB_SINKS:
+                for m, args in _rb_call_args(ctx, i, pat):
+                    if (m.start(), args) in seen:
+                        continue
+                    seen.add((m.start(), args))
+                    if _in_string(ctx._rb_code_lines[i - 1],
+                                  m.start(), "rb"):
+                        continue
+                    first = _first_arg(args)
+                    if first is None:
+                        continue
+                    f = first.strip()
+                    if not f:
+                        continue
+                    # Ruby double-quoted strings interpolate #{...},
+                    # so a "...#{user}..." literal is dynamic even
+                    # though the literal check says otherwise (same
+                    # idiom as rule_REDOS002).
+                    rb_interp = _rb_interp_present(f)
+                    if not rb_interp and is_single_string_literal(f):
+                        continue
+                    if rb_interp:
+                        taint_var, taint_src = _rb_interp_flow(ctx, f, i)
+                    else:
+                        taint_var, taint_src = ctx.flow(f, i)
+                    dynamic = (
+                        taint_var is not None or taint_src is not None
+                        or rb_interp
+                        or re.search(r"\+\s*['\"`]|['\"`]\s*\+", f)
+                        is not None
+                    )
+                    if not dynamic:
+                        continue
+                    out.append(ctx.hit(
+                        "LIB001", "high",
+                        "Native library loaded from a user-controlled "
+                        "path (Ruby)",
+                        i,
+                        "Fiddle.dlopen() / Fiddle::Handle.new() load a "
+                        "shared library and run its initialisers with "
+                        "the process's privileges — a path the user "
+                        "controls is arbitrary native code execution, "
+                        "the same risk class as an unsafe deserializer.",
+                        "Load only libraries from a fixed, allowlisted "
+                        "directory: resolve the requested name against "
+                        "a hardcoded list and reject anything else.",
+                        taint=_taint_note(taint_var, taint_src, name)))
+        return out
     sinks = list(_LIB001_SINKS)
     # `from ctypes import CDLL` puts the sink in the module namespace,
     # where the qualified patterns above never see it. The bare forms
@@ -21823,7 +21891,7 @@ RULES = [
     ("EVAL006", ("py",), rule_EVAL006),
     ("EVAL007", ("rb",), rule_EVAL007),
     ("EVAL008", ("js",), rule_EVAL008),
-    ("LIB001", ("py", "php", "js"), rule_LIB001),
+    ("LIB001", ("py", "php", "js", "rb"), rule_LIB001),
     ("EVAL009", ("php",), rule_EVAL009),
     ("SSRF001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_SSRF001),
     ("AUTH001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_AUTH001),

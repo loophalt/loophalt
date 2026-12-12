@@ -179,6 +179,16 @@ Regexp.compile("^\\d+$") # safe: literal pattern
 Regexp.new(Regexp.escape(params[:q])) # safe: escaped input
 # Regexp.new(params[:q]) in a comment must stay silent
 
+# Fixed library paths stay clean (LIB001).
+require 'fiddle'
+Fiddle.dlopen('libm.so.6') # safe: literal path
+Fiddle::Handle.new('libm.so.6') # safe: literal path
+fixed_lib = 'libm.so.6'
+Fiddle.dlopen(fixed_lib) # safe: literal var
+Fiddle.dlopen('lib/#{name}.so') # safe: single quotes, no interpolation
+# Fiddle.dlopen(params[:path]) in a comment must stay silent
+example = "Fiddle.dlopen(params[:path])" # safe: sink named inside a string
+
 # Logging ordinary values stays clean (LOG001).
 Rails.logger.info("user #{user.id} signed in") # safe: user id only
 masked = "****" + token[-4..]

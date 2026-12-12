@@ -242,6 +242,20 @@ re_compiled = Regexp.compile(params[:q]) # REDOS002 (compile)
 re_concat = Regexp.new("prefix" + params[:q]) # REDOS002 (concatenation)
 re_interp = Regexp.new("prefix#{params[:q]}") # REDOS002 (interpolation)
 
+# A native library loaded from a user-controlled path runs arbitrary
+# code in-process (LIB001).
+require 'fiddle'
+lib_path = params[:path] # tainted
+lib = Fiddle.dlopen(lib_path) # LIB001 (tainted var)
+lib_direct = Fiddle.dlopen(params[:path]) # LIB001 (direct source)
+handle = Fiddle::Handle.new(params[:path]) # LIB001 (Handle.new)
+lib_interp = Fiddle.dlopen("lib/#{params[:name]}.so") # LIB001 (interpolation)
+lib_concat = Fiddle.dlopen("lib/" + params[:name]) # LIB001 (concatenation)
+lib_multi = Fiddle.dlopen( # LIB001 (multi-line call)
+  params[:path]
+)
+lib_cmd = Fiddle.dlopen params[:path] # LIB001 (command-style, no parens)
+
 # Live credentials written to logs (LOG001).
 Rails.logger.info("login #{params[:password]}") # LOG001 (interpolated source)
 Rails.logger.debug("token=#{token}") # LOG001 (interpolated variable)
