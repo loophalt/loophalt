@@ -23,7 +23,7 @@ itself (`loophalt scan --rules`); regenerate after any rule change.
 Exit codes: `0` clean at the `--fail-on` threshold, `1` findings at or
 above it, `2` usage/environment errors (missing path, bad git ref).
 
-## Rules (134)
+## Rules (135)
 | Rule | CWE | Languages |
 | --- | --- | --- |
 | SEC001 | CWE-798 | js,py,go,php,cs,rs,rb,tf,yaml,docker |
@@ -139,6 +139,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | DOCK003 | CWE-798 | docker |
 | DOCK004 | CWE-829 | docker |
 | DOCK005 | CWE-250 | docker |
+| DOCK008 | CWE-295 | docker |
 | TMO001 | CWE-400 | go,js |
 | XSS007 | CWE-79 | rb |
 | XSS008 | CWE-79 | cs |
