@@ -284,6 +284,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   redirect on its own and a header value held in a variable. PHP fixtures
   extended and covered by selftest; `scan --rules` lists HDR002 with
   `js,py,go,php`; `CACHE_VERSION` 81.
+
 - **CRY007 ported to Ruby (fixes #712)** — `BCrypt::Password.create(pw, cost: N)`
   with `N < 10` now fires CRY007 (high at `N <= 4`, medium at `5–9`,
   CWE-916), including the `:cost => N` hash-rocket form. `cost: 12`, no
@@ -291,6 +292,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   non-numeric cost stay silent. Ruby fixtures extended and covered by
   selftest; `scan --rules` lists CRY007 with `js,py,cs,php,go,rb,rs`;
   `CACHE_VERSION` 82.
+
+- **REDIR001 ported to Rust (fixes #774)** — axum `Redirect::to` /
+  `Redirect::temporary` / `Redirect::permanent` and actix
+  `HttpResponse::Found` / `TemporaryRedirect` / `PermanentRedirect`
+  with a `Location` header now fire REDIR001 (medium, CWE-601) when
+  the target is tainted, built with `format!` / concatenation, or
+  otherwise dynamic. A literal target stays silent, as does a sink
+  named only in a comment. Rust fixtures extended and covered by
+  selftest; `scan --rules` lists REDIR001 with `js,py,go,php,rb,cs,rs`;
+  `CACHE_VERSION` 182.
 
 - **XSS005 ported to C# (fixes #848)** — `@Html.Raw(tainted)` /
   `Html.Raw(...)` in `.cs` files and Razor views (`.cshtml` /

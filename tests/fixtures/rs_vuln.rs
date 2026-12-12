@@ -351,6 +351,29 @@ fn xpath_user_lookup(doc: &sxd_document::dom::Document, user: &str) {
     built.push_str(user);
     let _v4 = sxd_xpath::evaluate_xpath(doc, &built).unwrap(); // XPATH001 (push_str build)
     let _ = (_v, _v2, _v3, _e, _v4);
+
+// Open-redirect port (issue #774): axum Redirect::to / temporary /
+// permanent and actix HttpResponse::Found / TemporaryRedirect with a
+// user-controlled target fire; a literal target stays silent (see
+// rs_clean.rs).
+async fn redir001_rust_axum(Query(params): Query<Params>) -> Redirect {
+    Redirect::to(&params.next) // REDIR001
+}
+
+async fn redir001_rust_temporary(Query(params): Query<Params>) -> Redirect {
+    Redirect::temporary(&params.next) // REDIR001
+}
+
+async fn redir001_rust_permanent(Query(params): Query<Params>) -> Redirect {
+    Redirect::permanent(format!("/{}", params.next)) // REDIR001
+}
+
+async fn redir001_rust_actix(Query(params): Query<Params>) -> HttpResponse {
+    HttpResponse::Found().append_header(("Location", &params.next)) // REDIR001
+}
+
+async fn redir001_rust_actix_temp(Query(params): Query<Params>) -> HttpResponse {
+    HttpResponse::TemporaryRedirect().append_header(("Location", params.next)) // REDIR001
 }
 
 // Issue #835: a zero IV into cbc::Encryptor / Decryptor — built in a

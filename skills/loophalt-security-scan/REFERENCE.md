@@ -83,7 +83,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | DESER001 | CWE-502 | js,py,php,cs |
 | NOSQL001 | CWE-943 | js,py,php,go,cs,rs |
 | XXE001 | CWE-611 | py,php,cs |
-| REDIR001 | CWE-601 | js,py,go,php,rb,cs |
+| REDIR001 | CWE-601 | js,py,go,php,rb,cs,rs |
 | ZIP001 | CWE-22 | js,py,php,go,rb,cs |
 | CSRF001 | CWE-352 | js,py,go,php,rs |
 | CSRF002 | CWE-352 | rb |

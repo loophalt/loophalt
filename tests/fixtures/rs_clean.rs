@@ -279,6 +279,15 @@ fn xpath_fixed_lookup(doc: &sxd_document::dom::Document, user: &str) {
     reassigned = "//user".to_string();
     let _v5 = sxd_xpath::evaluate_xpath(doc, &reassigned).unwrap();
     let _ = (_v, _v2, _v3, _e, _v4, _v5);
+
+// REDIR001 clean (issue #774): literal redirect targets stay silent,
+// for both axum Redirect::to and an actix Found with a literal Location.
+async fn redir001_rust_safe() -> Redirect {
+    Redirect::to("/dashboard")
+}
+
+async fn redir001_rust_actix_safe() -> HttpResponse {
+    HttpResponse::Found().append_header(("Location", "/home"))
 }
 
 // CRY005 clean (issue #835): a random IV, a GCM construction, a

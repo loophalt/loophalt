@@ -382,7 +382,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005", "TLS002", "CLEAR001", "XPATH001", "MASS001", "LIB002", "DBG001", "CRY003", "LOG001"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005", "TLS002", "CLEAR001", "XPATH001", "MASS001", "LIB002", "DBG001", "CRY003", "LOG001", "REDIR001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -515,6 +515,7 @@ PINNED_MATRIX = {
     ("JWT002", "rs"),
     ("PATH002", "cs"),
     ("REDIR001", "cs"),
+    ("REDIR001", "rs"),
     ("NOSQL001", "rs"),
     ("JWT002", "cs"),
     ("TIMEOUT001", "cs"),
@@ -13557,12 +13558,12 @@ class TestCache(unittest.TestCase):
         CRY003 was ported to Rust (issue #696; version reserved
         by the maintainer for this PR), and to 163 when LOG001
         was ported to Rust (issue #838), and to 164 when SEC007 was
-        ported to C# (issue #779); the version-3
+        ported to C# (issue #779), and to 182 when REDIR001 was ported to Rust (issue #774); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 164,
-                         "CACHE_VERSION must be 164 after the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 182,
+                         "CACHE_VERSION must be 182 after the REDIR001 Rust port (issue #774) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "
@@ -18296,6 +18297,108 @@ class TestRedir001Cs(unittest.TestCase):
             '}\n'
         )
         self.assertEqual(self._scan_cs(clean), [])
+
+
+class TestRedir001Rs(unittest.TestCase):
+    """Issue #774: REDIR001 Rust — axum Redirect::to / temporary /
+    permanent and actix HttpResponse::Found / TemporaryRedirect /
+    PermanentRedirect with a user-controlled Location header."""
+
+    def _scan_rs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".rs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "REDIR001"]
+        finally:
+            os.unlink(path)
+
+    def test_tainted_redirects_flag_medium_with_taint(self):
+        cases = [
+            "async fn go(Query(params): Query<Params>) -> Redirect {\n"
+            "    Redirect::to(&params.next)\n"
+            "}\n",
+            "async fn go(Query(params): Query<Params>) -> Redirect {\n"
+            "    Redirect::temporary(&params.next)\n"
+            "}\n",
+            "async fn go(Query(params): Query<Params>) -> Redirect {\n"
+            "    Redirect::permanent(&params.next)\n"
+            "}\n",
+            "async fn go(Query(params): Query<Params>) -> Redirect {\n"
+            "    Redirect::to(format!(\"/{}\", params.next))\n"
+            "}\n",
+            "async fn go(Query(params): Query<Params>) -> HttpResponse {\n"
+            "    HttpResponse::Found().append_header((\"Location\", &params.next))\n"
+            "}\n",
+            "async fn go(Query(params): Query<Params>) -> HttpResponse {\n"
+            "    HttpResponse::TemporaryRedirect().append_header((\"Location\", params.next))\n"
+            "}\n",
+            "async fn go() -> Redirect {\n"
+            "    let q = Query(params);\n"
+            "    Redirect::to(&q.next)\n"
+            "}\n",
+            "async fn go() -> Redirect {\n"
+            "    let url = std::env::args().nth(1).unwrap();\n"
+            "    Redirect::to(&url)\n"
+            "}\n",
+        ]
+        for src in cases:
+            hits = self._scan_rs(src)
+            self.assertEqual(len(hits), 1, f"expected 1 REDIR001 for:\n{src}")
+            self.assertEqual(hits[0].severity, "medium")
+            self.assertTrue(hits[0].taint)
+
+    def test_format_built_and_concatenated_targets_flag(self):
+        # A format! / concatenation build flags even when the variable
+        # itself carries no taint — the target is dynamic, not a literal.
+        cases = [
+            "async fn go() -> Redirect {\n"
+            "    let dest = get_dest();\n"
+            "    Redirect::to(format!(\"/{}\", dest))\n"
+            "}\n",
+            "async fn go() -> Redirect {\n"
+            "    let dest = get_dest();\n"
+            "    Redirect::to(dest.to_string() + \"/x\")\n"
+            "}\n",
+        ]
+        for src in cases:
+            hits = self._scan_rs(src)
+            self.assertEqual(len(hits), 1, f"expected 1 REDIR001 for:\n{src}")
+            self.assertEqual(hits[0].severity, "medium")
+
+    def test_literal_and_commented_redirects_stay_silent(self):
+        clean = (
+            "async fn go() -> Redirect {\n"
+            "    Redirect::to(\"/dashboard\")\n"
+            "}\n"
+            "async fn go2() -> HttpResponse {\n"
+            "    HttpResponse::Found().append_header((\"Location\", \"/home\"))\n"
+            "}\n"
+            "async fn go3(Query(params): Query<Params>) -> Redirect {\n"
+            "    // Redirect::to(&params.next)\n"
+            "    Redirect::to(\"/home\")\n"
+            "}\n"
+        )
+        self.assertEqual(self._scan_rs(clean), [])
+
+    def test_fixture_lines_fire(self):
+        # Every REDIR001-marked line in rs_vuln.rs fires on its own line.
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        hits = {f["line"] for f in findings if f["rule_id"] == "REDIR001"}
+        with open(os.path.join(FIX, "rs_vuln.rs"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// REDIR001" in line
+        }
+        self.assertTrue(expected_lines.issubset(hits),
+                        f"REDIR001 missing from fixture lines {sorted(expected_lines - hits)}")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "REDIR001"}, {"medium"})
 
 
 class TestCrlf001Cs(unittest.TestCase):
