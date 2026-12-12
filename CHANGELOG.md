@@ -1219,6 +1219,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Bug fixes
 
+- **TLS002 catches `SecurityProtocolType.Tls10` (fixes #771)** — the
+  C# branch matched `SslProtocols.Tls10` but, on the neighbouring enum,
+  only `SecurityProtocolType.Tls11` and the bare `.Tls`: the most
+  common legacy TLS 1.0 pin scanned clean while its TLS 1.1 twin was
+  reported. The `SecurityProtocolType` pattern now takes the same
+  `(?:10|11)?` alternative, and `--fix-dry` suggests
+  `SecurityProtocolType.Tls12` for a `Tls10` pin the way it already
+  did for `Tls11`/`Tls`. `Tls12`/`Tls13` pins stay silent in both the
+  rule and the suggestion. C# fixture extended and covered by
+  `TestIssue771Tls002Cs`; `CACHE_VERSION` 208 (207 is held by #988).
+
 - **Python taint now respects function scope (fixes #389)** — an
   assignment to a name inside a function body no longer taints the
   same-named module-level variable: the taint replay shadows each
