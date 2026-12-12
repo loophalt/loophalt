@@ -364,6 +364,7 @@ EXPECTED = {
     "blade_vuln.blade.php": {"XSS005"},
     "mail_php.php": {"CRLF002"},
     "hdr002_vuln.php": {"HDR002", "SEC002"},
+    "hdr001_vuln.rb": {"HDR001", "SEC002"},
     "mixed_vuln.py": {"SEC003", "SEC004", "SEC005", "PATH002", "CORS001",
                       "DBG001", "HDR002"},
     "v2_vuln.js": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
@@ -467,7 +468,7 @@ PINNED_MATRIX = {
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
     ("EVAL006", "py"), ("EVAL007", "rb"), ("EVAL008", "js"), ("EVAL009", "php"), ("LIB001", "py"), ("LIB001", "php"), ("LIB001", "js"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
-    ("HDR001", "cs"), ("HDR001", "rs"),
+    ("HDR001", "cs"), ("HDR001", "rs"), ("HDR001", "rb"),
     ("HDR002", "go"), ("HDR002", "js"), ("HDR002", "py"), ("HDR002", "php"), ("HDR002", "rb"), ("JWT001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
      ("JWT001", "rs"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
@@ -3449,6 +3450,101 @@ class TestFixtures(unittest.TestCase):
             "<?php\n"
             "header('Location: /dashboard');\n"), [],
             "a Location: redirect alone must stay silent")
+    def test_issue356_hdr001_ruby(self):
+        """Issue #356: HDR001 ports to Ruby — a Rails entrypoint
+        (config.ru running the app, or config/application.rb
+        defining it) with no security-header protection anywhere
+        fires HDR001 exactly once, at the entrypoint line. The
+        secure_headers gem, an action_dispatch default_headers
+        config, force_ssl, or middleware setting a baseline header
+        silences it, as does a file that only mentions
+        Rails.application without starting or defining the app."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def hdr001(source, name=None):
+            if name is None:
+                with tempfile.NamedTemporaryFile(
+                        suffix=".rb", mode="w", delete=False) as tmp:
+                    tmp.write(source)
+                    path = tmp.name
+            else:
+                tmpdir = tempfile.mkdtemp()
+                path = os.path.join(tmpdir, name)
+                with open(path, "w") as fh:
+                    fh.write(source)
+            try:
+                return [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "HDR001"]
+            finally:
+                os.unlink(path)
+
+        # The issue's vulnerable config.ru example.
+        hits = hdr001(
+            "require_relative \"config/environment\"\n"
+            "run Rails.application\n")
+        self.assertEqual(len(hits), 1,
+                         "bare Rails config.ru must fire HDR001 exactly once")
+        self.assertEqual(hits[0].line, 2,
+                         "HDR001 must report at the run Rails.application line")
+        self.assertEqual(hits[0].severity, "medium")
+        # config/application.rb defines the app the same way.
+        hits = hdr001(
+            "module MyApp\n"
+            "  class Application < Rails::Application\n"
+            "    config.load_defaults 7.1\n"
+            "  end\n"
+            "end\n")
+        self.assertEqual(len(hits), 1,
+                         "bare Rails application class must fire HDR001 once")
+        self.assertEqual(hits[0].line, 2,
+                         "HDR001 must report at the Application class line")
+        # The same shape in a file actually named application.rb.
+        self.assertEqual(len(hdr001(
+            "module MyApp\n"
+            "  class Application < Rails::Application\n"
+            "  end\n"
+            "end\n", name="application.rb")), 1,
+            "config/application.rb must fire HDR001 once")
+        # The issue's clean example stays silent.
+        self.assertEqual(hdr001(
+            "config.force_ssl = true\n"
+            "config.action_dispatch.default_headers = {\n"
+            "  'X-Frame-Options' => 'SAMEORIGIN',\n"
+            "  'X-Content-Type-Options' => 'nosniff'\n"
+            "}\n"), [],
+            "Rails app with force_ssl and default headers must stay silent")
+        # The secure_headers gem counts as protection too.
+        self.assertEqual(hdr001(
+            "require_relative \"config/environment\"\n"
+            "SecureHeaders::Configuration.default do |config|\n"
+            "  config.csp = { default_src: %w('self') }\n"
+            "end\n"
+            "run Rails.application\n"), [],
+            "Rails app using the secure_headers gem must stay silent")
+        # Middleware setting a baseline header name silences the rule.
+        self.assertEqual(hdr001(
+            "headers['Content-Security-Policy'] = "
+            "\"default-src 'self'\"\n"
+            "run Rails.application\n"), [],
+            "Rails app with CSP-setting middleware must stay silent")
+        # force_ssl = false is not protection.
+        self.assertEqual(len(hdr001(
+            "config.force_ssl = false\n"
+            "run Rails.application\n")), 1,
+            "force_ssl = false must not silence HDR001")
+        # A file that only mentions Rails.application (routes, a lib
+        # helper) is not an entrypoint.
+        self.assertEqual(hdr001(
+            "Rails.application.routes.draw do\n"
+            "  root 'home#index'\n"
+            "end\n", name="routes.rb"), [],
+            "routes.rb must stay silent")
+        self.assertEqual(hdr001(
+            "def app_name\n"
+            "  Rails.application.class.module_parent_name\n"
+            "end\n"), [],
+            "a lib file merely mentioning Rails.application must stay silent")
 
     def test_issue854_hdr002_ruby_weak_header_values(self):
         """Issue #854: HDR002 ported to Ruby — a Rails controller
@@ -13663,7 +13759,7 @@ class TestCache(unittest.TestCase):
         MASS001 was ported to Go (issue #714), and to 57 when
         CRY004 was ported to Rust (issue #698), and to 58 when replayed
         cache entries started being validated (issue #727), and to 59 when
-        CLEAR001 was ported to C# (issue #785), to 60 when
+        CLEAR001 was ported to C# (issue #785), and to 60 when
         SSH001 was ported to Rust (issue #784), and to 61 when
         LOG002 was ported to C# (issue #703), to 62 when
         SEC001/SEC002 learned numeric/`_N`-suffixed secret
@@ -13727,12 +13823,14 @@ class TestCache(unittest.TestCase):
         ported to Go (issue #77; version reserved by the maintainer
         for this PR), and to 204 when REDOS001 was ported to C#
         (issue #912), and to 205 when TF012 landed (issue #1016),
-        and to 206 when TF011 landed (issue #1015); the version-3
+        and to 206 when TF011 landed (issue #1015), and to 207 when
+        HDR001 was ported to Ruby (issue #356; maintainer assigned
+        164, but main had already reached 206); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 206,
-                         "CACHE_VERSION must be 206 after TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 207,
+                         "CACHE_VERSION must be 207 after the HDR001 Ruby port (issue #356) landed on top of TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "

@@ -362,7 +362,6 @@ raw(escape(params[:name])) # safe: escaped first
 escape(params[:name]).html_safe # safe: escaped first
 # raw(params[:x]) in a comment must stay silent
 example = "raw(params[:x])" # safe: sink named inside a string
-
 # --- Issue #854: strong security-header values stay silent (HDR002-safe) ---
 class HeadersController < ApplicationController
   before_action :set_headers
@@ -381,3 +380,10 @@ class ApiSecureHeadersController < ActionController::API
     response.headers["X-Frame-Options"] = "DENY" # HDR002-safe: DENY
   end
 end
+# --- Issue #356: Rails app with security headers configured (HDR001-safe) ---
+# force_ssl (HSTS) plus default headers silence the rule.
+config.force_ssl = true
+config.action_dispatch.default_headers = {
+  'X-Frame-Options' => 'SAMEORIGIN',
+  'X-Content-Type-Options' => 'nosniff'
+}

@@ -671,6 +671,23 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   debugger calls stay silent. Ruby fixtures extended and covered by
   selftest; `scan --rules` lists DBG001 with `rb`;
   `CACHE_VERSION` 43.
+- **HDR001 ported to Ruby (fixes #356)** — a Rails entrypoint
+  (`config.ru` running the app, or `config/application.rb`
+  defining it via `class Application < Rails::Application`) with no
+  security-header protection anywhere now fires HDR001 (medium) once,
+  at the entrypoint line. The secure_headers gem, a
+  `config.action_dispatch.default_headers` config, `config.force_ssl
+  = true`, or middleware setting a baseline header (CSP /
+  X-Frame-Options / X-Content-Type-Options / HSTS) silences it, as
+  does a file that only mentions `Rails.application` without
+  starting or defining the app. The entrypoint fixture lives in
+  `hdr001_vuln.rb` (a dedicated file: `ruby_vuln.rb` also carries
+  HDR002's weak-header lines, whose header names silence HDR001's
+  file-wide heuristic by design); Ruby fixtures extended and covered
+  by selftest; `scan --rules` lists HDR001 with `rb`;
+  `CACHE_VERSION` 207. (Maintainer assigned v164 for this
+  port, but upstream main had already reached v206, so HDR001
+  takes v207 to keep `CACHE_VERSION` monotonic.)
 
 - **HDR001 ported to C# (fixes #467)** — a minimal-API ASP.NET Core
   app (`WebApplication.CreateBuilder` / `Create` / `new

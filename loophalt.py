@@ -452,6 +452,13 @@ CACHE_VERSION = 205
 # Version 206 was assigned for this PR by the maintainer (205 was
 # taken by TF012 in #1024, merged ahead of this one).
 CACHE_VERSION = 206
+# v207: HDR001 now checks Ruby files (issue #356), so previously
+# silent Rails entrypoints are now reported and caches need
+# rescanning. Version 164 was assigned for this PR by the
+# maintainer, but upstream main had already reached v206 (164 was
+# taken by the SEC007 C# port in the meantime), so HDR001 takes
+# v207 to keep the version monotonic.
+CACHE_VERSION = 207
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -16578,6 +16585,51 @@ def rule_HDR001(ctx):
                 "X-Content-Type-Options and HSTS — tower-http's "
                 "SetResponseHeaderLayer for axum, or "
                 "middleware::DefaultHeaders for actix-web."))
+    elif ctx.lang == "rb":
+        # A Rails entrypoint (config.ru running the app, or
+        # config/application.rb defining it) with no security-header
+        # protection anywhere in the file fires once, at the
+        # entrypoint line (issue #356). Rails sets none of the
+        # baseline headers by default. The secure_headers gem, a
+        # default_headers config, force_ssl (HSTS), or middleware
+        # setting a baseline header name counts as protection — the
+        # shared marker regex already sees the header names.
+        if not re.search(r"Rails\.application\b|Rails::Application\b",
+                         text):
+            return out
+        if not _is_app_entrypoint(
+                ctx, r"run\s+Rails\.application\b|"
+                r"class\s+\w+\s*<\s*Rails::Application\b"):
+            return out
+        if _gated_search(
+                r"(?i)(SecureHeaders|secure_headers|"
+                r"action_dispatch\.default_headers|force_ssl\s*=\s*true)",
+                text):
+            return out
+        # Report at the entrypoint line itself, not at any earlier
+        # bare Rails.application mention (routes, middleware setup).
+        entry_re = re.compile(
+            r"run\s+Rails\.application\b|"
+            r"class\s+\w+\s*<\s*Rails::Application\b")
+        for i, line in enumerate(ctx.lines, 1):
+            if entry_re.search(line):
+                out.append(ctx.hit(
+                    "HDR001", "medium",
+                    "No security headers configured (Rails)", i,
+                    "No secure_headers gem, action_dispatch default "
+                    "headers, force_ssl, or middleware setting "
+                    "Content-Security-Policy / X-Frame-Options / "
+                    "X-Content-Type-Options / HSTS anywhere in the "
+                    "file — the Rails app misses the baseline browser "
+                    "protections against clickjacking and MIME "
+                    "sniffing. Rails sets none of these by default. "
+                    "(Heuristic; only reported for app entrypoints.)",
+                    "Add the secure_headers gem, set "
+                    "config.action_dispatch.default_headers and "
+                    "config.force_ssl = true, or add middleware "
+                    "setting CSP, X-Frame-Options, "
+                    "X-Content-Type-Options and HSTS."))
+                break
     return out
 
 # ---------------------------------------------------------------------------
@@ -22687,7 +22739,7 @@ RULES = [
     ("LOG001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_LOG001),
     ("LOG002", ("js", "py", "go", "php", "rb", "cs"), rule_LOG002),
     ("LDAP001", ("js", "py", "php", "rb", "cs", "rs"), rule_LDAP001),
-    ("HDR001", ("js", "py", "go", "php", "cs", "rs"), rule_HDR001),
+    ("HDR001", ("js", "py", "go", "php", "cs", "rs", "rb"), rule_HDR001),
     ("HDR002", ("js", "py", "go", "php", "rb"), rule_HDR002),
     ("SSTI001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_SSTI001),
     ("COOKIE001", ("js", "py", "php", "rb", "rs", "go"), rule_COOKIE001),
