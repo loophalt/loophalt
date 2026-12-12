@@ -31,3 +31,4 @@ securityContext:
     type: Unconfined
   capabilities:
     add: ["SYS_ADMIN"]
+  readOnlyRootFilesystem: false

@@ -437,7 +437,7 @@ CACHE_VERSION = 189
 # Version 192 was assigned for this PR by the maintainer (172 was below main's 181).
 CACHE_VERSION = 192
 # v203: broad Kubernetes capability grants must invalidate cached clean scans.
-CACHE_VERSION = 203
+CACHE_VERSION = 204
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -22101,6 +22101,25 @@ def rule_KUB004(ctx):
     return out
 
 
+def rule_KUB010(ctx):
+    """Kubernetes readOnlyRootFilesystem is false (writable container root filesystem)."""
+    out = []
+    for number, path, value in _yaml_block_values(ctx):
+        if path[-2:] != ("securityContext", "readOnlyRootFilesystem"):
+            continue
+        if value == "false":
+            out.append(ctx.hit(
+                "KUB010", "medium",
+                "Kubernetes readOnlyRootFilesystem is false", number,
+                "An explicitly writable root filesystem allows a compromised "
+                "process to drop binaries, modify app code and persist inside "
+                "the container. The hardened posture is true plus explicit "
+                "writable emptyDir mounts where needed.",
+                "Set readOnlyRootFilesystem: true and add explicit "
+                "emptyDir mounts for any writable content."))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Wave 3 (competitor study §3 remainder): Brakeman's Rails XSS idiom,
 # Bearer-style browser-storage / postMessage checks, Gosec's pprof
@@ -22486,6 +22505,7 @@ RULES = [
     ("KUB002", ("yaml",), rule_KUB002),
     ("KUB003", ("yaml",), rule_KUB003),
     ("KUB004", ("yaml",), rule_KUB004),
+    ("KUB010", ("yaml",), rule_KUB010),
     ("KUB007", ("yaml",), rule_KUB007),
     ("KUB006", ("yaml",), rule_KUB006),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
@@ -22541,7 +22561,7 @@ RULE_CWE = {
     # unpinned images (CWE-829).
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "KUB001": "CWE-250", "KUB002": "CWE-250",
-    "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
+    "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB010": "CWE-250", "KUB007": "CWE-693", "KUB006": "CWE-250",
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",
     "SQLI004": "CWE-89", "SQLI005": "CWE-89", "SQLI006": "CWE-89", "SQLI007": "CWE-89",
