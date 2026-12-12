@@ -452,6 +452,11 @@ CACHE_VERSION = 205
 # Version 206 was assigned for this PR by the maintainer (205 was
 # taken by TF012 in #1024, merged ahead of this one).
 CACHE_VERSION = 206
+# v207: SES001 now checks Go files (issue #1010), so previously
+# silent gorilla/sessions logins that write an identity key into
+# session.Values and Save without rotating the session ID are now
+# reported and caches need rescanning.
+CACHE_VERSION = 207
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -17734,6 +17739,125 @@ _SES001_PY_FIX = ("Call django.contrib.auth.login(request, user), or call "
                   "so the session key changes at login.")
 
 
+# SES001, Go half (issue #1010). gorilla/sessions has no built-in
+# regenerate: a login handler that loads the existing session with
+# store.Get, writes the identity into session.Values[...] and Saves
+# keeps the pre-login session ID, so an attacker who fixated that ID
+# (e.g. via a subdomain cookie) rides the authenticated session. The
+# accepted fix is a fresh session (store.New) for the identity, after
+# deleting the old one (Options.MaxAge = -1), or an explicit
+# regenerate/rotate step.
+_SES001_GO_WRITE = re.compile(
+    r"([A-Za-z_]\w*)\s*\.\s*Values\s*\[\s*"
+    r"""["`](?:user_id|userID|uid|authenticated)["`]\s*\]\s*=(?!=)""")
+_SES001_GO_ROTATE = re.compile(
+    r"\bMaxAge\s*[:=]\s*-\s*1\b"
+    r"|(?<!func\s)\b\w*(?:[Rr]egenerate|[Rr]otate)\w*\s*\(")
+_SES001_GO_WHY = ("Writing the identity into a gorilla/sessions "
+                  "session loaded with store.Get and saving it keeps "
+                  "the pre-login session ID valid. An attacker who "
+                  "plants a session ID (e.g. via a subdomain cookie) "
+                  "and then gets the victim to log in owns the "
+                  "authenticated session (CWE-384).")
+_SES001_GO_FIX = ("Issue a fresh session at login: delete the old "
+                  "session (session.Options.MaxAge = -1 and Save), "
+                  "create a new one with store.New, and write the "
+                  "identity into the new session so the session ID "
+                  "changes at login.")
+
+
+def _ses001_go(ctx):
+    """Line numbers (1-based) of Go logins that never rotate the ID.
+
+    Fires on the first identity-key write (user_id/userID/uid/
+    authenticated) into <session>.Values[...] per session variable
+    per function when that session is Saved at or after the write
+    (session.Save, the package-level sessions.Save, or a store.Save
+    naming the session) and nothing in the function rotates the ID:
+    no MaxAge = -1 deletion, no regenerate/rotate call, and the
+    session was not itself created fresh with store.New before the
+    write (a later store.Get rebinding makes it an existing session
+    again). A non-identity Values write, an identity write that is
+    never saved, and writes named only in a comment or a string
+    stay silent. Writes outside any named function (an anonymous
+    handler) are judged against the whole file.
+
+    The ctx.hit() call lives in rule_SES001 so the rule metadata
+    reader sees every variant; this helper only finds the lines.
+    """
+    code_lines = [_code_line(line, "go") for line in ctx.lines]
+    if not any(".Values" in code for code in code_lines):
+        return []
+    spans = [(start, end) for _name, start, end, _params
+             in _function_spans(ctx.lines, "go")]
+
+    def segment(idx):
+        # Innermost enclosing function; the whole file when the write
+        # sits in an anonymous handler or at package level.
+        best = None
+        for start, end in spans:
+            if start <= idx <= end and (
+                    best is None or end - start < best[1] - best[0]):
+                best = (start, end)
+        return best if best is not None else (0, len(code_lines) - 1)
+
+    def real(code, m):
+        return not _in_string(code, m.start(), "go")
+
+    lines = []
+    seen = set()
+    for idx, code in enumerate(code_lines):
+        for m in _SES001_GO_WRITE.finditer(code):
+            if not real(code, m):
+                continue
+            recv = m.group(1)
+            start, end = segment(idx)
+            if (start, recv) in seen:
+                continue
+            # The session must be saved at or after the identity
+            # write, or the identity never reaches the cookie.
+            save_pats = [
+                re.compile(r"\b" + re.escape(recv)
+                           + r"\s*\.\s*Save\s*\("),
+                re.compile(r"\bsessions\s*\.\s*Save\s*\("),
+                re.compile(r"\.\s*Save\s*\([^)]*\b"
+                           + re.escape(recv) + r"\b"),
+            ]
+            saved = any(real(code_lines[j], sm)
+                        for j in range(idx, end + 1)
+                        for pat in save_pats
+                        for sm in pat.finditer(code_lines[j]))
+            if not saved:
+                continue
+            # Rotation anywhere in the function (the declaration line
+            # itself is skipped so a handler named rotate... does not
+            # count as its own fix).
+            rotated = any(real(code_lines[j], rm)
+                          for j in range(start + 1, end + 1)
+                          for rm in _SES001_GO_ROTATE.finditer(
+                              code_lines[j]))
+            if rotated:
+                continue
+            # A session created fresh with store.New before the write
+            # already carries a new ID; the last binding of the
+            # variable before the write decides, so a store.Get
+            # rebinding after a store.New is an existing session.
+            bind = re.compile(
+                r"(?:^|[^\w.])" + re.escape(recv)
+                + r"\s*(?:,[^=;]*)?(?::=|=(?!=))\s*(.*)$")
+            fresh = False
+            for j in range(start, idx):
+                bm = bind.search(code_lines[j])
+                if bm and real(code_lines[j], bm):
+                    fresh = bool(re.search(r"\.\s*New\s*\(",
+                                           bm.group(1)))
+            if fresh:
+                continue
+            seen.add((start, recv))
+            lines.append(idx + 1)
+    return lines
+
+
 def _ses001_py(ctx):
     """Line numbers (1-based) of Python logins that never rotate the key.
 
@@ -17803,7 +17927,15 @@ def _ses001_py(ctx):
 def rule_SES001(ctx):
     """PHP session fixation: session_id() with user-controlled input;
     Python: a manual Django login (authenticate() then request.session[...])
-    that never rotates the session key."""
+    that never rotates the session key; Go: a gorilla/sessions login
+    that writes the identity into session.Values and Saves without
+    issuing a fresh session."""
+    if ctx.lang == "go":
+        return [ctx.hit(
+            "SES001", "medium",
+            "Session login without session-ID rotation (Go)",
+            lineno, _SES001_GO_WHY, _SES001_GO_FIX)
+            for lineno in _ses001_go(ctx)]
     if ctx.lang == "py":
         return [ctx.hit(
             "SES001", "medium",
@@ -22747,7 +22879,7 @@ RULES = [
     ("KUB007", ("yaml",), rule_KUB007),
     ("KUB006", ("yaml",), rule_KUB006),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
-    ("SES001", ("php", "py"), rule_SES001),
+    ("SES001", ("php", "py", "go"), rule_SES001),
 
 ]
 
