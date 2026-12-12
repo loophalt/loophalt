@@ -2188,6 +2188,8 @@ class TestFixtures(unittest.TestCase):
                      "MinVersion: tls.VersionTLS12"),
             "a.cs": ("ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls11;\n",
                      "SecurityProtocolType.Tls12"),
+            "b.cs": ("ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls10;\n",
+                     "SecurityProtocolType.Tls12"),
             "a.py": ("import os\nos.chmod('f', 0o777)\n",
                      "os.chmod('f', 0o755)"),
         }
@@ -13557,12 +13559,12 @@ class TestCache(unittest.TestCase):
         CRY003 was ported to Rust (issue #696; version reserved
         by the maintainer for this PR), and to 163 when LOG001
         was ported to Rust (issue #838), and to 164 when SEC007 was
-        ported to C# (issue #779); the version-3
+        ported to C# (issue #779), and to 180 when the TLS002 Tls10 fix (issue #771) landed; the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 164,
-                         "CACHE_VERSION must be 164 after the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 180,
+                         "CACHE_VERSION must be 180 after the TLS002 Tls10 fix (issue #771) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "
@@ -15127,8 +15129,10 @@ class TestSSRFHttpClients(unittest.TestCase):
 
     def test_tls002_csharp_version_pins(self):
         """Issue #701: TLS002 ported to C# — SslProtocols.Tls /
-        Tls10 / Tls11 and SecurityProtocolType.Tls / Tls11 fire;
-        Tls12 / Tls13 stay silent."""
+        Tls10 / Tls11 and SecurityProtocolType.Tls / Tls10 / Tls11 fire;
+        Tls12 / Tls13 stay silent. Issue #771: the Tls10
+        SecurityProtocolType pin was missed until the pattern gained
+        the 10 alternative."""
         sample = (
             "using System.Net;\n"
             "using System.Net.Security;\n"
@@ -15138,6 +15142,7 @@ class TestSSRFHttpClients(unittest.TestCase):
             "    public void Old()\n"
             "    {\n"
             "        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls11;\n"
+            "        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls10;\n"
             "        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls;\n"
             "        var opts = new SslClientAuthenticationOptions { EnabledSslProtocols = SslProtocols.Tls };\n"
             "        var handler = new HttpClientHandler();\n"
@@ -15155,7 +15160,7 @@ class TestSSRFHttpClients(unittest.TestCase):
             _, findings = scan(target)
         lines = sorted(f["line"] for f in findings
                        if f["rule_id"] == "TLS002")
-        self.assertEqual(lines, [8, 9, 10, 12],
+        self.assertEqual(lines, [8, 9, 10, 11, 13],
                          f"TLS002 must fire on the Tls/Tls10/Tls11 pins "
                          f"only, got lines {lines}")
 

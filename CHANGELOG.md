@@ -1339,6 +1339,14 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Fixes
 
+- **TLS002 misses SecurityProtocolType.Tls10 (fixes #771)** — the C#
+  `SecurityProtocolType` pattern only matched `Tls11` (and bare `Tls`),
+  so the most common legacy TLS 1.0 pin stayed silent while the
+  neighbouring `Tls11` fired. `SecurityProtocolType.Tls10` now fires
+  TLS002 (medium, CWE-327), and `--fix-dry` suggests the `Tls12` pin
+  for it. `Tls12` / `Tls13` pins stay silent, in both the rule and the
+  fix suggestion; `CACHE_VERSION` 180.
+
 - **Top-level `--help` and module docstring now list the full language scope (fixes #786)** — both still said "JS/TS, Python, Go and PHP" even though the scanner also covers Ruby, Rust, C# and Dockerfiles, plus Terraform and Kubernetes manifests. The `--help` description and the module docstring now match the README's scope, and a selftest pins both against the four-language wording.
 
 - **pyproject.toml description now lists C# (fixes #787)** — the package description now reads "Zero-dependency static security scanner for JS/TS, Python, Go, PHP, Ruby, Rust, C#, Terraform, Kubernetes and Dockerfiles - 123 rules, ...", matching `action.yml` and the README, which already listed C#. Rule count 123 unchanged.

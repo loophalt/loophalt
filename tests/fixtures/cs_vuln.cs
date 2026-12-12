@@ -97,6 +97,7 @@ public class Vulnerable
 
         // TLS002 (issue #701): pinning TLS 1.0/1.1 in .NET
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls11; // TLS002
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls10; // TLS002
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls | SecurityProtocolType.Tls11; // TLS002
         var tlsOptions = new SslClientAuthenticationOptions { EnabledSslProtocols = SslProtocols.Tls }; // TLS002
         handler.SslProtocols = SslProtocols.Tls10; // TLS002

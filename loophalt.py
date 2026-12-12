@@ -289,6 +289,7 @@ CACHE_VERSION = 80
 CACHE_VERSION = 81
 # v82: CRY007 now checks Ruby files (issue #712), so previously silent
 # BCrypt::Password.create() calls with a low cost are now reported.
+
 CACHE_VERSION = 82
 # v83: DESER001 now checks C# files (issue #842), so previously silent
 # JsonConvert.DeserializeObject / PopulateObject calls with
@@ -406,10 +407,15 @@ CACHE_VERSION = 162
 # log:: / tracing:: / println! calls writing a password, token or
 # secret are now reported and caches need rescanning.
 CACHE_VERSION = 163
+
 # v164: SEC007 now checks C# files (issue #779), so previously silent
 # HttpClient calls whose URL carries a credential query parameter are
 # now reported and caches need rescanning.
 CACHE_VERSION = 164
+# v180: TLS002 now flags SecurityProtocolType.Tls10 pins in C# (issue #771),
+# so previously silent TLS 1.0 pins are now reported and caches need
+# rescanning.
+CACHE_VERSION = 180
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -14222,7 +14228,7 @@ _TLS002_PATS = {
     # the explicit old versions. The trailing \b keeps Tls12/Tls13
     # silent (a digit is a word char, so no boundary follows Tls).
     "cs": [re.compile(r"SslProtocols\.Tls(?:10|11)?\b"),
-           re.compile(r"SecurityProtocolType\.Tls(?:11)?\b")],
+           re.compile(r"SecurityProtocolType\.Tls(?:10|11)?\b")],
     # Rust (issue #841): the openssl crate pins the protocol with
     # set_min/max_proto_version(Some(SslVersion::TLS1_0 | TLS1_1)).
     # rustls cannot negotiate TLS 1.0/1.1 at all, so there is no
@@ -14234,6 +14240,7 @@ _TLS002_PATS = {
 
 def rule_TLS002(ctx):
     """Outdated TLS protocol versions pinned or negotiated."""
+
     pats = _TLS002_PATS
     return regex_rule(
         ctx, "TLS002", "medium", "Weak/outdated TLS version allowed", pats,
@@ -24651,6 +24658,8 @@ def suggest_fix(finding, lines, lang=None):
             new = re.sub(r"SslProtocols\.Tls10\b", "SslProtocols.Tls12", new)
             new = re.sub(r"SslProtocols\.Tls\b", "SslProtocols.Tls12", new)
             new = re.sub(r"SecurityProtocolType\.Tls11\b",
+                         "SecurityProtocolType.Tls12", new)
+            new = re.sub(r"SecurityProtocolType\.Tls10\b",
                          "SecurityProtocolType.Tls12", new)
             new = re.sub(r"SecurityProtocolType\.Tls\b",
                          "SecurityProtocolType.Tls12", new)
