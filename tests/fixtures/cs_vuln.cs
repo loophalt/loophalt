@@ -7,6 +7,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.IO;
 using System.IO.Compression;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.CodeAnalysis.CSharp.Scripting;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.Serialization.Formatters.Binary;
@@ -162,6 +163,13 @@ public class Vulnerable
         var resp3 = await http.GetStringAsync("https://api.example.com/" + target); // SSRF001 (concat)
         var resp4 = await http.GetAsync($"https://api.example.com/{target}"); // SSRF001 (interpolation)
         var safe = await http.GetAsync("https://api.example.com/health"); // safe: literal URL
+        // EVAL001 (issue #700): Roslyn scripting on user-controlled code
+        var result = await CSharpScript.EvaluateAsync<int>(target); // EVAL001 (tainted var)
+        var result2 = await CSharpScript.EvaluateAsync(Request.Query["code"]); // EVAL001 (direct source)
+        var script = CSharpScript.Create("return 1 + " + target); // EVAL001 (concat)
+        await script.RunAsync(); // EVAL001 (script built from dynamic code)
+        var script2 = CSharpScript.Create($"return {target};"); // EVAL001 (interpolation)
+        await script2.RunAsync(); // EVAL001 (script built from dynamic code)
     }
 
     public void ConfigureApp(string[] args)

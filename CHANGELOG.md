@@ -336,6 +336,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   and a non-sensitive parameter such as `?page=`, stay silent. C#
   fixtures extended and covered by selftest; `scan --rules` lists
   SEC007 with `py,js,rb,cs`; `CACHE_VERSION` 164.
+- **EVAL001 ported to C# (fixes #700)** — `CSharpScript.EvaluateAsync<T>(code)` / `CSharpScript.Create(code)` with a tainted, concatenated or interpolated code argument now fire EVAL001 (critical, CWE-95), as does `RunAsync()` on a script built from such code. A constant script string (`EvaluateAsync<int>("1+1")`, `Create("return 42;")`) and `RunAsync()` on a constant-built script stay silent. C# fixtures extended and covered by selftest; `scan --rules` lists EVAL001 with `js,py,go,php,cs`; `CACHE_VERSION` 179.
 
 
 - **PERM001 ported to C# (fixes #839)** — a `FileSystemAccessRule`

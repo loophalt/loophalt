@@ -415,6 +415,9 @@ CACHE_VERSION = 164
 # native library path are now reported and caches need rescanning.
 # Version 167 was assigned for this PR by the maintainer.
 CACHE_VERSION = 167
+# v179: EVAL001 now checks C# files (issue #700), so previously silent
+# CSharpScript.EvaluateAsync / Create calls on dynamic code are now reported.
+CACHE_VERSION = 179
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -7957,6 +7960,93 @@ def rule_EVAL001(ctx):
                     f"Never {name}() dynamic input. Use JSON.parse, "
                     "ast.literal_eval, or a proper parser instead.",
                     taint=_taint_note(taint_var, taint_src, f"{name}()")))
+    if ctx.lang == "cs":
+        # C# (issue #700): Roslyn scripting — CSharpScript.EvaluateAsync<T>
+        # / CSharpScript.Create(code) compiles and runs a C# string at
+        # runtime with full access to the process. A constant script
+        # string stays silent. The static check mirrors the XXE001 C#
+        # branch: a verbatim literal, or a single literal with no
+        # interpolation, is constant; anything else is dynamic.
+        def _cs_code_static(arg):
+            if _cs_interp_present(arg):
+                return False
+            if re.fullmatch(r'@"([^"]|"")*"', arg.strip()):
+                return True
+            return is_string_literal(arg) and is_single_string_literal(arg)
+
+        def _cs_dynamic(arg, lineno):
+            """(is_dynamic, taint_var, taint_src) for a C# code argument."""
+            if _cs_code_static(arg):
+                return False, None, None
+            taint_var, taint_src = ctx.flow(arg, lineno)
+            dynamic = (re.search(r"\$\w+|\+\s*['\"]|['\"]\s*\+|\$\{|%s|f['\"]",
+                                 arg)
+                       or taint_var or taint_src
+                       or re.search(r"[A-Za-z_$][\w$]*", arg))
+            return bool(dynamic), taint_var, taint_src
+
+        for name, pat in (
+            ("EvaluateAsync",
+             r"CSharpScript\s*\.\s*EvaluateAsync(?:\s*<[^>]*>)?"),
+            ("Create", r"CSharpScript\s*\.\s*Create"),
+        ):
+            for i, line in enumerate(ctx.lines, 1):
+                args = call_args(line, pat, lang="cs")
+                if args is None:
+                    continue
+                first = _first_arg(args)
+                if first is None:
+                    continue
+                first = first.strip()
+                if not first:
+                    continue
+                dynamic, taint_var, taint_src = _cs_dynamic(first, i)
+                if not dynamic:
+                    continue
+                out.append(ctx.hit(
+                    "EVAL001", "critical", f"{name}() with dynamic input", i,
+                    f"CSharpScript.{name}() compiles and runs the string as "
+                    "C# with full access to the process — a user-controlled "
+                    "script is arbitrary code execution.",
+                    "Never evaluate dynamic input with CSharpScript. Use a "
+                    "proper expression parser or an allowlist of permitted "
+                    "operations instead.",
+                    taint=_taint_note(taint_var, taint_src,
+                                     f"CSharpScript.{name}()")))
+        # .RunAsync() on a script built from dynamic code: the code was
+        # supplied to Create() on an earlier line, so track which locals
+        # hold such a script and flag the execution site. A script built
+        # from a constant string stays silent.
+        dynamic_scripts = set()
+        for j, line in enumerate(ctx.lines, 1):
+            m = re.search(r"\b([\w$]+)\s*=\s*CSharpScript\s*\.\s*Create\s*\(",
+                          line)
+            if not m:
+                continue
+            args = call_args(line, r"CSharpScript\s*\.\s*Create", lang="cs")
+            if args is None:
+                continue
+            first = _first_arg(args)
+            if first is None:
+                continue
+            first = first.strip()
+            if not first:
+                continue
+            dynamic, _tv, _ts = _cs_dynamic(first, j)
+            if dynamic:
+                dynamic_scripts.add(m.group(1))
+        for i, line in enumerate(ctx.lines, 1):
+            m = re.search(r"(?<![\w$.])(\w+)\s*\.\s*RunAsync\s*\(", line)
+            if m and m.group(1) in dynamic_scripts:
+                out.append(ctx.hit(
+                    "EVAL001", "critical",
+                    "RunAsync() on a dynamically built script", i,
+                    "This script was built with CSharpScript.Create() from a "
+                    "user-controlled string and RunAsync() executes it — "
+                    "arbitrary code execution.",
+                    "Never evaluate dynamic input with CSharpScript. Use a "
+                    "proper expression parser or an allowlist of permitted "
+                    "operations instead."))
     return out
 
 
@@ -21797,7 +21887,7 @@ RULES = [
     ("CRY007", ("js", "py", "cs", "php", "go", "rb", "rs"), rule_CRY007),
     ("CRY003", ("js", "py", "go", "php", "cs", "rs"), rule_CRY003),
     ("CRY004", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY004),
-    ("EVAL001", ("js", "py", "go", "php"), rule_EVAL001),
+    ("EVAL001", ("js", "py", "go", "php", "cs"), rule_EVAL001),
     ("EVAL002", ("js",), rule_EVAL002),
     ("EVAL003", ("php",), rule_EVAL003),
     ("EVAL004", ("rb",), rule_EVAL004),
