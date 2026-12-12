@@ -29,6 +29,30 @@ resource "aws_iam_policy" "admin" {
 }
 JSON
 }
+
+# TF004: the wildcard inside an action list fires too.
+resource "aws_iam_policy" "admin_json_list" {
+  policy = <<JSON
+{
+  "Statement": [{
+    "Action": ["*"],
+    "Effect": "Allow",
+    "Resource": "*"
+  }]
+}
+JSON
+}
+
+# TF004: the HCL jsonencode spellings fire too.
+resource "aws_iam_policy" "admin_hcl" {
+  policy = jsonencode({
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["*"]
+      Resource = "*"
+    }]
+  })
+}
 # SEC001 / SEC002 (issue #485): credentials in IaC are literals
 variable "db" {
   default = "changeme" # placeholder: stays silent

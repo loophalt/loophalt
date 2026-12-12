@@ -4,6 +4,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ## Unreleased
 
+### Fixed
+
+- **TF004 now flags a wildcard inside an action list** — the rule
+  only matched the scalar `"Action": "*"` form, so the far more
+  common `"Action": ["*"]` (including `["s3:GetObject", "*"]`) and
+  the HCL `jsonencode` spellings `Action = ["*"]` / `Action = "*"`
+  were silently missed. A list of specific actions, a scoped
+  `"s3:*"` and `NotAction` stay silent; `CACHE_VERSION` 164.
+  (Note: this takes the same 164 as the DOCK002 digest-pinned
+  `:latest` fix in #1005 — whichever lands second needs a rebase
+  bump to 165.)
+
 ### Added
 
 - **DBG001 ported to Rust (fixes #930)** — the std `dbg!(...)`
