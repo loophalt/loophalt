@@ -654,7 +654,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   values, a weak value named only in a comment, and a dynamic
   (variable) value stay silent. Fixtures extended and covered by
   selftest; `scan --rules` lists HDR002 with `js, py, go`;
-  `CACHE_VERSION` 46.
+  `CACHE_VERSION` 53.
 
 - **CSRF001 ported to PHP (fixes #165)** — a `$_POST` handler (or a
   `REQUEST_METHOD === "POST"` check) with no CSRF token check anywhere
@@ -1232,6 +1232,25 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Bug fixes
 
+- **Multi-line sink calls are no longer silently missed (fixes
+  #574)** — a sink whose opening paren was the last thing on its
+  line reported nothing, because arguments were extracted from a
+  single line only: `os.system(\n x)`, `subprocess.run(\n x,
+  shell=True)`, `conn.execute(\n "SELECT ..." + q)` and JS
+  `eval(\n q)` all scanned clean. CMD001, CMD002, EVAL001 and the
+  Python/Go SQL sinks (SQLI002/SQLI003) now collect arguments across
+  physical lines until the parens balance — string- and
+  comment-aware, so a `)` or a tainted name mentioned only in a
+  comment neither ends the call early nor flows into it, and
+  sink-shaped text in a string or comment still stays silent.
+  Findings report at the line the call starts on, consistent with
+  the `os.system(x\n)` shape that already worked. A multi-line
+  source assignment (`x = (\n input())`, JS `const z =\n
+  process.argv[3]`) now taints its target in both the file-wide and
+  as-of taint views, and a clean multi-line call
+  (`os.system(\n "ls")`) or clean multi-line assignment stays
+  silent. Covered by `TestIssue574MultilineSinkCalls` in selftest;
+  `CACHE_VERSION` 143.
 - **Python taint now respects function scope (fixes #389)** — an
   assignment to a name inside a function body no longer taints the
   same-named module-level variable: the taint replay shadows each

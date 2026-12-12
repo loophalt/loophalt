@@ -457,6 +457,10 @@ CACHE_VERSION = 206
 # caches need rescanning. Version 207 is the next free slot above main's
 # 206; the maintainer's earlier 150 predates the 140-206 allocations.
 CACHE_VERSION = 207
+# v209: multi-line sink calls are no longer missed (issue #574) —
+# os.system(\n x), eval(\n q), execute(\n "..." + q) and multi-line
+# source assignments now report, so caches need rescanning.
+CACHE_VERSION = 209
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -2456,6 +2460,137 @@ def _copy_assign(code, lang):
     return None
 
 
+_BRACKET_SCAN_RE = re.compile(r"[\"'`\\()\[\]#/]")
+
+
+def _bracket_delta(code, lang):
+    """Net ( [ minus ) ] on one line, outside strings and comments.
+
+    Braces are deliberately not counted: a ``{`` opens a block or an
+    object/function literal whose body holds its own statements, and
+    joining those into the assignment would swallow them (issue
+    #574). Only paren/bracket continuations — ``x = (\\n input())`` —
+    are joined.
+    """
+    c_like = lang in ("js", "go", "php", "cs", "rs")
+    hash_comment = lang in ("py", "php", "rb")
+    depth = 0
+    in_str = None
+    i = 0
+    while i < len(code):
+        m = _BRACKET_SCAN_RE.search(code, i)
+        if m is None:
+            break
+        j = m.start()
+        ch = code[j]
+        if in_str:
+            if ch == "\\":
+                i = j + 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i = j + 1
+            continue
+        if hash_comment and ch == "#":
+            break
+        if c_like and code[j:j + 2] == "//":
+            break
+        if c_like and code[j:j + 2] == "/*":
+            end = code.find("*/", j + 2)
+            if end < 0:
+                break  # block comment runs past this line
+            i = end + 2
+            continue
+        if ch in "\"'`":
+            if ch == "'" and lang == "rs" \
+                    and not _rs_char_literal(code, j):
+                i = j + 1  # Rust lifetime, not a string
+                continue
+            in_str = ch
+        elif ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth -= 1
+        i = j + 1
+    return depth
+
+
+# An assignment whose value starts on the next line: ``x =`` at EOL
+# (the ASSIGN_PATTERNS all require a non-empty RHS on the same line).
+_TRAILING_ASSIGN_RE = re.compile(r"[@$\w]\s*(?:\+=|\.=|=(?!=))\s*$")
+# C-like continuation: the RHS ends with an operator, so the value
+# continues on the next line even without brackets.
+_TRAILING_OP_RE = re.compile(r"(?:\+|\|\||&&)\s*$")
+# A bracket continuation is only joined when the line actually ends
+# mid-expression (open bracket, comma or operator). An unbalanced
+# bracket count alone is not enough: a JS regex literal
+# (``const re = /\(/;``) or a Ruby %Q(...) string makes the count
+# lie, and joining on it would swallow the following statements
+# into the assignment and lose their taint.
+_JOIN_END_RE = re.compile(r"[(\[,+\-*/%&|^?:.]\s*$")
+
+
+def _joined_assignment(lines, idx, lang):
+    """(text, next_idx) for the assignment starting at lines[idx].
+
+    A source assignment split across lines — ``x = (\\n input())``,
+    ``x =\\n input()``, JS ``const x = "a" +\\n req.query.q`` — was
+    invisible to the per-line taint replay: the first line's RHS held
+    no source and the continuation held no assignment, so x never
+    became tainted (issue #574). Join the continuation lines (with
+    spaces, so the single-line assignment patterns still match) until
+    the brackets balance. Anything that is not an assignment, and
+    assignments complete on one line, return unchanged with
+    next_idx = idx + 1.
+    """
+    line = lines[idx]
+    if lang not in ASSIGN_PATTERNS or lang == "rb" or "=" not in line:
+        # Every assignment shape joined here contains '='; the cheap
+        # gate keeps the per-line taint replay from pattern-matching
+        # lines that cannot be assignments at all. Ruby is excluded:
+        # it already joins statements its own way (_rb_statements),
+        # and its %Q(...) / interpolation syntax makes bracket
+        # counting lie (a %Q(SELECT ... #{id}) assignment would
+        # swallow the rest of the file).
+        return line, idx + 1
+    code = _code_line(line, lang)
+    is_assign = any(_assign_match(code, pat, lang)
+                    for pat in ASSIGN_PATTERNS[lang]) \
+        or _augassign_match(code, lang) is not None
+    trailing = _TRAILING_ASSIGN_RE.search(code) is not None
+    if not is_assign and not trailing:
+        return line, idx + 1
+    depth = _bracket_delta(code, lang)
+    cont = trailing or (depth > 0
+                        and _JOIN_END_RE.search(code) is not None) or (
+        lang != "py" and _TRAILING_OP_RE.search(code) is not None)
+    if not cont:
+        return line, idx + 1
+    text = line
+    j = idx + 1
+    # Cap the join so a never-balanced bracket in broken code cannot
+    # swallow the rest of the file into one assignment.
+    while cont and j < len(lines) and j - idx <= 200:
+        nxt = lines[j]
+        text += " " + nxt.strip()
+        depth += _bracket_delta(_code_line(nxt, lang), lang)
+        cont = depth > 0 or (
+            lang != "py"
+            and _TRAILING_OP_RE.search(_code_line(nxt, lang)) is not None)
+        j += 1
+    return text, j
+
+
+def _logical_lines(lines, lang):
+    """lines with multi-line assignments joined (issue #574)."""
+    out = []
+    idx = 0
+    while idx < len(lines):
+        text, idx = _joined_assignment(lines, idx, lang)
+        out.append(text)
+    return out
+
+
 def find_tainted_vars(lines, lang, returners=None, seeds=None):
     """Return {var_name: source_description} for tainted variables.
 
@@ -2469,6 +2604,9 @@ def find_tainted_vars(lines, lang, returners=None, seeds=None):
     tainted = dict(seeds or {})
     if lang not in ASSIGN_PATTERNS:
         return tainted  # e.g. Dockerfile: no taint model, rules are textual
+    # Multi-line assignments joined first (issue #574), so a source on
+    # a continuation line taints the variable it is assigned to.
+    lines = _logical_lines(lines, lang)
     for line in lines:
         code = _code_line(line, lang)
         stmts = _rb_statements(code) if lang == "rb" else [code]
@@ -3362,6 +3500,135 @@ def call_args_all(line, func_pat, lang=None):
     return out
 
 
+# Characters that can change paren/string/comment state while scanning
+# a call's arguments across physical lines (issue #574).
+_ML_SCAN_RE = re.compile(r"[\"'`\\()#/]")
+
+
+def _ml_args_from(lines, start_line, pos, lang):
+    """Argument text of the call whose '(' ends at lines[start_line-1][pos].
+
+    Collects across physical lines until the parens balance, so a sink
+    whose opening paren is the last thing on its line —
+    ``os.system(\\n    x)`` — still yields its arguments instead of the
+    empty text the single-line extractor returned (issue #574).
+    String literals are skipped (a ``)`` inside one does not end the
+    call, and a template literal may span lines); line and block
+    comments are dropped from the returned text, so a tainted name or
+    a stray paren mentioned only in a comment neither ends the call
+    early nor flows into it. An unterminated call returns what was
+    collected, mirroring call_args.
+    """
+    c_like = lang in ("js", "go", "php", "cs", "rs")
+    hash_comment = lang in ("py", "php", "rb")
+    parts = []
+    depth = 1
+    in_str = None
+    in_block = False
+    idx = start_line - 1
+    segment = lines[idx][pos:]
+    while True:
+        keep_from = None if in_block else 0
+        i = 0
+        closed = False
+        while i < len(segment):
+            m = _ML_SCAN_RE.search(segment, i)
+            if m is None:
+                break
+            j = m.start()
+            ch = segment[j]
+            if in_block:
+                if segment[j:j + 2] == "*/":
+                    in_block = False
+                    keep_from = j + 2
+                    i = j + 2
+                else:
+                    i = j + 1
+                continue
+            if in_str:
+                if ch == "\\":
+                    i = j + 2
+                    continue
+                if ch == in_str:
+                    in_str = None
+                i = j + 1
+                continue
+            if hash_comment and ch == "#":
+                # Rest of the physical line is a comment: drop it.
+                parts.append(segment[keep_from:j])
+                keep_from = None
+                break
+            if c_like and segment[j:j + 2] == "//":
+                parts.append(segment[keep_from:j])
+                keep_from = None
+                break
+            if c_like and segment[j:j + 2] == "/*":
+                parts.append(segment[keep_from:j])
+                keep_from = None
+                in_block = True
+                i = j + 2
+                continue
+            if ch in "\"'`":
+                if ch == "'" and lang == "rs" \
+                        and not _rs_char_literal(segment, j):
+                    i = j + 1  # Rust lifetime, not a string
+                    continue
+                in_str = ch
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    parts.append(segment[keep_from:j])
+                    closed = True
+                    break
+            i = j + 1
+        if closed:
+            return "".join(parts)
+        if keep_from is not None:
+            parts.append(segment[keep_from:])
+        idx += 1
+        if idx >= len(lines):
+            return "".join(parts)  # unterminated; return what we have
+        segment = "\n" + lines[idx]
+
+
+def _call_args_ml(lines, start_line, func_pat, lang=None):
+    """Argument text of every func_pat(...) call starting on start_line.
+
+    The multi-line counterpart of call_args_all (issue #574): calls
+    are found on the start line (1-based) exactly as call_args_all
+    finds them — a match inside a string literal or a comment is not
+    a call, and a sink nested inside another call's arguments on the
+    same line is reported too — but each call's arguments are
+    collected across physical lines until the parens balance, so
+    ``os.system(\\n    x)`` and ``eval(\\n q)`` are no longer silently
+    missed. A nested sink starting on a continuation line is left to
+    that line's own scan, which reports it at its own line number.
+    Returns [] when no call starts on the line.
+    """
+    first = lines[start_line - 1]
+    dnf, ci = _required_literals(func_pat)
+    if dnf is not None and not _dnf_matches(
+            first, dnf, ci, first.lower() if ci else None):
+        return []
+    comment_at = _py_comment_at(first) if lang == "py" else None
+    out = []
+    for m in re.finditer(func_pat + r"\s*\(", first):
+        if comment_at is not None and m.start() >= comment_at:
+            break  # sorted by position: the rest is comment too
+        if _in_string(first, m.start(), lang):
+            continue
+        out.append(_ml_args_from(lines, start_line, m.end(), lang))
+    return out
+
+
+def _call_args_ml_first(lines, start_line, func_pat, lang=None):
+    """First _call_args_ml result, or None — call_args, multi-line."""
+    found = _call_args_ml(lines, start_line, func_pat, lang=lang)
+    return found[0] if found else None
+
+
 def _first_arg(args):
     """Return the first top-level comma-separated argument."""
     parts = _split_top_level_args(args)
@@ -4071,9 +4338,13 @@ class Ctx:
             self._py_scope_enter(j)
             self._scope_seeds(j)
             self._py_scope_exit(j)
+            # A multi-line assignment is replayed as one logical line
+            # (issue #574), so a source on its continuation lines
+            # taints the target before any later sink is judged.
+            text, nxt = _joined_assignment(self.lines, j, self.lang)
             _taint_step(self._asof_state, self._asof_origin,
-                        self.lines[j], self.lang, returners=self.returners)
-            self._asof_line += 1
+                        text, self.lang, returners=self.returners)
+            self._asof_line = nxt
         idx = lineno - 1
         self._py_scope_enter(idx)
         self._scope_seeds(idx)
@@ -4091,11 +4362,17 @@ class Ctx:
             if tail is None:
                 tail, tail_origin = {}, {}
                 tail_saved, tail_entered = {}, set()
-                for k in range(j + 1, _loop_end(self.lines, j) + 1):
+                k = j + 1
+                while k <= _loop_end(self.lines, j):
                     _py_scope_enter_into(tail, tail_origin, tail_saved,
                                          tail_entered, self._py_scopes, k)
-                    _taint_step(tail, tail_origin, self.lines[k],
+                    # Multi-line assignments join into one logical
+                    # line (issue #574), as in the main replay above.
+                    text, nxt = _joined_assignment(self.lines, k,
+                                                   self.lang)
+                    _taint_step(tail, tail_origin, text,
                                 self.lang, returners=self.returners)
+                    k = nxt
                 _py_scope_exit_from(tail, tail_origin, tail_saved,
                                     tail_entered, self._py_scopes,
                                     len(self.lines))
@@ -4811,7 +5088,10 @@ def _sqli_py(ctx):
     out = []
     for i, line in enumerate(ctx.lines, 1):
         sink = None
-        args = call_args(line, r"\.(execute|executemany|executescript)")
+        # Arguments across lines (issue #574): execute(\n "..." + q) fires.
+        args = _call_args_ml_first(
+            ctx.lines, i, r"\.(execute|executemany|executescript)",
+            ctx.lang)
         if args is not None:
             sink = "execute"
         else:
@@ -4834,13 +5114,16 @@ def _sqli_py(ctx):
                 receiver, method = m.group(1), m.group(2)
                 if (method == "extra" or ".objects" in receiver
                         or re.search(r"[A-Z]\w*$", receiver)):
-                    args = call_args(line, r"\.(raw|extra)")
+                    args = _call_args_ml_first(
+                        ctx.lines, i, r"\.(raw|extra)", ctx.lang)
                     sink = method
             elif sa_text_imported or sa_module:
                 if sa_module:
-                    args = call_args(line, r"sqlalchemy\.text")
+                    args = _call_args_ml_first(
+                        ctx.lines, i, r"sqlalchemy\.text", ctx.lang)
                 if args is None and sa_text_imported:
-                    args = call_args(line, r"(?<![\w.])text")
+                    args = _call_args_ml_first(
+                        ctx.lines, i, r"(?<![\w.])text", ctx.lang)
                 if args is not None:
                     sink = "text"
         if args is None:
@@ -4875,7 +5158,9 @@ def _sqli_py(ctx):
 def _sqli_go(ctx):
     out = []
     for i, line in enumerate(ctx.lines, 1):
-        args = call_args(line, r"\.(Query|QueryRow|Exec)\b")
+        # Arguments across lines (issue #574), as in _sqli_py.
+        args = _call_args_ml_first(
+            ctx.lines, i, r"\.(Query|QueryRow|Exec)\b", ctx.lang)
         if args is None:
             continue
         first = _first_arg(args).strip()
@@ -5475,9 +5760,10 @@ def rule_CMD001(ctx):
             # Every call on the line, not just the first (issue #386):
             # exec(a); exec(b) is two sinks, not one — the same
             # all-calls loop CMD002 uses, so the JavaScript half of
-            # the issue is covered too.
+            # the issue is covered too. Arguments are collected
+            # across lines (issue #574), so exec(\n q) fires too.
             fired = False
-            for args in call_args_all(line, func, ctx.lang):
+            for args in _call_args_ml(ctx.lines, i, func, ctx.lang):
                 first = _first_arg(args).strip()
                 taint_var, taint_src = ctx.flow(args, i)
                 shell_true = re.search(r"shell\s*:\s*true", args) is not None
@@ -5610,7 +5896,10 @@ def _last_assignment_rhs(ctx, var, upto):
     rhs = None
     plain = re.compile(re.escape(var) + r"\s*(?::=|=)\s*(.+?)\s*$")
     aug = re.compile(re.escape(var) + r"\s*(?:<<|>>|[+\-*/%&|^])=\s*.+")
-    for line in ctx.lines[:upto - 1]:
+    # Joined assignments (issue #574): the first line of
+    # ``x = (\n input())`` alone has RHS "(" — literal-only, which
+    # would wrongly mark the variable shell-safe / a string literal.
+    for line in _logical_lines(ctx.lines[:upto - 1], ctx.lang):
         events = []
         for m in plain.finditer(line):
             if _in_string(line, m.start(), ctx.lang):
@@ -5655,7 +5944,10 @@ def _py_last_assignment(ctx, var, upto):
     pat = re.compile(r"\s*" + re.escape(var) + r"\s*=\s*(.+?)\s*$")
     aug = re.compile(r"\s*" + re.escape(var) +
                      r"\s*(?:<<|>>|[+\-*/%&|^])=\s*.+")
-    for line in ctx.lines[:upto - 1]:
+    # Joined assignments (issue #574): the first line of
+    # ``x = (\n input())`` alone has RHS "(" — literal-only, which
+    # would wrongly mark the variable shell-safe / numeric-only.
+    for line in _logical_lines(ctx.lines[:upto - 1], "py"):
         m = pat.match(line)
         if m:
             rhs = m.group(1)
@@ -5901,7 +6193,10 @@ def rule_CMD002(ctx):
                      r"subprocess\.(call|run|Popen|check_output)"):
             # Every call on the line, not just the first (issue #386):
             # os.system(a); os.system(b) is two sinks, not one.
-            for args in call_args_all(line, func, ctx.lang):
+            # Arguments are collected across lines (issue #574), so
+            # os.system(\n x) and subprocess.run(\n x, shell=True)
+            # fire at the line the call starts on.
+            for args in _call_args_ml(ctx.lines, i, func, ctx.lang):
                 if "subprocess" in func and not re.search(
                         r"shell\s*=\s*True", args):
                     continue  # list-form subprocess without shell: safe
@@ -8371,7 +8666,8 @@ def rule_EVAL001(ctx):
         for name, pat in sinks:
             if not _gated_search(pat + r"\s*\(", line):
                 continue
-            args = call_args(line, pat)
+            # Arguments across lines (issue #574): eval(\n q) fires.
+            args = _call_args_ml_first(ctx.lines, i, pat, ctx.lang)
             if args is None:
                 continue
             # compile() executes its FIRST argument; the filename/mode

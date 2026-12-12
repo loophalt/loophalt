@@ -13736,8 +13736,8 @@ class TestCache(unittest.TestCase):
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 207,
-                         "CACHE_VERSION must be 207 after the CSRF002 Python port (issue #971) landed on top of TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 209,
+                         "CACHE_VERSION must be 209 after multi-line sink calls stopped being missed (issue #574) landed on top of the CSRF002 Python port (issue #971) landed on top of TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "
@@ -18554,6 +18554,156 @@ class TestRedir001Cs(unittest.TestCase):
             '}\n'
         )
         self.assertEqual(self._scan_cs(clean), [])
+
+class TestIssue574MultilineSinkCalls(unittest.TestCase):
+    """Issue #574: a sink call whose opening paren is the last thing
+    on its line was silently missed — call_args() extracted arguments
+    from a single line only, so ``os.system(\\n x)`` saw empty
+    arguments. The command/eval/SQL sink rules now collect arguments
+    across lines, and a multi-line source assignment
+    (``x = (\\n input())``) taints its target. Clean multi-line calls
+    stay silent, and sink-shaped text in strings/comments never
+    fires."""
+
+    def _hits(self, lang, src, rule):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        ctx = loophalt.Ctx(f"t.{lang}", lang, src.splitlines())
+        return rule(loophalt, ctx)
+
+    def test_python_os_system_multiline(self):
+        hits = self._hits(
+            "py",
+            'import os\nx = input("c: ")\nos.system(\n    x)\n',
+            lambda m, ctx: m.rule_CMD002(ctx))
+        self.assertEqual([(f.rule_id, f.line) for f in hits],
+                         [("CMD002", 3)])
+        self.assertTrue(hits[0].taint)
+
+    def test_python_subprocess_multiline(self):
+        hits = self._hits(
+            "py",
+            "import subprocess, sys\nsubprocess.run(\n"
+            "    sys.argv[1], shell=True)\n",
+            lambda m, ctx: m.rule_CMD002(ctx))
+        self.assertEqual([(f.rule_id, f.line) for f in hits],
+                         [("CMD002", 2)])
+        self.assertTrue(hits[0].taint)
+
+    def test_python_sql_multiline(self):
+        hits = self._hits(
+            "py",
+            'import sys\nq = sys.argv[1]\nconn.execute(\n'
+            '    "SELECT * FROM t WHERE x=" + q)\n',
+            lambda m, ctx: m._sqli_py(ctx))
+        self.assertEqual([(f.rule_id, f.line) for f in hits],
+                         [("SQLI002", 3)])
+        self.assertTrue(hits[0].taint)
+
+    def test_js_eval_multiline(self):
+        hits = self._hits(
+            "js",
+            "const q = process.argv[2];\neval(\n  q);\n",
+            lambda m, ctx: m.rule_EVAL001(ctx))
+        self.assertEqual([(f.rule_id, f.line) for f in hits],
+                         [("EVAL001", 2)])
+        self.assertTrue(hits[0].taint)
+
+    def test_js_exec_multiline(self):
+        hits = self._hits(
+            "js",
+            'const { exec } = require("child_process");\n'
+            "const q = process.argv[2];\nexec(\n  q);\n",
+            lambda m, ctx: m.rule_CMD001(ctx))
+        self.assertEqual([(f.rule_id, f.line) for f in hits],
+                         [("CMD001", 3)])
+        self.assertTrue(hits[0].taint)
+
+    def test_go_sql_multiline(self):
+        hits = self._hits(
+            "go",
+            'package main\nimport "os"\nfunc main() {\n'
+            "\tq := os.Args[1]\n\tdb.Query(\n"
+            '\t\t"SELECT * FROM t WHERE x=" + q)\n}\n',
+            lambda m, ctx: m._sqli_go(ctx))
+        self.assertEqual([(f.rule_id, f.line) for f in hits],
+                         [("SQLI003", 5)])
+        self.assertTrue(hits[0].taint)
+
+    def test_multiline_assignment_source_taints(self):
+        hits = self._hits(
+            "py",
+            'import os\nx = (\n    input("c: ")\n)\nos.system(x)\n',
+            lambda m, ctx: m.rule_CMD002(ctx))
+        self.assertEqual([(f.rule_id, f.line) for f in hits],
+                         [("CMD002", 5)])
+        self.assertTrue(hits[0].taint)
+        # JS: value on the next line after a bare ``=``.
+        hits = self._hits(
+            "js",
+            "const z =\n  process.argv[3];\neval(z);\n",
+            lambda m, ctx: m.rule_EVAL001(ctx))
+        self.assertEqual([(f.rule_id, f.line) for f in hits],
+                         [("EVAL001", 3)])
+        self.assertTrue(hits[0].taint)
+
+    def test_clean_multiline_calls_stay_silent(self):
+        cases = [
+            ("py", 'import os\nos.system(\n    "ls")\n',
+             lambda m, ctx: m.rule_CMD002(ctx)),
+            ("py", 'import os, sys, shlex\nos.system(\n'
+                   '    "ls " + shlex.quote(sys.argv[1]))\n',
+             lambda m, ctx: m.rule_CMD002(ctx)),
+            ("py", 'conn.execute(\n    "SELECT * FROM t WHERE x=?",'
+                   " (q,))\n",
+             lambda m, ctx: m._sqli_py(ctx)),
+            ("js", 'eval(\n  "1+1");\n',
+             lambda m, ctx: m.rule_EVAL001(ctx)),
+            # A clean multi-line assignment clears taint like a
+            # single-line one: y is a literal, so the sink is silent.
+            ("py", 'import os\ny = (\n    "ls"\n)\nos.system(y)\n',
+             lambda m, ctx: m.rule_CMD002(ctx)),
+        ]
+        for lang, src, rule in cases:
+            self.assertEqual(self._hits(lang, src, rule), [],
+                             f"expected silence for:\n{src}")
+
+    def test_joining_does_not_swallow_following_statements(self):
+        # A JS regex literal makes the bracket count lie
+        # (``const re = /\(/;``): joining on it would swallow the
+        # tainted assignment below and lose the taint note.
+        hits = self._hits(
+            "js",
+            "const re = /\\(/;\nconst q = process.argv[2];\neval(q);\n",
+            lambda m, ctx: m.rule_EVAL001(ctx))
+        self.assertEqual([(f.rule_id, f.line) for f in hits],
+                         [("EVAL001", 3)])
+        self.assertTrue(hits[0].taint)
+        # Ruby %Q(...) assignments are not joined at all: the
+        # interpolation #{...} would otherwise look like a comment
+        # after an unbalanced paren and swallow the rest of the
+        # file, losing every later tainted assignment.
+        sys.path.insert(0, ROOT)
+        import loophalt
+        lines = ["q3 = %Q(SELECT * FROM t WHERE id = #{id})",
+                 "name = params[:name]"]
+        self.assertIn("name", loophalt.find_tainted_vars(lines, "rb"))
+
+    def test_sink_in_comment_or_string_stays_silent(self):
+        hits = self._hits(
+            "py",
+            "import os, sys\n# os.system(\n#     sys.argv[1])\n"
+            'x = "os.system(sys.argv[1])"\n',
+            lambda m, ctx: m.rule_CMD002(ctx))
+        self.assertEqual(hits, [])
+        # A comment after the opening paren neither ends the call
+        # early nor lets the tainted name it mentions flow in.
+        hits = self._hits(
+            "py",
+            "import os, sys\nos.system(  # sys.argv[9] goes here )\n"
+            '    "ls")\n',
+            lambda m, ctx: m.rule_CMD002(ctx))
+        self.assertEqual(hits, [])
 
 
 class TestCrlf001Cs(unittest.TestCase):
