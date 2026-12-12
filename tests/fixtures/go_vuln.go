@@ -418,6 +418,19 @@ func derivedPath(w http.ResponseWriter, r *http.Request) {
 	os.ReadFile(s) // PATH001 (Sprintf)
 }
 
+// --- Issue #717: SEC007 credential in URL query string (Go) ---
+func sec007Go(key string) {
+	url := "https://api.example.com/data?api_key=" + key
+	http.Get(url) // SEC007 (variable: sensitive param in query string)
+	http.Post("https://api.example.com/data?token="+key, "application/json", nil) // SEC007 (concat shape)
+	req, _ := http.NewRequest("GET", "https://api.example.com/data?secret="+key, nil) // SEC007 (NewRequest URL arg)
+	client := &http.Client{}
+	client.Do(req) // already flagged at NewRequest above — no duplicate
+	client.Get("https://api.example.com/data?password=" + key) // SEC007 (http.Client sink)
+	req2, _ := http.NewRequest("GET", "https://api.example.com/data", nil)
+	req2.URL.RawQuery = "api_key=" + key
+	client.Do(req2) // SEC007 (RawQuery assigned after construction)
+
 // --- Issue #714: MASS001 Go port — request body bound into a DB model ---
 var gormDB *gorm.DB
 

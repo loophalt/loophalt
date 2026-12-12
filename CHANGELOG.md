@@ -77,6 +77,22 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   (`dl('gd.so')`), a sink named only in a comment or a string, and
   method/static calls stay silent. PHP fixtures extended and covered
   by selftest; `scan --rules` lists LIB001 with `py,php`;
+- **SEC007 ported to Go (fixes #717)** — a credential in a URL query
+  string now fires SEC007 (medium, CWE-598) in Go files:
+  `http.Get` / `http.Post` / `http.PostForm` / `http.Head`,
+  `http.NewRequest(method, url, ...)` and
+  `http.NewRequestWithContext(ctx, method, url, ...)` (URL argument
+  second / third), plus `client.Get` / `client.Post` / `client.Do`
+  on an http.Client (gated on the `net/http` import, like SSRF001).
+  A URL built in a variable (`url := "...?api_key=" + key;
+  http.Get(url)`), a `req.URL.RawQuery = "api_key=" + key`
+  assignment picked up at `client.Do(req)`, and the existing
+  sensitive-parameter set all fire; `client.Do(req)` does not
+  duplicate the finding already reported at the `NewRequest` line
+  that built the request. An Authorization header, a non-sensitive
+  query parameter, a credential in a POST body and a sink named
+  only in a comment stay silent. Go fixtures extended and covered
+  by selftest; `scan --rules` lists SEC007 with `py,js,go,rb`;
   `CACHE_VERSION` 142.
 
 - **TMO001 ported to JavaScript (fixes #857)** — Node
