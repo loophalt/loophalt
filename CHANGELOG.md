@@ -375,6 +375,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   `--fix-dry` suggests the TLS 1.2 pin. Rust fixtures extended and
   covered by selftest; `scan --rules` lists TLS002 with
   `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 75.
+- **MASS001 ported to C# (fixes #844)** — a controller action taking
+  an entity type and passing it straight to an EF `Add` / `AddRange` /
+  `Update` / `UpdateRange` / `Attach` in the same method now fires
+  MASS001 (high, CWE-915): ASP.NET Core model binding fills every
+  posted field of the parameter, so a posted `IsAdmin=true` lands on
+  the entity and into the database. A dedicated DTO / input-model
+  parameter, a `[Bind(Include = ...)]` parameter, explicit-field
+  construction, a sink named only in a comment and a non-action method
+  stay silent, as does a sink call split across lines still firing on
+  its first line. C# fixtures extended and covered by selftest;
+  `scan --rules` lists MASS001 with `rb,py,go,cs`;
+  `CACHE_VERSION` 193.
 
 - **SES001: PHP session fixation via session_id() with user-controlled input (fixes #720)** — `session_id($_GET['PHPSESSID'])`, a tainted variable, or a concatenated superglobal now fires SES001 (medium, CWE-384). A literal argument, the bare `session_id()` getter, and `session_regenerate_id(true)` stay silent, as do method/static calls and sinks named only in a comment or a string. PHP fixtures extended and covered by selftest; `scan --rules` lists SES001 with `php`; `CACHE_VERSION` 79.
 

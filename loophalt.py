@@ -425,6 +425,10 @@ CACHE_VERSION = 181
 # silent quantum-vulnerable crypto, so caches need rescanning.
 # Versions 182-185 are reserved for in-flight contributor PRs.
 CACHE_VERSION = 186
+# v193: MASS001 now checks C# files (issue #844), so previously silent
+# controller actions taking an entity straight into an EF Add / Update
+# are now reported and caches need rescanning.
+CACHE_VERSION = 193
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -18806,6 +18810,79 @@ _MASS001_GO_DTO_RE = re.compile(r"(?i)(?:request|dto|input|form|payload)")
 # source at TAINT_SOURCES["go"]).
 _MASS001_GO_BODY_RE = r"(?:(?:r|req)\.Body|(?:c|ctx)\.Request\.Body)"
 
+# C# mass assignment (issue #844): ASP.NET Core model binding fills every
+# posted field of a controller action's parameter, so a parameter whose
+# type is an entity — not a dedicated input model — passed straight to
+# an EF Add / Update in the same method is the same hole as the Go
+# branch, through model binding instead of ShouldBindJSON.
+_MASS001_CS_DTO_RE = re.compile(
+    r"(?i)(?:dto|viewmodel|inputmodel|input|request|form|payload)$")
+# Parameter types that can never be an entity: primitives, framework
+# value types and request plumbing (compared against the core type's
+# last segment, lowercased).
+_MASS001_CS_SIMPLE = frozenset({
+    "string", "int", "long", "short", "byte", "sbyte", "uint", "ulong",
+    "ushort", "bool", "boolean", "decimal", "double", "float", "char",
+    "object", "dynamic", "guid", "datetime", "datetimeoffset", "timespan",
+    "dateonly", "timeonly", "httprequest", "httpresponse", "httpcontext",
+    "iformfile", "formfile", "cancellationtoken", "claimsprincipal",
+})
+_MASS001_CS_CLASS = re.compile(
+    r"^\s*(?:(?:public|internal|private|protected|sealed|abstract|"
+    r"partial|static)\s+)*class\s+(\w+)(?:\s*:\s*([^{\n]*))?")
+_MASS001_CS_METHOD = re.compile(
+    r"^\s*(?:(?:public|private|protected|internal)\s+)"
+    r"(?:(?:static|async|virtual|override|sealed)\s+)*"
+    r"[\w<>\[\],\s\?]+\s+(\w+)\s*\(([^;{}]*)\)\s*(?:\{|=>|;|where\b)?")
+_MASS001_CS_PARAM = re.compile(
+    r"^\s*(?:\[[^\]]*\]\s*)*([\w<>\[\]\.,\?]+)\s+(\w+)\s*(?:=\s*.*)?$")
+_MASS001_CS_HTTP = re.compile(r"\[(?:HttpPost|HttpPut|HttpPatch)\b")
+_MASS001_CS_BIND_INCLUDE = re.compile(r"\[Bind\b[^\]]*Include")
+_MASS001_CS_SINK = r"\.(?:Add|AddRange|Update|UpdateRange|Attach)"
+
+
+def _mass001_cs_core_type(ptype):
+    """Innermost named type of a C# parameter type: `List<User>` ->
+    `User`, `Models.User` -> `User`, `User?` / `User[]` -> `User`.
+    Anything that is not a plain identifier after unwrapping (a
+    `Dictionary<...>` and friends) is returned as-is, so the caller can
+    skip it — it is not an entity type."""
+    t = ptype.strip()
+    if t.endswith("?"):
+        t = t[:-1]
+    while t.endswith("[]"):
+        t = t[:-2]
+    m = re.fullmatch(
+        r"(?:List|IList|ICollection|IEnumerable|HashSet)<(.+)>", t)
+    if m:
+        t = m.group(1).strip()
+        if t.endswith("?"):
+            t = t[:-1]
+        while t.endswith("[]"):
+            t = t[:-2]
+    return t.split(".")[-1]
+
+
+def _mass001_cs_sink_args(ctx, start_line):
+    """(method, args) for each EF sink call starting on start_line
+    (1-based), following the call across lines when it spans them.
+    The mirror of _py_call_args_guarded / _go_call_args_guarded:
+    matches inside string literals or comments are dropped, so a sink
+    named only in a comment or a string stays silent."""
+    line = ctx.lines[start_line - 1]
+    code = _code_line(line, "cs")
+    good = {m.start()
+            for m in re.finditer(_MASS001_CS_SINK + r"\s*\(", code)
+            if not _in_string(code, m.start(), "cs")}
+    if not good:
+        return
+    raw = list(re.finditer(_MASS001_CS_SINK + r"\s*\(", line))
+    args_list = list(_iter_call_args(ctx.lines, start_line,
+                                     _MASS001_CS_SINK))
+    for m, args in zip(raw, args_list):
+        if m.start() in good:
+            yield m.group(0).lstrip(".").split("(")[0].strip(), args
+
 
 def _mass001_go_declared_type(ctx, var, upto):
     """Declared struct type of `var` from a `var x T` / `x := T{...}` /
@@ -19198,6 +19275,185 @@ def rule_MASS001(ctx):
                     "the model, never bind the request body straight into "
                     "the model.",
                     taint=_taint_note(None, "request body", sink)))
+        return out
+    if ctx.lang == "cs":
+        # C# (issue #844): ASP.NET Core model binding fills every
+        # posted field of a controller action's parameter, so an
+        # action taking an entity type and passing it straight to an
+        # EF Add / AddRange / Update / UpdateRange / Attach in the
+        # same method persists whatever the client posted — IsAdmin,
+        # Role, Balance — with no Strong Parameters equivalent.
+        # A parameter narrowed by [Bind(Include = ...)], a dedicated
+        # DTO / view-model / input type, and a method that is not a
+        # controller action (no [HttpPost]/[HttpPut]/[HttpPatch] and
+        # no enclosing *Controller / ControllerBase class) stay
+        # silent, as does explicit-field construction followed by
+        # Add — only the bound parameter itself is the hole.
+        # Trade-offs, documented rather than silently over-flagging:
+        # the entity/DTO call is by type-name suffix only (a DTO not
+        # following the naming convention is flagged, and an entity
+        # named *Request would be missed); SaveChanges is not
+        # required, since the Add already marks the bound entity for
+        # insert and the save may live in another method; and a sink
+        # call split across lines is followed, but a signature split
+        # across lines is not (same single-line-signature limit as
+        # the AUTH001 C# branch).
+        classes = []  # [name, is_controller, body_depth|None]
+        pending = []  # attribute lines directly above the next declaration
+        depth = 0
+        for i, raw in enumerate(ctx.lines, 1):
+            line = _code_line(raw, "cs")
+            stripped = line.strip()
+            while classes and classes[-1][2] is not None \
+                    and classes[-1][2] > depth:
+                classes.pop()
+            if re.match(r"^\[.*\]\s*$", stripped):
+                pending.append(stripped)
+            elif not stripped:
+                pass  # blank lines do not clear pending attributes
+            else:
+                m = _MASS001_CS_CLASS.match(line)
+                if m:
+                    bases = m.group(2) or ""
+                    is_controller = (
+                        m.group(1).endswith("Controller")
+                        or re.search(r"\bController(?:Base)?\b", bases)
+                        is not None)
+                    pending = []
+                    classes.append([m.group(1), is_controller, None])
+                    if "{" in line:
+                        classes[-1][2] = (depth + line.count("{")
+                                          - line.count("}"))
+                else:
+                    mm = _MASS001_CS_METHOD.match(line)
+                    if mm:
+                        attrs = pending
+                        pending = []
+                        # constructors share the class name — not actions
+                        cls_name = classes[-1][0] if classes else None
+                        if mm.group(1) == cls_name:
+                            pass
+                        else:
+                            is_action = (
+                                any(_MASS001_CS_HTTP.search(a)
+                                    for a in attrs)
+                                or _MASS001_CS_HTTP.search(line) is not None
+                                or (classes and classes[-1][1]))
+                            if is_action:
+                                params = _split_top_level_args(
+                                    mm.group(2))
+                                # Body lines: from the signature to the
+                                # line closing the method's first `{`.
+                                # A signature ending in `;` (abstract /
+                                # interface / expression-bodied) has no
+                                # block body, so only its own line is in
+                                # scope; otherwise the `{` sits on the
+                                # signature line (K&R) or the next one
+                                # (Allman). Looking further ahead would
+                                # swallow the next declaration's brace —
+                                # an expression-bodied action followed by
+                                # a class would then scan that class's
+                                # body as its own. _brace_end would
+                                # otherwise run to end of file when no
+                                # brace ever opens.
+                                sig_code = _code_line(ctx.lines[i - 1],
+                                                      "cs")
+                                if sig_code.rstrip().endswith(";"):
+                                    end = i - 1
+                                else:
+                                    brace_idx = None
+                                    for k in (i - 1, i):
+                                        if k >= len(ctx.lines):
+                                            break
+                                        code_k = _code_line(ctx.lines[k],
+                                                            "cs")
+                                        for pos, ch in enumerate(code_k):
+                                            if ch == "{" and not _in_string(
+                                                    code_k, pos, "cs"):
+                                                brace_idx = k
+                                                break
+                                        if brace_idx is not None:
+                                            break
+                                    if brace_idx is None:
+                                        end = i - 1
+                                    else:
+                                        end = _brace_end(ctx.lines,
+                                                         brace_idx, "cs")
+                                for part in params:
+                                    pm = _MASS001_CS_PARAM.match(part)
+                                    if not pm:
+                                        continue  # e.g. `params string[]`
+                                    if _MASS001_CS_BIND_INCLUDE.search(part):
+                                        continue  # [Bind(Include = ...)]
+                                    core = _mass001_cs_core_type(pm.group(1))
+                                    if not re.fullmatch(
+                                            r"[A-Za-z_]\w*", core):
+                                        continue  # not an entity type
+                                    if core.lower() in _MASS001_CS_SIMPLE:
+                                        continue  # primitive / plumbing
+                                    if _MASS001_CS_DTO_RE.search(core):
+                                        continue  # dedicated input model
+                                    name = pm.group(2)
+                                    for j in range(i, end + 2):
+                                        if j > len(ctx.lines):
+                                            break
+                                        hit_line = None
+                                        hit_sink = None
+                                        for sink, args in \
+                                                _mass001_cs_sink_args(
+                                                    ctx, j):
+                                            if _first_arg(args).strip() == name:
+                                                hit_line = j
+                                                hit_sink = sink
+                                                break
+                                        if hit_line is not None:
+                                            out.append(ctx.hit(
+                                                "MASS001", "high",
+                                                "Mass assignment: "
+                                                "model-bound entity saved "
+                                                "straight to the database",
+                                                hit_line,
+                                                "ASP.NET Core model "
+                                                "binding fills every "
+                                                "property of the action "
+                                                "parameter from the "
+                                                "posted form / JSON — "
+                                                "including properties the "
+                                                "client was never meant "
+                                                "to set, like IsAdmin or "
+                                                "Role. Passing that "
+                                                "parameter straight to "
+                                                "an EF Add / Update "
+                                                "persists those extra "
+                                                "fields: the model takes "
+                                                "every submitted field, "
+                                                "and there is no Strong "
+                                                "Parameters equivalent.",
+                                                "Bind into a dedicated "
+                                                "input model / DTO "
+                                                "carrying only the "
+                                                "permitted fields and "
+                                                "copy those onto the "
+                                                "entity, or narrow the "
+                                                "parameter with "
+                                                "[Bind(Include = "
+                                                "\"Name,Email\")]; never "
+                                                "pass a bound entity "
+                                                "straight to Add / "
+                                                "Update.",
+                                                taint=_taint_note(
+                                                    name,
+                                                    "model-bound action "
+                                                    "parameter",
+                                                    hit_sink)))
+                                            break
+                    else:
+                        pending = []
+            delta = line.count("{") - line.count("}")
+            depth += delta
+            for cls in classes:
+                if cls[2] is None and delta > 0:
+                    cls[2] = depth
         return out
     for i, line in enumerate(ctx.lines, 1):
         for m, args in _rb_call_args(
@@ -21994,7 +22250,7 @@ RULES = [
     ("XSS006", ("py",), rule_XSS006),
     ("DESER003", ("rb",), rule_DESER003),
     ("DESER004", ("cs",), rule_DESER004),
-    ("MASS001", ("rb", "py", "go", "rs"), rule_MASS001),
+    ("MASS001", ("rb", "py", "go", "rs", "cs"), rule_MASS001),
     ("DISP001", ("rb", "php", "py", "go", "cs"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
