@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **TF006 (fixes #974)** — new Terraform rule: an `aws_eks_cluster`
+  with `endpoint_public_access = true` now fires TF006 (high,
+  CWE-200), because the Kubernetes API endpoint is reachable from
+  the public internet (with `public_access_cidrs` containing
+  `0.0.0.0/0` — also the AWS default when no CIDRs are listed — it
+  is reachable from anywhere). `endpoint_public_access = false`,
+  a commented-out setting, and the setting named only in a string
+  stay silent, as does the same attribute outside an
+  `aws_eks_cluster` resource. Terraform fixtures extended and
+  covered by selftest; `CACHE_VERSION` 170.
+
 - **LIB001 ported to JavaScript (fixes #970)** — ffi-napi
   `ffi.Library(path, {...})`, `koffi.load(path)` and
   `process.dlopen(module, path)` now fire LIB001 (high, CWE-829)

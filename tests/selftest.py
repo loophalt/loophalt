@@ -343,7 +343,7 @@ EXPECTED = {
     # PATH001 also fires on the inline concatenation below: any dynamic
     # path argument to a file sink counts as user-influenced there.
     "mktemp_vuln.js": {"PATH003", "PATH001"},
-    "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", },
+    "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", "TF006", },
     "k8s_vuln.yaml": {"KUB007", "KUB001", "KUB002", "KUB003", "KUB004", "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", },
     "go_vuln.go": {"SEC006", "SEC001", "SEC002", "SEC005", "SQLI003", "CMD003", "CRY003", "CRY004", "RAND003",
                    "TLS004", "TLS002", "REDOS001", "LOG001", "LOG002", "XSS005", "AUTH001",
@@ -501,7 +501,7 @@ PINNED_MATRIX = {
     ("SSH001", "rs"), ("SSH001", "cs"),
     ("SSRF001", "go"), ("SSRF001", "js"), ("SSRF001", "php"), ("SSRF001", "py"),
     ("SSRF001", "rb"), ("SSRF001", "cs"), ("SSRF001", "rs"), ("SSTI001", "cs"), ("SSTI001", "go"), ("SSTI001", "js"), ("SSTI001", "php"),
-    ("SSTI001", "py"), ("SSTI001", "rb"), ("SSTI001", "rs"), ("TF001", "tf"), ("TF002", "tf"), ("TF003", "tf"), ("TF004", "tf"),
+    ("SSTI001", "py"), ("SSTI001", "rb"), ("SSTI001", "rs"), ("TF001", "tf"), ("TF002", "tf"), ("TF003", "tf"), ("TF004", "tf"), ("TF006", "tf"),
     ("TIMEOUT001", "js"), ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TIMEOUT001", "rs"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"),
     ("TLS001", "rb"), ("TLS001", "rs"), ("TLS002", "cs"), ("TLS002", "go"), ("TLS002", "js"),
     ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS002", "rs"), ("TLS003", "js"),
@@ -1615,7 +1615,7 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 131, "SARIF should list all 131 rules")
+        self.assertEqual(len(rules), 132, "SARIF should list all 132 rules")
         self.assertEqual(len({r["id"] for r in rules}), 131,
                          "SARIF rule IDs must be unique")
         for rule in rules:
@@ -1925,7 +1925,7 @@ class TestFixtures(unittest.TestCase):
         validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 131 rules with full        descriptions and help links (issue #7), and the empty document
+        """A clean scan (0 results) still lists all 132 rules with full        descriptions and help links (issue #7), and the empty document
         validates — zero results is a valid SARIF document, not a
         defect (Sourcery follow-up to PRs #65/#67)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
@@ -1933,7 +1933,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 131)
+        self.assertEqual(len(rules), 132)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -2342,7 +2342,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("131 rules total", proc.stdout)
+        self.assertIn("132 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2683,8 +2683,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 131,
-                         "--rules should list 131 rule IDs")
+        self.assertEqual(len(ids), 132,
+                         "--rules should list 132 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -13626,12 +13626,12 @@ class TestCache(unittest.TestCase):
         ported to C# (issue #779), and to 167 when LIB001 was
         ported to JavaScript (issue #970; version assigned by
         the maintainer for this PR), and to 181 when ERR001 was
-        ported to C# (issue #709); the version-3
+        ported to C# (issue #709), and to 170 when TF006 was added for Terraform (issue #974); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 186,
-                         "CACHE_VERSION must be 186 after the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 170,
+                         "CACHE_VERSION must be 170 after the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "

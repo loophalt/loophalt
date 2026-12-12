@@ -47,3 +47,14 @@ JSON
 resource "aws_db_instance" "main" {
   password = var.db_password
 }
+
+# TF006 clean counterpart: private endpoint; the public setting below
+# is commented out, and the string mention is not configuration.
+# endpoint_public_access = true
+resource "aws_eks_cluster" "main" {
+  vpc_config {
+    endpoint_public_access  = false
+    endpoint_private_access = true
+  }
+  tags = { note = "endpoint_public_access = true" }
+}

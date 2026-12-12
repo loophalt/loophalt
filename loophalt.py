@@ -425,6 +425,10 @@ CACHE_VERSION = 181
 # silent quantum-vulnerable crypto, so caches need rescanning.
 # Versions 182-185 are reserved for in-flight contributor PRs.
 CACHE_VERSION = 186
+# v170: new rule TF006 flags a public EKS endpoint
+# (endpoint_public_access = true), so previously silent Terraform
+# files are now reported and caches need rescanning.
+CACHE_VERSION = 170
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -21473,6 +21477,44 @@ def rule_TF004(ctx):
     return out
 
 
+def rule_TF006(ctx):
+    """EKS cluster with a public API endpoint."""
+    out = []
+    depth = 0
+    in_eks = False
+    for i, line in _iac_lines(ctx):
+        # A sink named only in a string (or a trailing comment) is not
+        # configuration: match the assignment on the line with quoted
+        # text and trailing comments removed. The resource header is
+        # the one place the quoted type name is the signal, so it is
+        # matched on the raw line first.
+        code = re.sub(r'"[^"]*"', '""', line)
+        code = code.split("#", 1)[0].split("//", 1)[0]
+        if not in_eks:
+            if not re.match(r'\s*resource\s+"aws_eks_cluster"\s+"', line):
+                continue
+            in_eks = True
+            depth = 0
+        if re.search(r"\bendpoint_public_access\s*=\s*true\b", code):
+            out.append(ctx.hit(
+                "TF006", "high", "EKS cluster API endpoint is public", i,
+                "endpoint_public_access = true puts the Kubernetes API "
+                "endpoint on the public internet, where anyone can "
+                "reach it and probe it for credential or version "
+                "weaknesses — especially when public_access_cidrs "
+                "contains 0.0.0.0/0, which is also the AWS default "
+                "when no CIDRs are listed.",
+                "Set endpoint_public_access = false and reach the "
+                "cluster through the VPC (VPN, bastion or private "
+                "connectivity); if public access is unavoidable, "
+                "restrict public_access_cidrs to the exact networks "
+                "that administer the cluster."))
+        depth += code.count("{") - code.count("}")
+        if depth <= 0:
+            in_eks = False
+    return out
+
+
 def _yaml_scalar_text(text, quote=None):
     """Strip an inline comment without treating quoted # text as a comment."""
     pos = 0
@@ -22025,6 +22067,7 @@ RULES = [
     ("TF002", ("tf",), rule_TF002),
     ("TF003", ("tf",), rule_TF003),
     ("TF004", ("tf",), rule_TF004),
+    ("TF006", ("tf",), rule_TF006),
     ("KUB001", ("yaml",), rule_KUB001),
     ("KUB002", ("yaml",), rule_KUB002),
     ("KUB003", ("yaml",), rule_KUB003),
@@ -22082,7 +22125,7 @@ RULE_CWE = {
     # wildcard IAM (CWE-284), privileged containers (CWE-250),
     # unpinned images (CWE-829).
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
-    "TF004": "CWE-284", "KUB001": "CWE-250", "KUB002": "CWE-250",
+    "TF004": "CWE-284", "TF006": "CWE-200", "KUB001": "CWE-250", "KUB002": "CWE-250",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693",
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",
@@ -25032,6 +25075,12 @@ def suggest_fix(finding, lines, lang=None):
         if new != raw:
             return raw, new, ("Terraform will recreate the instance "
                               "from an encrypted snapshot")
+    if rid == "TF006" and "endpoint_public_access" in raw:
+        new = re.sub(r"(endpoint_public_access\s*=\s*)true\b",
+                     r"\1false", raw)
+        if new != raw:
+            return raw, new, ("the cluster API becomes VPC-only — "
+                              "administer it over VPN/bastion")
     if rid == "KUB001" and "privileged:" in raw:
         return raw, raw.replace("privileged: true", "privileged: false"), \
             "the workload must not need host devices or extra capabilities"
