@@ -13726,13 +13726,16 @@ class TestCache(unittest.TestCase):
         ported to PHP (issue #966), and to 192 when COOKIE001 was
         ported to Go (issue #77; version reserved by the maintainer
         for this PR), and to 204 when REDOS001 was ported to C#
-        (issue #912), and to 205 when TF012 landed (issue #1016);
-        the version-3
+        (issue #912), and to 205 when TF012 landed (issue #1016),
+        and to 206 when SES001's
+        Python branch learned to ignore quoted code and to
+        recognise auth.login(req, ...) / auth.login(self.request,
+        ...) (issue #927 follow-up); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 205,
-                         "CACHE_VERSION must be 205 after TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 206,
+                         "CACHE_VERSION must be 206 after the SES001 Python quoted-code follow-up (issue #927) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "
@@ -20107,6 +20110,65 @@ class TestIssue927Ses001Python(unittest.TestCase):
         )
         self.assertEqual(self._scan_py(code), [],
                          "safe Django login forms should stay silent")
+
+    def test_quoted_code_is_inert_and_login_arg_forms(self):
+        # Issue #927 follow-up (from held PR #960): quoted
+        # authenticate()/session-write text is inert, a quoted
+        # rotation does not silence a real manual login, and
+        # auth.login(req, ...) / auth.login(self.request, ...)
+        # rotate just like auth.login(request, ...).
+        silent = (
+            "def quoted_write(request):\n"
+            "    user = authenticate(request, username='u',\n"
+            "                        password=<redacted>\n"
+            "    note = \"request.session['user_id'] = user.id\"\n"
+            "    return note\n"
+            "\n"
+            "\n"
+            "def quoted_authenticate(request):\n"
+            "    note = 'authenticate(request)'\n"
+            "    request.session['user_id'] = 1\n"
+            "    return note\n"
+            "\n"
+            "\n"
+            "def login_with_req(req):\n"
+            "    user = authenticate(req, username='u',\n"
+            "                        password=<redacted>\n"
+            "    auth.login(req, user)\n"
+            "    req.session['user_id'] = user.id\n"
+            "    return user\n"
+            "\n"
+            "\n"
+            "def login_with_self_request(self):\n"
+            "    user = authenticate(self.request, username='u',\n"
+            "                        password=<redacted>\n"
+            "    auth.login(self.request, user)\n"
+            "    self.request.session['user_id'] = user.id\n"
+            "    return user\n"
+        )
+        self.assertEqual(self._scan_py(silent), [],
+                         "quoted code and rotating login forms "
+                         "should stay silent")
+        firing = (
+            "def quoted_rotation(request):\n"
+            "    user = authenticate(request, username='u',\n"
+            "                        password=<redacted>\n"
+            "    note = 'request.session.cycle_key()'\n"
+            "    request.session['user_id'] = user.id\n"
+            "    return user\n"
+            "\n"
+            "\n"
+            "def quoted_login(request):\n"
+            "    user = authenticate(request, username='u',\n"
+            "                        password=<redacted>\n"
+            "    note = 'auth.login(request, user)'\n"
+            "    request.session['user_id'] = user.id\n"
+            "    return user\n"
+        )
+        hits = self._scan_py(firing)
+        self.assertEqual({f["line"] for f in hits}, {5, 13},
+                         "a quoted rotation should not silence a "
+                         "real manual login")
 
 class TestXss005Ruby(unittest.TestCase):
     """Issue #847: XSS005 Ruby raw() / html_safe marking user input

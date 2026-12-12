@@ -446,6 +446,14 @@ CACHE_VERSION = 204
 # Version 205 was assigned for this PR by the maintainer (204 was
 # taken by REDOS001 in #935, merged ahead of this one).
 CACHE_VERSION = 205
+# v206: SES001's Python branch now ignores quoted authenticate() /
+# session-write / rotation text and recognises auth.login(req, ...)
+# and auth.login(self.request, ...), so some previously silent
+# manual logins are now reported and quoted shapes no longer fire;
+# caches need rescanning.
+# Version 206 taken on rebase (190 was assigned by the maintainer,
+# but main had advanced to 205).
+CACHE_VERSION = 206
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -17715,7 +17723,8 @@ _SES001_PY_SESSION_WRITE = re.compile(
     r"(?<![\w$])session\s*\[[^\]\n]+\]\s*=(?!=)")
 _SES001_PY_ROTATE = re.compile(
     r"(?<![\w$])session\s*\.\s*(?:cycle_key|flush)\s*\(")
-_SES001_PY_LOGIN = re.compile(r"\blogin\s*\(\s*request\b")
+_SES001_PY_LOGIN = re.compile(
+    r"\blogin\s*\(\s*(?:self\s*\.\s*)?(?:request|req)\b")
 
 _SES001_PY_WHY = ("django.contrib.auth.login() rotates the session key, "
                   "but a hand-rolled login that stores the identity in "
@@ -17735,18 +17744,26 @@ def _ses001_py(ctx):
     function calls authenticate() and never calls cycle_key(), flush() or
     auth.login(request, ...). Any of those anywhere in the function makes
     the shape safe, so a login that rotates the key before or after the
-    write stays silent, as does a commented-out write. An authenticate()
-    call outside a def is not a login view and is skipped.
+    write stays silent, as does a commented-out or quoted write. Quoted
+    authenticate()/rotation text is likewise inert: it neither starts a
+    login nor silences one. An authenticate() call outside a def is not
+    a login view and is skipped.
 
     The ctx.hit() call lives in rule_SES001 so the rule metadata reader
     sees both variants; this helper only finds the lines.
     """
+    def real(pattern, code):
+        # A match named only inside a quoted string is inert text, the
+        # same as a commented-out one (issue #927 follow-up).
+        return any(not _in_string(code, m.start(), "py")
+                   for m in pattern.finditer(code))
+
     # Most files never call authenticate(); the span scan is only worth it
     # when one does.
     has_authenticate = False
     for line in ctx.lines:
         cut = _py_comment_at(line)
-        if _SES001_PY_AUTHENTICATE.search(
+        if real(_SES001_PY_AUTHENTICATE,
                 line if cut is None else line[:cut]):
             has_authenticate = True
             break
@@ -17761,7 +17778,7 @@ def _ses001_py(ctx):
         cut = _py_comment_at(raw)
         if cut is not None:
             raw = raw[:cut]
-        if not _SES001_PY_AUTHENTICATE.search(raw):
+        if not real(_SES001_PY_AUTHENTICATE, raw):
             continue
         # Innermost enclosing def: a nested helper is judged by its own body.
         span = None
@@ -17781,11 +17798,11 @@ def _ses001_py(ctx):
                 code = code[:cut]
             if not code.strip():
                 continue
-            if (_SES001_PY_ROTATE.search(code)
-                    or _SES001_PY_LOGIN.search(code)):
+            if (real(_SES001_PY_ROTATE, code)
+                    or real(_SES001_PY_LOGIN, code)):
                 rotated = True
             elif (write_at is None and j > idx
-                    and _SES001_PY_SESSION_WRITE.search(code)):
+                    and real(_SES001_PY_SESSION_WRITE, code)):
                 write_at = j
         if rotated or write_at is None or write_at in seen:
             continue
