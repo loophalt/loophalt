@@ -438,6 +438,10 @@ CACHE_VERSION = 189
 CACHE_VERSION = 192
 # v203: broad Kubernetes capability grants must invalidate cached clean scans.
 CACHE_VERSION = 203
+# v204: CSRF002 now checks JavaScript files (issue #1011), so previously
+# silent csurf/csrf-csrf ignoreMethods lists naming POST/PUT/PATCH/DELETE
+# are now reported and caches need rescanning.
+CACHE_VERSION = 204
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -13822,7 +13826,7 @@ def rule_CSRF001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# CSRF002 — Rails CSRF protection disabled
+# CSRF002 — CSRF protection explicitly disabled (Rails / JS csurf)
 # ---------------------------------------------------------------------------
 
 # Rails ships CSRF protection on by default (protect_from_forgery), and
@@ -13830,6 +13834,10 @@ def rule_CSRF001(ctx):
 # skipping authenticity-token verification, or asking for a null
 # session. The null-session opt-out is legitimate for API-only
 # controllers, so it only fires in a controller that renders HTML.
+# The JS port (issue #1011) is the same opt-out shape: csurf (or the
+# csrf-csrf equivalent) is installed, but its ignoreMethods /
+# ignoredMethods list names a state-changing method, so the token
+# check is skipped exactly where it matters.
 _CSRF002_SKIP_TOKEN = re.compile(
     r"skip_before_action\s+[^#\n]*:verify_authenticity_token\b")
 _CSRF002_SKIP_FORGERY = re.compile(r"\bskip_forgery_protection\b")
@@ -13854,6 +13862,25 @@ _CSRF002_FIX = ("Restore the default: remove the skip / "
                 "back to `protect_from_forgery with: :exception`. Keep "
                 "`:null_session` only for API-only controllers that "
                 "never render HTML forms.")
+# JS (issue #1011): csurf's option is `ignoreMethods` (csrf-csrf spells
+# it `ignoredMethods`); its default is the safe list
+# ['GET', 'HEAD', 'OPTIONS']. Naming any of POST/PUT/PATCH/DELETE tells
+# the middleware to skip the token check for that state-changing
+# method. The property may be quoted and the array may span lines.
+_CSRF002_JS_IGNORE_METHODS = re.compile(
+    r"(?<![\w$])(?P<quote>['\"]?)(?:ignoreMethods|ignoredMethods)"
+    r"(?P=quote)\s*:\s*(?P<value>\[[^\]]{0,500}\]|\'(?i:POST|PUT|PATCH|"
+    r"DELETE)\'|\"(?i:POST|PUT|PATCH|DELETE)\")")
+_CSRF002_JS_STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
+_CSRF002_JS_QUOTED_METHOD = re.compile(r"['\"`]([A-Za-z]+)['\"`]")
+_CSRF002_JS_WHY = ("csurf (or csrf-csrf) is installed, but its "
+                   "ignoreMethods list names a state-changing method, "
+                   "so the CSRF token check is skipped for exactly the "
+                   "requests that mutate state -- a malicious page can "
+                   "ride a logged-in victim's session.")
+_CSRF002_JS_FIX = ("Remove POST/PUT/PATCH/DELETE from ignoreMethods "
+                   "(keep the default ['GET', 'HEAD', 'OPTIONS']) so "
+                   "every state-changing request is token-checked.")
 
 
 def _rb_class_body(lines, lineno):
@@ -13882,8 +13909,50 @@ def _rb_class_body(lines, lineno):
     return start + 1, len(lines)
 
 
+def _csrf002_js(ctx):
+    """JS CSRF002 (issue #1011): a csurf/csrf-csrf style options object
+    whose ignoreMethods/ignoredMethods list names a state-changing
+    method, so the token check is skipped for that method.
+
+    Comments are blanked up front (_js_code_lines) and a match that
+    starts inside a string literal is skipped (_in_string), so
+    commented-out and quoted examples stay silent, matching the Ruby
+    branch's precision bar. The safe default list (GET/HEAD/OPTIONS)
+    has no state-changing method and stays silent. The array may span
+    lines; the hit lands on the line naming the option.
+    """
+    code_lines = _js_code_lines(ctx.lines)
+    text = "\n".join(code_lines)
+    starts = []
+    offset = 0
+    for line in code_lines:
+        starts.append(offset)
+        offset += len(line) + 1
+    out = []
+    for m in _CSRF002_JS_IGNORE_METHODS.finditer(text):
+        lineno = bisect.bisect_right(starts, m.start())
+        line = code_lines[lineno - 1]
+        if _in_string(line, m.start() - starts[lineno - 1], "js"):
+            continue
+        methods = [g.upper() for g in
+                   _CSRF002_JS_QUOTED_METHOD.findall(m.group("value"))]
+        bad = [meth for meth in methods
+               if meth in _CSRF002_JS_STATE_CHANGING]
+        if not bad:
+            continue
+        prop = "ignoredMethods" if "ignoredMethods" in text[m.start():m.end()] \
+            else "ignoreMethods"
+        out.append(ctx.hit(
+            "CSRF002", "medium",
+            f"CSRF protection disabled (csurf {prop} includes {bad[0]})",
+            lineno, _CSRF002_JS_WHY, _CSRF002_JS_FIX))
+    return out
+
+
 def rule_CSRF002(ctx):
-    """Rails controller with CSRF protection explicitly disabled (Ruby)."""
+    """CSRF protection explicitly disabled (Rails opt-out / JS csurf)."""
+    if ctx.lang == "js":
+        return _csrf002_js(ctx)
     if ctx.lang != "rb":
         return []
     out = []
@@ -22421,7 +22490,7 @@ RULES = [
     ("REDIR001", ("js", "py", "go", "php", "rb", "cs"), rule_REDIR001),
     ("ZIP001", ("js", "py", "php", "go", "rb", "cs"), rule_ZIP001),
     ("CSRF001", ("js", "py", "go", "php", "rs"), rule_CSRF001),
-    ("CSRF002", ("rb",), rule_CSRF002),
+    ("CSRF002", ("js", "rb"), rule_CSRF002),
     ("UPL001", ("js", "py", "php", "go", "rb", "cs"), rule_UPL001),
     ("REDOS001", ("js", "py", "go", "php", "rb", "rs"), rule_REDOS001),
     ("REDOS002", ("js", "py", "go", "php", "rb"), rule_REDOS002),
