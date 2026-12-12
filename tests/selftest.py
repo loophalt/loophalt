@@ -349,6 +349,7 @@ EXPECTED = {
     # path argument to a file sink counts as user-influenced there.
     "mktemp_vuln.js": {"PATH003", "PATH001"},
     "mktemp_vuln.php": {"PATH003", "PATH001"},
+    "mktemp_vuln.cs": {"PATH003"},
     "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", "TF012", "TF011", },
     "k8s_vuln.yaml": {"KUB006", "KUB007", "KUB001", "KUB002", "KUB003", "KUB004", "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", },
     "go_vuln.go": {"SEC006", "SEC001", "SEC002", "SEC005", "SQLI003", "CMD003", "CRY003", "CRY004", "RAND003",
@@ -403,7 +404,7 @@ CLEAN = ["py_concat_clean.py", "php_concat_clean.php",
          "js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_clean.py", "go_clean.go",
          "php_clean.php", "blade_clean.blade.php", "all_clean.js", "v2_clean.js", "v2_clean.py",
          "v2_clean.php", "v2_clean.go", "mktemp_clean.py", "mktemp_clean.js",
-         "mktemp_clean.php",
+         "mktemp_clean.php", "mktemp_clean.cs",
          "go_text_template_clean.go", "ruby_clean.rb", "ruby_clean.erb",
          "ruby_redirect_clean.rb", "tf_clean.tf", "k8s_clean.yaml",
          "cs_clean.cs", "cs_razor_clean.cshtml",
@@ -484,7 +485,7 @@ PINNED_MATRIX = {
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
     ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
-    ("PATH002", "py"), ("PATH002", "rs"), ("PATH003", "py"), ("PATH003", "js"), ("PATH003", "php"), ("PATH003", "rs"), ("PERM001", "rs"), ("PERM001", "cs"),
+    ("PATH002", "py"), ("PATH002", "rs"), ("PATH003", "py"), ("PATH003", "js"), ("PATH003", "php"), ("PATH003", "rs"), ("PATH003", "cs"), ("PERM001", "rs"), ("PERM001", "cs"),
     ("PPROF001", "go"), ("PROTO001", "js"), ("RAND001", "js"), ("RAND002", "py"),
     ("RAND003", "go"), ("RAND004", "php"), ("RAND005", "rb"), ("REDIR001", "go"),
     ("REDIR001", "js"), ("REDIR001", "php"), ("REDIR001", "py"), ("REDIR001", "rb"),
@@ -855,6 +856,89 @@ class TestFixtures(unittest.TestCase):
                 code = ("fn main() {\n    let data = b\"x\";\n"
                         "    let suffix = \"abc\";\n" + body + "}\n")
                 findings = self._scan_source(code, ".rs")
+                self.assertNotIn("PATH003", rule_ids(findings), name)
+
+    def test_path003_cs_predictable_temp_path(self):
+        """PATH003 flags a Path.GetTempPath() path built from
+        Environment.ProcessId / DateTime.Now / a non-crypto Random /
+        a counter and written with File or FileStream (issue #1009);
+        Path.GetTempFileName()/GetRandomFileName(), Guid-named files,
+        crypto-random names and commented-out code stay silent."""
+        vuln = {
+            "var + WriteAllText":
+                'var p = Path.Combine(Path.GetTempPath(), "app-" + Environment.ProcessId + ".tmp");\n'
+                "File.WriteAllText(p, data);\n",
+            "var + File.Create":
+                'var p = Path.Combine(Path.GetTempPath(), "r-" + DateTime.Now.Ticks + ".tmp");\n'
+                "File.Create(p);\n",
+            "var + new FileStream":
+                'var p = Path.Combine(Path.GetTempPath(), "x-" + new Random().Next() + ".tmp");\n'
+                "using (var fs = new FileStream(p, FileMode.Create)) { }\n",
+            "counter":
+                'var p = Path.Combine(Path.GetTempPath(), "c-" + (i++) + ".tmp");\n'
+                "File.WriteAllText(p, data);\n",
+            "interpolated string":
+                'var p = $"{Path.GetTempPath()}/x-{Environment.ProcessId}.tmp";\n'
+                "File.WriteAllText(p, data);\n",
+            "inline WriteAllText":
+                'File.WriteAllText(Path.Combine(Path.GetTempPath(), "i-" + Environment.ProcessId), data);\n',
+            "pid in a variable":
+                "var id = Environment.ProcessId;\n"
+                'var p = Path.Combine(Path.GetTempPath(), "v-" + id + ".tmp");\n'
+                "File.WriteAllText(p, data);\n",
+            "+= across statements":
+                'var p = Path.Combine(Path.GetTempPath(), "part-");\n'
+                "p += Environment.ProcessId;\n"
+                "File.WriteAllText(p, data);\n",
+        }
+        for name, body in vuln.items():
+            with self.subTest(case=name):
+                code = ("using System;\nusing System.IO;\n" + body)
+                findings = self._scan_source(code, ".cs")
+                self.assertIn("PATH003", rule_ids(findings), name)
+        clean = {
+            "GetTempFileName":
+                "var p = Path.GetTempFileName();\n"
+                "File.WriteAllText(p, data);\n",
+            "GetRandomFileName":
+                "var p = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());\n"
+                "File.WriteAllText(p, data);\n",
+            "Guid-named":
+                'var p = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString() + ".tmp");\n'
+                "File.WriteAllText(p, data);\n",
+            "crypto RNG":
+                "var b = RandomNumberGenerator.GetBytes(8);\n"
+                'var p = Path.Combine(Path.GetTempPath(), Convert.ToHexString(b) + ".tmp");\n'
+                "File.WriteAllText(p, data);\n",
+            "fixed literal name":
+                'var p = Path.Combine(Path.GetTempPath(), "fixed.tmp");\n'
+                "File.WriteAllText(p, data);\n",
+            "non-tmp directory":
+                'var p = "/var/log/app-" + Environment.ProcessId + ".log";\n'
+                "File.WriteAllText(p, data);\n",
+            "no sink":
+                'var p = Path.Combine(Path.GetTempPath(), "up-" + Environment.ProcessId + ".tmp");\n',
+            "reassigned to GetTempFileName":
+                'var p = Path.Combine(Path.GetTempPath(), "stale-" + Environment.ProcessId);\n'
+                "p = Path.GetTempFileName();\n"
+                "File.WriteAllText(p, data);\n",
+            "line comment":
+                '// var p = Path.Combine(Path.GetTempPath(), "x-" + Environment.ProcessId); File.WriteAllText(p, data);\n',
+            "single-line block comment":
+                '/* File.WriteAllText(Path.Combine(Path.GetTempPath(), "b-" + Environment.ProcessId), data); */\n',
+            "multi-line block comment":
+                "/*\n"
+                'var q = Path.Combine(Path.GetTempPath(), "m-" + Environment.ProcessId);\n'
+                "File.WriteAllText(q, data);\n"
+                "*/\n",
+            "sink named in a string":
+                'var s = "File.WriteAllText(Path.Combine(Path.GetTempPath(), \\"x\\" + Environment.ProcessId), data)";\n',
+        }
+        for name, body in clean.items():
+            with self.subTest(case=name):
+                code = ("using System;\nusing System.IO;\n"
+                        "using System.Security.Cryptography;\n" + body)
+                findings = self._scan_source(code, ".cs")
                 self.assertNotIn("PATH003", rule_ids(findings), name)
 
     def test_vulnerable_fixtures(self):
@@ -13832,13 +13916,16 @@ class TestCache(unittest.TestCase):
         (issue #912), and to 205 when TF012 landed (issue #1016),
         and to 206 when TF011 landed (issue #1015), and to 207 when CSRF002 was ported to Python (issue #971),
         and to 208 when SEC007 was ported to Go (issue #717),
-        and to 209 when PATH003 was ported to Rust (issue #968);
+        and to 209 when PATH003 was ported to Rust (issue #968),
+        and to 214 when PATH003 was ported to C# (issue #1009; version
+        assigned by the maintainer for this PR, 210-213 reserved for
+        queued PRs ahead);
         the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 209,
-                         "CACHE_VERSION must be 209 after the PATH003 Rust port (issue #968) landed on top of the SEC007 Go port (issue #717) landed on top of the CSRF002 Python port (issue #971) landed on top of TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 214,
+                         "CACHE_VERSION must be 214 after the PATH003 C# port (issue #1009) landed on top of the PATH003 Rust port (issue #968) landed on top of the SEC007 Go port (issue #717) landed on top of the CSRF002 Python port (issue #971) landed on top of TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "

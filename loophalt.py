@@ -468,6 +468,14 @@ CACHE_VERSION = 208
 # are now reported and caches need rescanning. Version 209 was
 # assigned by the maintainer for this PR (queue re-sequence).
 CACHE_VERSION = 209
+# v214: PATH003 now checks C# files (issue #1009), so previously silent
+# Path.GetTempPath() paths built from Environment.ProcessId/DateTime.Now/
+# Random/counter and written with File.WriteAllText/File.Create/new
+# FileStream are now reported and caches need rescanning.
+# Version 214 was assigned for this PR by the maintainer (209 PATH003
+# Rust in #996 has now merged ahead of this one; 210-213 reserved for
+# queued rule PRs ahead of this one).
+CACHE_VERSION = 214
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -7627,6 +7635,288 @@ def _path003_rs(ctx):
     return out
 
 
+# PATH003 — C# (issue #1009): a Path.GetTempPath() path built from
+# Environment.ProcessId, DateTime.Now ticks, a non-crypto Random or a
+# counter is guessable, so a local attacker can pre-create a symlink at
+# that path and redirect the write. Path.GetTempFileName(),
+# Path.GetRandomFileName(), Guid.NewGuid(), a crypto RNG and
+# Directory.CreateTempSubdirectory() create the name randomly or
+# atomically and stay silent, as do literal names, /tmp/ paths outside
+# the temp directory, and commented-out code.
+_PATH003_CS_PREDICTABLE = re.compile(
+    r"Environment\.ProcessId\b|"
+    r"Process\.GetCurrentProcess\s*\(\s*\)\s*\.\s*Id\b|"
+    r"DateTime(?:Offset)?\.(?:Now|UtcNow|Today)\b|"
+    r"Environment\.TickCount(?:64)?\b|"
+    r"Random\.Shared\b|"
+    r"new\s+Random\s*\(|"
+    r"Interlocked\.(?:Increment|Decrement)\s*\(|"
+    r"\+\+\s*[A-Za-z_]\w*|"
+    r"(?<![\w$.])[A-Za-z_]\w*\s*\+\+")
+_PATH003_CS_TMPDIR = re.compile(
+    r"Path\.GetTempPath\s*\(|Path\.GetTempFileName\s*\(|"
+    r"Environment\.GetEnvironmentVariable\s*\(\s*\"(?:TMP|TEMP)\"|"
+    r"/tmp(?=/|['\"])")
+_PATH003_CS_SINK_PATS = (
+    re.compile(r"(?<![\w$.])File\.(?:WriteAllText|WriteAllBytes|"
+               r"WriteAllLines|AppendAllText|Create|OpenWrite)\b"),
+    re.compile(r"\bnew\s+FileStream\b"),
+    re.compile(r"\bnew\s+StreamWriter\b"),
+)
+_PATH003_CS_SAFE_MAKER = re.compile(
+    r"Path\.GetTempFileName\s*\(|Path\.GetRandomFileName\s*\(|"
+    r"Guid\.NewGuid\s*\(|Directory\.CreateTempSubdirectory\s*\(|"
+    r"RandomNumberGenerator\b")
+_PATH003_CS_ASSIGN = re.compile(
+    r"(?<![\w$.])([A-Za-z_]\w*)\s*=\s*(?![=>])(.+)")
+_PATH003_CS_AUGASSIGN = re.compile(
+    r"(?<![\w$.])([A-Za-z_]\w*)\s*\+=\s*(.+)")
+_PATH003_CS_COUNTER = re.compile(
+    r"\+\+\s*([A-Za-z_]\w*)|([A-Za-z_]\w*)\s*\+\+")
+
+
+def _path003_cs_code_lines(lines):
+    """C# lines with // and /* */ comments blanked, strings preserved.
+
+    One output line per input line, so finding line numbers stay
+    stable. A /* that opens on one line and closes on a later line
+    blanks everything in between. Regular, verbatim (@"...") and char
+    literals are tracked so a // inside one is not a comment; an
+    interpolated string ($"...") is kept as one string, which is
+    enough to keep commented-out code and sink names in literals
+    silent.
+    """
+    text = "\n".join(lines)
+    out = list(text)
+    n = len(text)
+    stack = []  # '"' regular, "'" char, "v" verbatim
+    i = 0
+    while i < n:
+        frame = stack[-1] if stack else None
+        ch = text[i]
+        if frame == "'":
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == "'":
+                stack.pop()
+            i += 1
+            continue
+        if frame == '"':
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == '"':
+                stack.pop()
+            i += 1
+            continue
+        if frame == "v":
+            if ch == '"':
+                if i + 1 < n and text[i + 1] == '"':
+                    i += 2
+                    continue
+                stack.pop()
+            i += 1
+            continue
+        # Code frame.
+        if ch in "'\"":
+            if ch == '"' and i > 0 and text[i - 1] == "@":
+                stack.append("v")
+            else:
+                stack.append(ch)
+            i += 1
+            continue
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j == -1 else j
+            for k in range(i, j):
+                out[k] = " "
+            i = j
+            continue
+        if text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j == -1 else j + 2
+            for k in range(i, j):
+                if out[k] != "\n":
+                    out[k] = " "
+            i = j
+            continue
+        i += 1
+    return "".join(out).split("\n")
+
+
+def _path003_cs_statements(code):
+    """Split one C# code line on `;` outside string/char literals.
+
+    Several statements can share a line (`var r = new Random(); var p
+    = ...;`); tracking each separately keeps the first assignment from
+    swallowing the rest of the line as its RHS.
+    """
+    parts = []
+    start = 0
+    in_str = None
+    i = 0
+    while i < len(code):
+        ch = code[i]
+        if in_str == "v":
+            if ch == '"':
+                if i + 1 < len(code) and code[i + 1] == '"':
+                    i += 2
+                    continue
+                in_str = None
+            i += 1
+            continue
+        if in_str:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch in "'\"":
+            in_str = "v" if ch == '"' and i > 0 and code[i - 1] == "@" \
+                else ch
+        elif ch == ";":
+            parts.append(code[start:i])
+            start = i + 1
+        i += 1
+    parts.append(code[start:])
+    return [p for p in parts if p.strip()]
+
+
+def _path003_cs_expr_flags(expr, tmp_vars, pred_vars):
+    """(is_tmp, is_predictable) for a C# path expression fragment.
+
+    A fragment counts as a temp path when it names Path.GetTempPath()
+    (or /tmp/) directly or builds on a variable that does, and as
+    predictable when it reads Environment.ProcessId / DateTime.Now,
+    uses a non-crypto Random or a counter, or builds on a predictable
+    variable. A fragment built on a safe name maker
+    (Path.GetTempFileName()/GetRandomFileName()/Guid.NewGuid()/crypto
+    RNG) is never predictable.
+    """
+    tmp = bool(_PATH003_CS_TMPDIR.search(expr))
+    pred = bool(_PATH003_CS_PREDICTABLE.search(expr))
+    if not tmp:
+        tmp = any(re.search(r"\b" + re.escape(v) + r"\b", expr)
+                  for v in tmp_vars)
+    if not pred:
+        pred = any(re.search(r"\b" + re.escape(v) + r"\b", expr)
+                   for v in pred_vars)
+    if _PATH003_CS_SAFE_MAKER.search(expr):
+        pred = False
+    return tmp, pred
+
+
+def _path003_cs(ctx):
+    """Predictable temp path written with File/FileStream (C#, issue
+    #1009).
+
+    A Path.GetTempPath() path built from Environment.ProcessId,
+    DateTime.Now ticks, a non-crypto Random or a counter is guessable:
+    a local attacker can pre-create a symlink at that path and redirect
+    the write. The build may sit in a variable (tracked forward in file
+    order, so a reassignment to a safe value clears it), arrive across
+    `+=` statements, or sit inline in the sink's first argument.
+    Path.GetTempFileName()/GetRandomFileName(), Guid-named and
+    crypto-random names, literal names, non-temp directories and
+    commented-out code all stay silent.
+    """
+    code_lines = _path003_cs_code_lines(ctx.lines)
+    tmp_vars = set()
+    pred_vars = set()
+    out = []
+    for i, code in enumerate(code_lines, 1):
+        # Assignments on this line first, so a build and its write on
+        # the same line still connect. Statements are tracked one at a
+        # time so `var r = new Random(); var p = ...;` keeps both.
+        for stmt in _path003_cs_statements(code):
+            seen = set()
+            for m in _PATH003_CS_ASSIGN.finditer(stmt):
+                if m.group(1) in seen or _in_string(stmt, m.start(), "cs"):
+                    continue
+                seen.add(m.group(1))
+                name, rhs = m.group(1), m.group(2)
+                tmp, pred = _path003_cs_expr_flags(
+                    rhs, tmp_vars, pred_vars)
+                if tmp:
+                    tmp_vars.add(name)
+                else:
+                    tmp_vars.discard(name)
+                if pred:
+                    pred_vars.add(name)
+                else:
+                    pred_vars.discard(name)
+            # `p += <predictable>` after `p = Path.GetTempPath() ...`:
+            # the pieces of the name may arrive in separate statements,
+            # and += never clears a flag the variable already has.
+            m = _PATH003_CS_AUGASSIGN.search(stmt)
+            if m and not _in_string(stmt, m.start(), "cs"):
+                name, rhs = m.group(1), m.group(2)
+                tmp, pred = _path003_cs_expr_flags(
+                    rhs, tmp_vars, pred_vars)
+                if name in tmp_vars or tmp:
+                    tmp_vars.add(name)
+                if name in pred_vars or pred:
+                    pred_vars.add(name)
+            # A counter (`i++`, `++i`) is predictable wherever it is
+            # later used, even when the increment sits in a for header.
+            for m in _PATH003_CS_COUNTER.finditer(stmt):
+                if not _in_string(stmt, m.start(), "cs"):
+                    pred_vars.add(m.group(1) or m.group(2))
+        for pat in _PATH003_CS_SINK_PATS:
+            matches = list(re.finditer(pat.pattern + r"\s*\(", code))
+            # _iter_call_args yields one argument string per match in
+            # order, including matches inside strings — keep only the
+            # yields of matches that are real code (issue #151).
+            real = [j for j, m in enumerate(matches)
+                    if not _in_string(code, m.start(), "cs")]
+            if not real:
+                continue
+            yields = list(_iter_call_args(code_lines, i, pat.pattern))
+            for j in real:
+                if j >= len(yields):
+                    continue
+                first = _first_arg(yields[j]).strip()
+                if not first:
+                    continue
+                sink = re.sub(r"\s*\($", "", matches[j].group(0))
+                tmp, pred = _path003_cs_expr_flags(
+                    first, tmp_vars, pred_vars)
+                if not (tmp and pred):
+                    continue
+                marker = next(
+                    (m.group(0) for m in
+                     _PATH003_CS_PREDICTABLE.finditer(first)
+                     if not _in_string(first, m.start(), "cs")),
+                    None)
+                if marker is None:
+                    var = next(
+                        (v for v in sorted(tmp_vars & pred_vars)
+                         if re.search(r"\b" + re.escape(v) + r"\b",
+                                      first)), None)
+                    taint = _taint_note(var, "predictable /tmp/ path",
+                                        sink + "()")
+                else:
+                    taint = _taint_note(None, marker, sink + "()")
+                out.append(ctx.hit(
+                    "PATH003", "high",
+                    "Predictable temporary file name "
+                    "(predictable temp path written in C#)",
+                    i,
+                    "A Path.GetTempPath() path built from "
+                    "Environment.ProcessId, DateTime.Now ticks, a "
+                    "non-crypto Random or a counter is guessable, so a "
+                    "local attacker can pre-create a symlink at that "
+                    "path and redirect the write through it.",
+                    "Create the file atomically with "
+                    "Path.GetTempFileName(), Path.GetRandomFileName(), "
+                    "Guid.NewGuid() or a crypto RNG name.",
+                    taint=taint))
+    return out
+
+
 def rule_PATH003(ctx):
     """tempfile.mktemp() returns a predictable name (race/symlink attack).
 
@@ -7637,7 +7927,9 @@ def rule_PATH003(ctx):
     — or a fixed name — and written with file_put_contents/fopen/
     fwrite. Rust (issue #968): an env::temp_dir() (or /tmp/) path
     built from process::id()/rand/time or a fixed name and written
-    without atomic creation.
+    without atomic creation. C# (issue #1009): a Path.GetTempPath() path
+    built from Environment.ProcessId/DateTime.Now/Random/counter and
+    written with File.WriteAllText/File.Create/new FileStream.
     """
     if ctx.lang == "py":
         imported = _py_imports_module(ctx.lines, "tempfile") or any(
@@ -7668,6 +7960,8 @@ def rule_PATH003(ctx):
         return _path003_php(ctx)
     if ctx.lang == "rs":
         return _path003_rs(ctx)
+    if ctx.lang == "cs":
+        return _path003_cs(ctx)
     return []
 
 
@@ -22914,7 +23208,7 @@ RULES = [
     ("CMD008", ("rb",), rule_CMD008),
     ("PATH001", ("js", "py", "go", "php", "rb", "rs"), rule_PATH001),
     ("PATH002", ("js", "py", "go", "php", "rs", "cs"), rule_PATH002),
-    ("PATH003", ("py", "js", "php", "rs"), rule_PATH003),
+    ("PATH003", ("py", "js", "php", "rs", "cs"), rule_PATH003),
     ("RAND001", ("js",), rule_RAND001),
     ("RAND002", ("py",), rule_RAND002),
     ("RAND003", ("go",), rule_RAND003),
