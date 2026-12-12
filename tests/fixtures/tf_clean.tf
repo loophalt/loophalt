@@ -47,3 +47,14 @@ JSON
 resource "aws_db_instance" "main" {
   password = var.db_password
 }
+
+# enable_key_rotation = false
+resource "aws_kms_key" "good" {
+  description         = "good key"
+  enable_key_rotation = true
+}
+
+resource "aws_kms_key" "default_rotation" {
+  description = "uses default"
+}
+
