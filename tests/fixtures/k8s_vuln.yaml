@@ -1,4 +1,4 @@
-# Vulnerable Kubernetes fixture — KUB001..KUB004 must each fire.
+# Vulnerable Kubernetes fixture — KUB001..KUB005 must each fire.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -13,6 +13,8 @@ spec:
           securityContext:
             privileged: true
             allowPrivilegeEscalation: true
+            runAsUser: 0
+            runAsNonRoot: false
         - name: sidecar
           image: myapp:latest
 # SEC002 (issue #485): a manifest with a literal password
