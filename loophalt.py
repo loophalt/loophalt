@@ -461,6 +461,10 @@ CACHE_VERSION = 207
 # query string of http.Get / http.NewRequest / client calls are now
 # reported and caches need rescanning.
 CACHE_VERSION = 208
+# v209: CSRF002 now checks PHP files (issue #973), so a previously
+# silent Laravel VerifyCsrfToken $except wildcard is now reported
+# and caches need rescanning.
+CACHE_VERSION = 209
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -13845,7 +13849,7 @@ def rule_CSRF001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# CSRF002 — Rails CSRF protection disabled
+# CSRF002 — CSRF protection explicitly disabled (Rails / Laravel)
 # ---------------------------------------------------------------------------
 
 # Rails ships CSRF protection on by default (protect_from_forgery), and
@@ -13948,17 +13952,83 @@ def _rb_class_body(lines, lineno):
             return start + 1, j
     return start + 1, len(lines)
 
+_CSRF002_PHP_WHY = ("Laravel verifies a CSRF token on every "
+                    "state-changing request by default — a "
+                    "VerifyCsrfToken $except entry of '*' (or another "
+                    "leading-wildcard pattern) exempts every route, so "
+                    "a malicious page can ride a logged-in victim's "
+                    "session for any state-changing action.")
+_CSRF002_PHP_FIX = ("Narrow $except to the specific URIs that cannot "
+                    "present a token (for example a signed webhook "
+                    "path like 'stripe/webhook') and remove the "
+                    "wildcard entry so token verification covers "
+                    "every other route.")
+_CSRF002_PHP_CLASS = re.compile(r"\bclass\s+VerifyCsrfToken\b")
+_CSRF002_PHP_EXCEPT = re.compile(
+    r"(?:\$except|\$this\s*->\s*except)\s*=\s*(\[|array\s*\()")
+_CSRF002_PHP_STRING = re.compile(r"'([^']*)'|\"([^\"]*)\"")
+
+
+def _csrf002_php(ctx):
+    """Line numbers of broad VerifyCsrfToken $except wildcards (PHP).
+
+    Laravel's VerifyCsrfToken middleware exempts the URIs listed in
+    $except from token verification (issue #973). A specific URI
+    ('stripe/webhook') is the legitimate webhook shape and stays
+    silent; '*' or another leading-wildcard pattern ('/*', '*/...')
+    exempts every route and fires. Structure is matched on
+    string/comment-masked text (offsets preserved) so a class or
+    $except named only in a comment or a string stays silent, while
+    the array entries are read from the comment-masked text where
+    the string literals survive.
+    """
+    text = "\n".join(ctx.lines)
+    masked = _php_mask_strings_and_comments(text)
+    code = _php_mask_comments(text)
+    hits = []
+    for cls in _CSRF002_PHP_CLASS.finditer(masked):
+        brace = masked.find("{", cls.end())
+        if brace == -1:
+            continue
+        depth = 0
+        end = len(masked)
+        for j in range(brace, len(masked)):
+            if masked[j] == "{":
+                depth += 1
+            elif masked[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    end = j
+                    break
+        for m in _CSRF002_PHP_EXCEPT.finditer(masked, brace, end):
+            opener = "[" if m.group(1) == "[" else "("
+            closer = "]" if opener == "[" else ")"
+            open_idx = masked.index(opener, m.start(1))
+            _inner, span_end = _php_span(masked, open_idx, opener, closer)
+            entries = [a or b for a, b in _CSRF002_PHP_STRING.findall(
+                code[open_idx:span_end])]
+            if any(e.strip().lstrip("/").startswith("*") for e in entries):
+                hits.append(text.count("\n", 0, m.start()) + 1)
+    return hits
+
 
 def rule_CSRF002(ctx):
-    """Rails controller / Django view with CSRF protection explicitly
-    disabled (Ruby: skip_before_action / skip_forgery_protection;
-    Python: @csrf_exempt on a view)."""
+    """CSRF protection explicitly disabled: a Rails controller opt-out
+    (Ruby), Django @csrf_exempt on a view (Python), or a Laravel
+    VerifyCsrfToken $except wildcard (PHP)."""
     if ctx.lang == "py":
         return [ctx.hit(
             "CSRF002", "medium",
             "Django CSRF protection disabled (@csrf_exempt)",
             lineno, _CSRF002_PY_WHY, _CSRF002_PY_FIX)
             for lineno in _csrf002_py(ctx)]
+    if ctx.lang == "php":
+        return [ctx.hit(
+            "CSRF002", "medium",
+            "Laravel CSRF protection disabled "
+            "(VerifyCsrfToken $except wildcard)", i,
+            _CSRF002_PHP_WHY, _CSRF002_PHP_FIX)
+            for i in _csrf002_php(ctx)]
     if ctx.lang != "rb":
         return []
     out = []
@@ -22778,7 +22848,7 @@ RULES = [
     ("REDIR001", ("js", "py", "go", "php", "rb", "cs"), rule_REDIR001),
     ("ZIP001", ("js", "py", "php", "go", "rb", "cs"), rule_ZIP001),
     ("CSRF001", ("js", "py", "go", "php", "rs"), rule_CSRF001),
-    ("CSRF002", ("rb", "py"), rule_CSRF002),
+    ("CSRF002", ("rb", "py", "php"), rule_CSRF002),
     ("UPL001", ("js", "py", "php", "go", "rb", "cs"), rule_UPL001),
     ("REDOS001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_REDOS001),
     ("REDOS002", ("js", "py", "go", "php", "rb"), rule_REDOS002),

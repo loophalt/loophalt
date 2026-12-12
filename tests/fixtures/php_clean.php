@@ -190,3 +190,10 @@ session_regenerate_id(true); // SES001-safe: rotation is the fix, not the hole
 dl('gd.so'); // LIB001-safe: literal extension name
 dl("mbstring.so"); // LIB001-safe: literal, no interpolation
 // dl($_GET['ext']); // LIB001-safe: sink named only in a comment
+
+// --- Issue #973: narrow VerifyCsrfToken exceptions stay clean (CSRF002-safe) ---
+class VerifyCsrfToken extends Middleware {
+    protected $except = ['stripe/webhook', 'api/health']; // CSRF002-safe: specific URIs
+}
+// protected $except = ['*']; // CSRF002-safe: commented out
+$csrfNote = "protected $except = ['*'];"; // CSRF002-safe: string only

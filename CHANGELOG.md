@@ -6,6 +6,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **CSRF002 ported to PHP (fixes #973)** — a Laravel
+  `VerifyCsrfToken` middleware whose `$except` list contains `'*'`
+  (or another leading-wildcard pattern such as `'/*'`) now fires
+  CSRF002 (medium, CWE-352): the wildcard exempts every route from
+  CSRF token verification. A narrow, specific URI exception such as
+  `'stripe/webhook'`, a wildcard in another class's `$except`, and
+  the pattern named only in a comment or a string stay silent. PHP
+  fixtures extended and covered by selftest; `scan --rules` lists
+  CSRF002 with `rb,py,php`; `CACHE_VERSION` 209.
+
 - **CSRF002 ported to Python (fixes #971)** — a Django view decorated
   with `@csrf_exempt` now fires CSRF002 (medium, CWE-352): the decorator
   switches off `CsrfViewMiddleware`'s anti-CSRF token check for that
