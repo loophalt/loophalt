@@ -45,6 +45,8 @@ public class Clean
         var rawEncoded = Html.Raw(HttpUtility.HtmlEncode(name));
         var rawEncoder = Html.Raw(HtmlEncoder.Default.Encode(name));
         // Html.Raw(name); // XSS005-safe: commented out
+        // COOKIE001-safe (issue #465): all flags set on one line
+        Response.Cookies.Append("session", "abc123", new CookieOptions { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax });
 
         var handler = new HttpClientHandler();
         handler.ServerCertificateCustomValidationCallback = (sender, cert, chain, errors) => errors == SslPolicyErrors.None;

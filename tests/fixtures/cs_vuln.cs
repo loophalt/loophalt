@@ -66,6 +66,11 @@ public class Vulnerable
         var rawDirect = Html.Raw(Request.Query["bio"]); // XSS005 (direct source)
         var rawLiteral = Html.Raw("<b>static</b>"); // safe: literal
         var rawEncoded = Html.Raw(HttpUtility.HtmlEncode(name)); // safe: encoded
+        // COOKIE001 (issue #465): ASP.NET cookies missing flags
+        Response.Cookies.Append("session", "abc123", new CookieOptions { Secure = true }); // COOKIE001 (only one flag set)
+        Response.Cookies.Append("session", "abc123"); // COOKIE001 (bare Append, no options)
+        Response.Cookies.Append("session", "abc123", new CookieOptions { HttpOnly = false }); // COOKIE001 (explicit off)
+        Response.Headers.Append("Set-Cookie", "session=abc123; Path=/"); // COOKIE001 (hand-built header)
 
         var formatter = new BinaryFormatter();
         var obj = formatter.Deserialize(stream); // DESER004 (tainted)

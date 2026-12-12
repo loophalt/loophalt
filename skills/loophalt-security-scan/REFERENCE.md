@@ -103,7 +103,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | HDR001 | CWE-693 | js,py,go,php,cs,rs |
 | HDR002 | CWE-693 | js,py,go,php,rb |
 | SSTI001 | CWE-1336 | js,py,go,php,rb,rs,cs |
-| COOKIE001 | CWE-614 | js,py,php,rb,rs,go |
+| COOKIE001 | CWE-614 | js,py,php,rb,rs,go,cs |
 | RAND004 | CWE-338 | php |
 | RAND005 | CWE-338 | rb |
 | TLS003 | CWE-295 | js,py,php,rb,rs |
