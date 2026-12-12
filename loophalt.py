@@ -7,7 +7,9 @@ plus Terraform and Kubernetes manifests, for common security flaws:
 hardcoded secrets, SQL injection, XSS, command injection, path traversal,
 insecure randomness, weak crypto, eval(), SSRF, missing auth, CORS/JWT/TLS
 misconfigurations and debug leaks — with lightweight taint tracking from
-user-controlled input to dangerous sinks.
+user-controlled input to dangerous sinks. The SEC001–SEC005 secret rules
+also scan `.env` / `.env.*` files (pseudo-language `env`); no other rule
+fires on config files.
 
 Usage:
     python3 loophalt.py scan <path> [<path> ...] [--json out.json]
@@ -446,6 +448,11 @@ CACHE_VERSION = 204
 # Version 205 was assigned for this PR by the maintainer (204 was
 # taken by REDOS001 in #935, merged ahead of this one).
 CACHE_VERSION = 205
+# v206: SEC001–SEC005 now scan .env files (issue #147), so previously
+# silent hardcoded secrets in config files are now reported and caches
+# need rescanning. Version 188 was assigned for this PR by the
+# maintainer but was below main's 205 at rebase time.
+CACHE_VERSION = 206
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -776,7 +783,14 @@ def detect_lang(path, allow_shebang=True):
     base = os.path.basename(path)
     if base.lower().startswith("dockerfile"):
         return "docker"  # Dockerfile, Dockerfile.prod, Dockerfile.dev…
+    if base == ".env" or base.startswith(".env."):
+        # .env, .env.production, .env.example, ... — pseudo-language
+        # "env": only the SEC family runs on config files.
+        return "env"
     _, ext = os.path.splitext(base)
+    if ext.lower() == ".env":
+        # app.env, config.env, ...
+        return "env"
     if ext:
         return (LANG_BY_EXT.get(ext.lower()) or
                 LANG_BY_NAME.get(base.lower()))
@@ -871,6 +885,9 @@ TAINT_SOURCES = {
         r"\$_FILES\b",
         r"php://input\b",
     ],
+    # "env" (.env files): config files have no taint sources; the SEC
+    # family runs on them, nothing taint-based does.
+    "env": [],
     # Ruby (Rails / Sinatra): request params, cookies, body, headers, stdin.
     # request.headers is attacker-controlled input too: copying one
     # into a response header is CRLF001 (issue #298 follow-up).
@@ -930,6 +947,8 @@ ASSIGN_PATTERNS = {
     "php": [
         re.compile(r"(?<!\w)(\$[A-Za-z_]\w*)\s*=\s*(.+)"),
     ],
+    # "env": no assignments to track — keys are plain KEY=value pairs.
+    "env": [],
     "rb": [
         # sigiled (@ivar, @@cvar, $gvar) and bare locals; `||=`/`&&=`
         # conditional assignment counts as a source assignment too.
@@ -4507,6 +4526,20 @@ def _secret_value_ok(value):
     return True
 
 
+def _dotenv_value(line):
+    """The value assigned on a KEY=value dotenv line, or None.
+
+    A trailing comment is not part of the value: a live secret with a
+    placeholder in a comment (DB_PASSWORD=hunter2 # "changeme") must
+    still fire, so placeholder checks see the assigned value — not a
+    quoted comment.
+    """
+    m = re.search(r"=\s*(?:['\"]([^'\"]+)['\"]|([^'\"#\s]+))", line)
+    if not m:
+        return None
+    return m.group(1) if m.group(1) is not None else m.group(2)
+
+
 # Ruby reads of an environment variable name: ENV["NAME"], ENV.fetch("NAME".
 # Only the variable name is removed before matching, so a hardcoded
 # fallback on the same line (ENV["K"] || "secret", ENV.fetch("K", "secret"))
@@ -4564,6 +4597,11 @@ _SEC001_PATS = {
            r"access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*(?::[^=]+)?=\s*"
            r"\"([^\"]{12,})\"")],
     "rb": [re.compile(_RB_SEC001)],
+    # .env: values are usually unquoted (KEY=value); also recognise
+    # AWS_SECRET_ACCESS_KEY, the canonical .env secret name.
+    "env": [re.compile(r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005
+           r"access[_-]?token|secret[_-]?key|secret[_-]?token|secret[_-]?access[_-]?key|client[_-]?secret)(?:_\d+|\d+)?"
+           r"\s*=\s*['\"]?([^'\"\s]{12,})['\"]?")],
     # IaC (issue #485): HCL `key = "value"`, YAML `key: value` (quotes
     # optional), Dockerfile `ENV KEY=value` / `ARG KEY=value`.
     "tf": [re.compile(r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*=\s*\"([^\"\s]{12,})\"")],
@@ -4581,6 +4619,12 @@ def rule_SEC001(ctx):
             return not _rb_secret_value_ok(_RB_SEC001, line)
         if re.search(r"(?i)(process\.env|os\.environ|getenv)", line):
             return True
+        if ctx.lang == "env":
+            # Check the assigned dotenv value first, before any quoted
+            # trailing comment: a live credential with a placeholder in
+            # a comment must still fire.
+            val = _dotenv_value(line)
+            return val is not None and not _secret_value_ok(val)
         if ctx.lang in ("tf", "yaml", "docker"):
             # IaC values are frequently unquoted (`password: changeme`,
             # `ENV KEY=changeme`) and HCL/YAML interpolate `${...}`, so the
@@ -4615,6 +4659,8 @@ _SEC002_PATS = {
     "cs": [re.compile(r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*[:=]\s*\"([^\"]{4,})\"")],
     "rs": [re.compile(r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*(?::[^=]+)?=\s*\"([^\"]{4,})\"")],
     "rb": [re.compile(_RB_SEC002)],
+    # .env: values are usually unquoted (DB_PASSWORD=<redacted>)
+    "env": [re.compile(r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*=\s*['\"]?([^'\"\s]{4,})['\"]?")],
     # IaC (issue #485): the same three assignment shapes as SEC001.
     "tf": [re.compile(r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*=\s*\"([^\"\s]{4,})\"")],
     "yaml": [re.compile(r"(?i)^\s*(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*:\s*['\"]?([^'\"\s]{4,})['\"]?\s*$")],
@@ -4631,6 +4677,12 @@ def rule_SEC002(ctx):
             return not _rb_secret_value_ok(_RB_SEC002, line)
         if re.search(r"(?i)(process\.env|os\.environ|getenv|getpass|prompt\s*\()", line):
             return True
+        if ctx.lang == "env":
+            # Check the assigned dotenv value first, before any quoted
+            # trailing comment: a live credential with a placeholder in
+            # a comment must still fire.
+            val = _dotenv_value(line)
+            return val is not None and not _secret_value_ok(val)
         if ctx.lang in ("tf", "yaml", "docker"):
             m = re.search(r"[=:]\s*['\"]?([^'\"\s]+)['\"]?\s*$", line)
             if m is None or m.group(1).startswith("$"):
@@ -4649,7 +4701,7 @@ def rule_SEC002(ctx):
 
 
 _SEC003_PATS = {lang: [re.compile(r"-----BEGIN (?:RSA )?PRIVATE KEY-----")]
-        for lang in ("js", "py", "go", "php", "cs", "rs", "rb",
+        for lang in ("js", "py", "go", "php", "cs", "rs", "rb", "env",
                      # IaC files hold credentials as often as code does
                      # (issue #485): .tf, Kubernetes YAML and Dockerfiles.
                      "tf", "yaml", "docker")}
@@ -4668,19 +4720,32 @@ def rule_SEC003(ctx):
 
 
 _SEC004_PATS = {lang: [re.compile(r"\bAKIA[0-9A-Z]{16}\b")]
-        for lang in ("js", "py", "go", "php", "cs", "rs", "rb",
+        for lang in ("js", "py", "go", "php", "cs", "rs", "rb", "env",
                      "tf", "yaml", "docker")}
 
 
 def rule_SEC004(ctx):
     """AWS access key ID."""
     pats = _SEC004_PATS
+
+    def exclude(line):
+        # A documented placeholder ID (e.g. the AWS docs example
+        # <redacted> in a .env.example) is not a live key:
+        # check the matched ID itself, not unrelated comments. Env
+        # files only — the code fixtures use the same example key as
+        # their vulnerable case and must still fire.
+        if ctx.lang != "env":
+            return False
+        m = re.search(r"\b(AKIA[0-9A-Z]{16})\b", line)
+        return m is not None and PLACEHOLDER_RE.search(m.group(1)) is not None
+
     return regex_rule(
         ctx, "SEC004", "high", "Hardcoded AWS access key ID", pats,
         "AWS keys in code get harvested by scanners within minutes of a "
         "public push and abused for cryptomining / data theft.",
         "Use IAM roles / instance profiles or env vars. Deactivate the "
-        "exposed key in the AWS console immediately.")
+        "exposed key in the AWS console immediately.",
+        exclude=exclude)
 
 
 _SEC005_NAME_RE = re.compile(
@@ -4693,6 +4758,8 @@ _SEC005_STR_PAT = {
     "go": re.compile(r"\"([^\"]{20,})\""),
     "php": re.compile(r"['\"]([^'\"\s]{20,})['\"]"),
     "cs": re.compile(r"\"([^\"]{20,})\""),
+    # .env: values are usually unquoted (SECRET=<redacted>)
+    "env": re.compile(r"=\s*['\"]?([^'\"\s]{20,})"),
     "rs": re.compile(r"\"([^\"]{20,})\""),
     "rb": re.compile(r"['\"]([^'\"\s]{20,})['\"]"),
     # IaC (issue #485): HCL and YAML quote the value; a Dockerfile ENV line
@@ -22579,15 +22646,15 @@ RULES = [
     # id,       languages,        check function
     # IaC files carry credentials as often as source code does; the SEC rules
     # cover .tf, Kubernetes YAML and Dockerfiles too (issue #485).
-    ("SEC001", ("js", "py", "go", "php", "cs", "rs", "rb",
+    ("SEC001", ("js", "py", "go", "php", "cs", "rs", "rb", "env",
                 "tf", "yaml", "docker"), rule_SEC001),
-    ("SEC002", ("js", "py", "go", "php", "cs", "rs", "rb",
+    ("SEC002", ("js", "py", "go", "php", "cs", "rs", "rb", "env",
                 "tf", "yaml", "docker"), rule_SEC002),
-    ("SEC003", ("js", "py", "go", "php", "cs", "rs", "rb",
+    ("SEC003", ("js", "py", "go", "php", "cs", "rs", "rb", "env",
                 "tf", "yaml", "docker"), rule_SEC003),
-    ("SEC004", ("js", "py", "go", "php", "cs", "rs", "rb",
+    ("SEC004", ("js", "py", "go", "php", "cs", "rs", "rb", "env",
                 "tf", "yaml", "docker"), rule_SEC004),
-    ("SEC005", ("js", "py", "go", "php", "cs", "rs", "rb",
+    ("SEC005", ("js", "py", "go", "php", "cs", "rs", "rb", "env",
                 "tf", "yaml", "docker"), rule_SEC005),
     ("SQLI001", ("js",), _sqli_js),
     ("SQLI002", ("py",), _sqli_py),
