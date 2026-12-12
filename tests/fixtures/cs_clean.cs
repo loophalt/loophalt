@@ -482,4 +482,34 @@ public IResult GenericProblem()
         Console.Error.WriteLine(ex.ToString()); // ERR001-safe: logged server-side only
         return Results.Problem("Something went wrong"); // ERR001-safe: generic message
     }
+
+// --- Issue #700: EVAL001 stays silent for constant scripts ---
+public async Task<object> EvalConstant()
+{
+    return await CSharpScript.EvaluateAsync<object>("1+1");
+}
+
+public async Task<int> EvalConstantVerbatim()
+{
+    return await CSharpScript.EvaluateAsync<int>(@"1+1");
+}
+
+public async Task<object> EvalCreateConstant()
+{
+    var script = CSharpScript.Create("1+1");
+    return await script.RunAsync();
+}
+
+public async Task<object> EvalUnrelatedRunAsync()
+{
+    var job = new Job();
+    return await job.RunAsync();
+}
+
+public async Task<object> EvalCommentOnly()
+{
+    // CSharpScript.EvaluateAsync(userCode) in a comment is not code
+    var note = "CSharpScript.EvaluateAsync(userCode) in a string is not code";
+    return await CSharpScript.EvaluateAsync<object>("1+1");
+}
 }

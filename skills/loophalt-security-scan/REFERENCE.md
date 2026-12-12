@@ -66,7 +66,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | CRY011 | CWE-327 | js,py,go,php,cs,rb,rs |
 | CRY003 | CWE-327 | js,py,go,php,cs,rs |
 | CRY004 | CWE-329 | js,py,go,php,rb,cs,rs |
-| EVAL001 | CWE-95 | js,py,go,php |
+| EVAL001 | CWE-95 | js,py,go,php,cs |
 | EVAL002 | CWE-95 | js |
 | EVAL003 | CWE-473 | php |
 | EVAL004 | CWE-95 | rb |
