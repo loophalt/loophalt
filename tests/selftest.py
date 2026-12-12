@@ -13727,12 +13727,14 @@ class TestCache(unittest.TestCase):
         ported to Go (issue #77; version reserved by the maintainer
         for this PR), and to 204 when REDOS001 was ported to C#
         (issue #912), and to 205 when TF012 landed (issue #1016),
-        and to 206 when TF011 landed (issue #1015); the version-3
+        and to 206 when TF011 landed (issue #1015), and to 209 when
+        DOCK001 learned explicit final USER root (issue #1022;
+        207/208 reserved for the #616 / #818 rebases); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 206,
-                         "CACHE_VERSION must be 206 after TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 209,
+                         "CACHE_VERSION must be 209 after DOCK001 explicit final USER root (issue #1022) landed on top of TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "
@@ -20678,6 +20680,73 @@ class TestIssue912Redos001CSharp(unittest.TestCase):
             {f["severity"] for f in findings
              if f["rule_id"] == "REDOS001"}, {"medium"})
 
+
+
+class TestIssue1022Dock001UserRoot(unittest.TestCase):
+    """Issue #1022: DOCK001 must fire on an explicit final USER root,
+    not only when the USER instruction is missing entirely."""
+
+    def _scan_dockerfile(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "Dockerfile")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "DOCK001"]
+
+    def test_explicit_root_final_user_fires(self):
+        cases = [
+            # (source, expected DOCK001 line)
+            ("FROM python:3.12-slim\nUSER root\n"
+             "CMD [\"python\", \"app.py\"]\n", 2),
+            ("FROM python:3.12-slim\nUSER 0\n", 2),
+            ("FROM python:3.12-slim\nUSER root:root\n", 2),
+            ("FROM python:3.12-slim\nUSER 0:0\n", 2),
+            # switched to app for setup, then back to root: last wins
+            ("FROM python:3.12-slim\nUSER app\nUSER root\n", 3),
+            # no USER at all: pre-existing behaviour, line 1
+            ("FROM python:3.12-slim\nCMD [\"python\", \"app.py\"]\n", 1),
+        ]
+        for src, line in cases:
+            hits = self._scan_dockerfile(src)
+            self.assertEqual(len(hits), 1,
+                             f"expected 1 DOCK001 for:\n{src}")
+            self.assertEqual(hits[0].line, line, src)
+            self.assertEqual(hits[0].severity, "medium")
+
+    def test_unprivileged_final_user_stays_silent(self):
+        cases = [
+            "FROM python:3.12-slim\nUSER app\n",
+            # build as root, then switch: the standard pattern
+            "FROM python:3.12-slim\nUSER root\nUSER app\n",
+            "FROM python:3.12-slim\nUSER 1000:1000\n",
+            # commented-out root after the real switch
+            "FROM python:3.12-slim\nUSER app\n# USER root\n",
+            # USER root only inside a string / echo
+            "FROM python:3.12-slim\nRUN echo \"USER root\"\nUSER app\n",
+        ]
+        for src in cases:
+            self.assertEqual(self._scan_dockerfile(src), [],
+                             f"expected no DOCK001 for:\n{src}")
+
+    def test_docker_fixture_lines(self):
+        """Dockerfile_vuln's marked USER root line fires DOCK001, and
+        Dockerfile_clean (root, then app) stays fully clean."""
+        _code, findings = scan(os.path.join(FIX, "Dockerfile_vuln"))
+        hit_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "DOCK001"}
+        with open(os.path.join(FIX, "Dockerfile_vuln"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "# DOCK001" in line
+        }
+        self.assertEqual(hit_lines, expected_lines)
+        _code, findings = scan(os.path.join(FIX, "Dockerfile_clean"))
+        self.assertEqual(findings, [])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

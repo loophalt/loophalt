@@ -452,6 +452,11 @@ CACHE_VERSION = 205
 # Version 206 was assigned for this PR by the maintainer (205 was
 # taken by TF012 in #1024, merged ahead of this one).
 CACHE_VERSION = 206
+# v209: DOCK001 now fires when a Dockerfile's last USER instruction
+# is root / 0 (issue #1022), so previously silent explicit-root
+# Dockerfiles are now reported and caches need rescanning.
+# (207/208 reserved for the #616 / #818 rebases.)
+CACHE_VERSION = 209
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -21929,18 +21934,44 @@ def rule_CLEAR001(ctx):
 # ---------------------------------------------------------------------------
 
 def rule_DOCK001(ctx):
-    """Dockerfile with no USER instruction (container runs as root)."""
-    for line in ctx.lines:
-        if re.match(r"(?i)\s*USER\s+\S+", line):
-            return []
-    return [ctx.hit(
-        "DOCK001", "medium",
-        "Dockerfile has no USER — container runs as root", 1,
-        "Without a USER instruction the container's processes run as "
-        "root, so a single application compromise is a root compromise "
-        "inside the container, with a much shorter path to the host.",
-        "Create an unprivileged user in the image and add "
-        "`USER <name>` before the entrypoint.")]
+    """Dockerfile runs as root: no USER, or the last USER is root/0."""
+    # Only the LAST USER instruction decides who the container runs
+    # as: building as root and then switching (`USER root` ...
+    # `USER app`) is the standard pattern and stays silent, while a
+    # final `USER root` / `USER 0` is the explicit worst case the
+    # no-USER check exists to flag (issue #1022). Commented-out
+    # lines never match (the `#` comes first), and neither does
+    # `USER root` inside a RUN/echo string (the line starts with
+    # another instruction). The instruction name is case-insensitive
+    # in Docker; the username is not, so only `root` itself counts.
+    last = None
+    for i, line in enumerate(ctx.lines, 1):
+        m = re.match(r"\s*(?i:USER)\s+(\S+)", line)
+        if m:
+            last = (i, m.group(1))
+    if last is None:
+        return [ctx.hit(
+            "DOCK001", "medium",
+            "Dockerfile has no USER — container runs as root", 1,
+            "Without a USER instruction the container's processes run as "
+            "root, so a single application compromise is a root compromise "
+            "inside the container, with a much shorter path to the host.",
+            "Create an unprivileged user in the image and add "
+            "`USER <name>` before the entrypoint.")]
+    lineno, user = last
+    if user.split(":", 1)[0] == "root" or re.fullmatch(r"0+(?::\S*)?", user):
+        return [ctx.hit(
+            "DOCK001", "medium",
+            "Dockerfile final USER is root — container runs as root",
+            lineno,
+            "The last USER instruction switches back to root (or "
+            "uid 0), so the container's processes run as root even "
+            "though a USER instruction is present — a single "
+            "application compromise is a root compromise inside the "
+            "container, with a much shorter path to the host.",
+            "Create an unprivileged user in the image and make it the "
+            "final USER before the entrypoint: `USER <name>`.")]
+    return []
 
 
 def rule_DOCK002(ctx):
