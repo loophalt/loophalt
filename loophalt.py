@@ -378,47 +378,25 @@ CACHE_VERSION = 122
 CACHE_VERSION = 134
 # v135: new Kubernetes checks must invalidate previously clean cache entries.
 CACHE_VERSION = 135
-# v139: CORS002 now checks C# files (issue #781), so previously silent
-# AllowAnyOrigin().AllowCredentials() and SetIsOriginAllowed(_ => true)
-# calls are now reported and caches need rescanning.
+# v139: CORS002 now checks C# files (issue #781).
 CACHE_VERSION = 139
-# v140: SSTI001 now checks C# files (issue #705), so previously silent
-# RazorLight / Scriban / RazorEngine renders of a user-controlled
-# template string are now reported.
+# v140: SSTI001 now checks C# files (issue #705).
 CACHE_VERSION = 140
-# v141: TMO001 now checks JavaScript files (issue #857), so previously
-# silent Node http.Server starts with no timeout are now reported
-# and caches need rescanning.
+# v141: TMO001 now checks JavaScript files (issue #857).
 CACHE_VERSION = 141
-# v142: LIB001 now checks PHP files (issue #924), so previously silent
-# dl() calls with a user-controlled extension path are now reported
-# and caches need rescanning.
+# v142: LIB001 now checks PHP files (issue #924).
 CACHE_VERSION = 142
-# v143: DBG001 now checks Rust files (issue #930), so a previously silent
-# dbg!(...) macro call left in shipped code is now reported and caches
-# need rescanning.
+# v143: DBG001 now checks Rust files (issue #930).
 CACHE_VERSION = 143
-# v162: CRY003 now checks Rust files (issue #696), so previously silent
-# des / rc4 crate cipher uses are now reported and caches need
-# rescanning. Version 162 was reserved for this PR by the maintainer.
+# v162: CRY003 now checks Rust files (issue #696).
 CACHE_VERSION = 162
-# v163: LOG001 now checks Rust files (issue #838), so previously silent
-# log:: / tracing:: / println! calls writing a password, token or
-# secret are now reported and caches need rescanning.
+# v163: LOG001 now checks Rust files (issue #838).
 CACHE_VERSION = 163
-# v164: SEC007 now checks C# files (issue #779), so previously silent
-# HttpClient calls whose URL carries a credential query parameter are
-# now reported and caches need rescanning.
+# v164: SEC007 now checks C# files (issue #779).
 CACHE_VERSION = 164
-# v167: LIB001 now checks JavaScript files (issue #970), so previously
-# silent ffi-napi / koffi / process.dlopen loads of a user-controlled
-# native library path are now reported and caches need rescanning.
-# Version 167 was assigned for this PR by the maintainer.
+# v167: LIB001 now checks JavaScript files (issue #970).
 CACHE_VERSION = 167
-# v181: ERR001 now checks C# files (issue #709), so previously silent
-# `return StatusCode(500, ex.Message)` / `Results.Problem(ex.ToString())`
-# responses are now reported. Version 181 was reserved for this PR by
-# the maintainer.
+# v181: ERR001 now checks C# files (issue #709).
 CACHE_VERSION = 181
 # v186: new post-quantum migration rules CRY008 (RSA), CRY009 (ECDH/
 # ECDSA), CRY010 (DH/DSA) and CRY011 (AES-128) now report previously
@@ -430,7 +408,7 @@ CACHE_VERSION = 186
 # rand()/mt_rand()/time()/getmypid() — or fixed names — and written
 # with file_put_contents/fopen/fwrite are now reported and caches
 # need rescanning.
-CACHE_VERSION = 189
+CACHE_VERSION = 190
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -21654,6 +21632,35 @@ def rule_DOCK005(ctx):
         "entrypoint.")
 
 
+_DOCK007_CHMOD_RE = re.compile(
+    r"(?i)^\s*RUN\s+.*\bchmod\b[^#\n]*?\b0?(?:777|666)\b"
+)
+
+
+def rule_DOCK007(ctx):
+    """Dockerfile RUN chmod with world-writable mode (777/0777/666/0666)."""
+    if ctx.lang != "docker":
+        return []
+    out = []
+    why = ("`RUN chmod` with mode `777`/`0777`/`666`/`0666` makes files or "
+           "directories world-writable inside the image, allowing any "
+           "low-privilege process to overwrite code or config (CWE-732).")
+    fix = ("Use least-privilege modes such as `755` for executables/"
+           "directories or `644` for data files, and grant write access only "
+           "to the specific service user.")
+    for i, raw in enumerate(ctx.lines, 1):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        unquoted = re.sub(r'"[^"\\]*(?:\\.[^"\\]*)*"|\'[^\'\\]*(?:\\.[^\'\\]*)*\'', '""', raw)
+        if _DOCK007_CHMOD_RE.search(unquoted):
+            out.append(ctx.hit(
+                "DOCK007", "medium",
+                "world-writable permissions (chmod 777/666) in Dockerfile", i,
+                why, fix))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # IaC wave (giants study 2026-12-01): the Snyk IaC / Checkmarx KICS /
 # Sonar IaC lesson — misconfiguration scanning is pattern work a
@@ -22294,6 +22301,7 @@ RULES = [
     ("DOCK003", ("docker",), rule_DOCK003),
     ("DOCK004", ("docker",), rule_DOCK004),
     ("DOCK005", ("docker",), rule_DOCK005),
+    ("DOCK007", ("docker",), rule_DOCK007),
     ("TMO001", ("go", "js"), rule_TMO001),
     ("XSS007", ("rb",), rule_XSS007),
     ("XSS008", ("cs",), rule_XSS008),
@@ -22351,7 +22359,7 @@ RULE_CWE = {
     # baked-in secrets (CWE-798).
     "ASSERT001": "CWE-617", "CLEAR001": "CWE-319",
     "DOCK001": "CWE-250", "DOCK002": "CWE-829", "DOCK003": "CWE-798",
-    "DOCK004": "CWE-829", "DOCK005": "CWE-250",
+    "DOCK004": "CWE-829", "DOCK005": "CWE-250", "DOCK007": "CWE-732",
     # wave 3: Rails XSS (CWE-79), web-storage tokens (CWE-922),
     # postMessage origin (CWE-707), pprof exposure (CWE-489 family —
     # debug code in production), zip-slip extraction (CWE-22).
@@ -26010,4 +26018,3 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
-

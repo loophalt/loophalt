@@ -385,7 +385,7 @@ EXPECTED = {
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
                    "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005", "TLS002", "CLEAR001", "XPATH001", "MASS001", "LIB002", "DBG001", "CRY003", "LOG001", "CRY008", "CRY009", "CRY010", "CRY011"},
-    "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
+    "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005", "DOCK006", "DOCK007",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
     "svelte_vuln.svelte": {"EVAL001"},
@@ -11822,6 +11822,36 @@ class TestFixtures(unittest.TestCase):
             self.assertEqual(len({v["id"] for v in vulns}), 2)
 
 
+    def test_issue980_dock007(self):
+        """Issue #980: DOCK007 â€” Dockerfile RUN chmod with 777/0777/666/0666
+        (including -R) fires, while 755/644, quoted strings, and comments
+        stay silent."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def dock7(src):
+            with tempfile.TemporaryDirectory() as d:
+                p = os.path.join(d, "Dockerfile")
+                with open(p, "w") as fh:
+                    fh.write(src)
+                return [f for f in loophalt.scan_file(p)
+                        if f.rule_id == "DOCK007"]
+
+        self.assertEqual(len(dock7(
+            "FROM alpine:3.19\nRUN chmod -R 777 /app\nUSER app\n")), 1)
+        self.assertEqual(len(dock7(
+            "FROM alpine:3.19\nRUN chmod 0777 /app\n")), 1)
+        self.assertEqual(len(dock7(
+            "FROM alpine:3.19\nRUN chmod 666 /app/data.db\n")), 1)
+        self.assertEqual(len(dock7(
+            "FROM alpine:3.19\nRUN chmod 755 /app\n")), 0)
+        self.assertEqual(len(dock7(
+            "FROM alpine:3.19\nRUN chmod 644 /app/cfg.json\n")), 0)
+        self.assertEqual(len(dock7(
+            "FROM alpine:3.19\n# RUN chmod -R 777 /app\n")), 0)
+        self.assertEqual(len(dock7(
+            'FROM alpine:3.19\nRUN echo "chmod -R 777 /app"\n')), 0)
+
 class TestNosqlPhp(unittest.TestCase):
     """NOSQL001 on PHP: MongoDB library calls only, scalar casts silent."""
 
@@ -13727,7 +13757,7 @@ class TestCache(unittest.TestCase):
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 189,
+        self.assertEqual(loophalt.CACHE_VERSION, 190,
                          "CACHE_VERSION must be 189 after the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "

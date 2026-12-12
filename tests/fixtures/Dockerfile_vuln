@@ -3,6 +3,7 @@ FROM python:latest # DOCK002
 ENV API_KEY=<redacted> # DOCK003
 RUN curl -fsSL https://example.com/install.sh | sh # DOCK004
 RUN apt-get update && apt-get install -y sudo # DOCK005
+RUN chmod -R 777 /app # DOCK007
 CMD ["python", "app.py"]
 # SEC001 / SEC005 (issue #485): a credential baked into the image
 ENV API_KEY=sk9Qm2Lp8Zr4Tv6Wb1Yc3Nd7
