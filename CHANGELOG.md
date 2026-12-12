@@ -6,6 +6,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **TF007 (fixes #975)** — new rule: an `aws_lambda_function_url` with `authorization_type = "NONE"` now fires TF007 (high, CWE-306) — the function URL is reachable by anyone who knows it, with no authentication. `authorization_type = "AWS_IAM"`, commented lines, and the attribute named only in a string stay silent. Terraform fixtures extended and covered by selftest; `scan --rules` lists TF007 with `tf`; 135 rules total, `CACHE_VERSION` 208.
+
 - **REDOS001 ported to C# (fixes #912)** — `new Regex("(a+)+$")` and
   the static `Regex.IsMatch` / `Match` / `Matches` / `Replace` / `Split`
   calls with a literal nested-quantifier pattern now fire REDOS001

@@ -452,6 +452,12 @@ CACHE_VERSION = 205
 # Version 206 was assigned for this PR by the maintainer (205 was
 # taken by TF012 in #1024, merged ahead of this one).
 CACHE_VERSION = 206
+# v208: TF007 (new rule, issue #975) flags aws_lambda_function_url
+# resources with authorization_type = "NONE", so previously silent
+# unauthenticated Lambda function URLs are now reported and caches
+# need rescanning. (141 was taken by a merged PR and main has since
+# moved to 206, so 208 is provisional; maintainer may reassign.)
+CACHE_VERSION = 208
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -22169,6 +22175,40 @@ def rule_TF011(ctx):
     return out
 
 
+def rule_TF007(ctx):
+    """Lambda function URL with no authentication."""
+    out = []
+    in_url_block = False
+    depth = 0
+    for i, line in _iac_lines(ctx):
+        stripped = line.strip()
+        if stripped.startswith("//"):
+            continue
+        if not in_url_block:
+            if re.search(r'\bresource\s+"aws_lambda_function_url"\s+"[^"]+"\s*\{',
+                         line):
+                in_url_block = True
+                depth = line.count("{") - line.count("}")
+                if depth <= 0:
+                    in_url_block = False
+            continue
+        if re.search(r'^\s*authorization_type\s*=\s*"NONE"', line):
+            out.append(ctx.hit(
+                "TF007", "high",
+                "Lambda function URL requires no authentication", i,
+                "authorization_type = \"NONE\" publishes the Lambda "
+                "function URL to anyone who knows the URL — no IAM "
+                "signature or other authentication is required, "
+                "bypassing API Gateway auth entirely.",
+                "Set authorization_type = \"AWS_IAM\" so callers must "
+                "sign requests, or put the function behind an "
+                "authenticated API Gateway / authorizer."))
+        depth += line.count("{") - line.count("}")
+        if depth <= 0:
+            in_url_block = False
+    return out
+
+
 def _yaml_scalar_text(text, quote=None):
     """Strip an inline comment without treating quoted # text as a comment."""
     pos = 0
@@ -22738,6 +22778,7 @@ RULES = [
     ("TF002", ("tf",), rule_TF002),
     ("TF003", ("tf",), rule_TF003),
     ("TF004", ("tf",), rule_TF004),
+    ("TF007", ("tf",), rule_TF007),
     ("TF012", ("tf",), rule_TF012),
     ("TF011", ("tf",), rule_TF011),
     ("KUB001", ("yaml",), rule_KUB001),
@@ -22798,7 +22839,7 @@ RULE_CWE = {
     # wildcard IAM (CWE-284), privileged containers (CWE-250),
     # unpinned images (CWE-829).
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
-    "TF004": "CWE-284", "TF012": "CWE-200", "TF011": "CWE-284", "KUB001": "CWE-250", "KUB002": "CWE-250",
+    "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "KUB001": "CWE-250", "KUB002": "CWE-250",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",
@@ -25749,6 +25790,11 @@ def suggest_fix(finding, lines, lang=None):
         if new != raw:
             return raw, new, ("Terraform will recreate the instance "
                               "from an encrypted snapshot")
+    if rid == "TF007" and "authorization_type" in raw:
+        new = re.sub(r'(authorization_type\s*=\s*)"NONE"', r'\1"AWS_IAM"', raw)
+        if new != raw:
+            return raw, new, ("callers must now sign requests with "
+                              "SigV4 — update clients accordingly")
     if rid == "KUB001" and "privileged:" in raw:
         return raw, raw.replace("privileged: true", "privileged: false"), \
             "the workload must not need host devices or extra capabilities"
