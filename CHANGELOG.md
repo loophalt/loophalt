@@ -6,6 +6,9 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **DESER005: new rule for Rust unsafe deserialization (fixes #480)** — `bincode::deserialize` / `deserialize_from` / `serde::decode_from_slice`, `serde_yaml::from_str` / `from_slice` / `from_reader` and `ron::from_str` on user-controlled input now fire DESER005 (high, CWE-502), or on dynamic data of unknown origin (medium). Constant literals and empty input stay silent, as does `serde_json::from_str`. Rust fixtures extended and covered by selftest; `scan --rules` lists DESER005 with `rs`; `CACHE_VERSION` 174.
+
+
 - **LIB001 ported to JavaScript (fixes #970)** — ffi-napi
   `ffi.Library(path, {...})`, `koffi.load(path)` and
   `process.dlopen(module, path)` now fire LIB001 (high, CWE-829)

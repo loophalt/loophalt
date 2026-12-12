@@ -61,6 +61,11 @@ fn main() {
     q = "SELECT * FROM users";
     client.query(&q);
 
+    // Safe deserialization formats and constant payloads stay silent (DESER005).
+    let _j: Value = serde_json::from_str(&name).unwrap();
+    let _k: Vec<u8> = bincode::deserialize(b"\x01\x02").unwrap();
+    let _m: Vec<u8> = bincode::deserialize(&[]).unwrap();
+
     // -c on a non-shell program is argument handling, not a shell (CMD007).
     Command::new("git").arg("-c").arg("status").output().unwrap();
     Command::new("curl").arg("https://example.com").output().unwrap();

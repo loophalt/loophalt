@@ -60,6 +60,15 @@ fn main() {
     let _re = Regex::new("(a+)+$").unwrap(); // REDOS001 (nested quantifiers)
     let _phone = Regex::new(r"\A\d{3}-\d{4}\z").unwrap(); // safe: no repeated group
 
+    // Unsafe Rust deserialization of untrusted bytes (DESER005).
+    let _v: Vec<u8> = bincode::deserialize(data.as_bytes()).unwrap(); // DESER005 high (tainted stdin)
+    let _w: String = serde_yaml::from_str(&name).unwrap(); // DESER005 high (tainted argv)
+    let _t: String = bincode::deserialize::<String>(data.as_bytes()).unwrap(); // DESER005 high (turbofish)
+    let _d: (Vec<u8>, usize) = bincode::serde::decode_from_slice(data.as_bytes(), bincode::config::standard()).unwrap(); // DESER005 high
+    let _e: Vec<u8> = bincode::deserialize_from(&data.as_bytes()[..]).unwrap(); // DESER005 high
+    let contents = fs::read_to_string("config.ron").unwrap();
+    let _r: Config = ron::from_str(&contents).unwrap(); // DESER005 medium (dynamic, unknown origin)
+
     // World-writable permissions.
     let mut perms = fs::metadata("out.txt").unwrap().permissions();
     perms.set_mode(0o777); // PERM001

@@ -18,7 +18,7 @@ This project is tested with BrowserStack.
 **Loophalt** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
 crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#
-and Dockerfiles, plus Terraform and Kubernetes manifests**. 131 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
+and Dockerfiles, plus Terraform and Kubernetes manifests**. 132 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
 
@@ -415,7 +415,7 @@ Loophalt found 3 issue(s): 1 critical, 2 high, 0 medium
   (no shell). Never concatenate input into a command string.
 ```
 
-## Rules (131)
+## Rules (132)
 The catalogue is also available as JSON — the same fields
 `scan --explain` shows — so docs and tooling need not maintain the
 list by hand:
@@ -526,6 +526,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-deser002"></a>DESER002 | high | `jsonpickle.decode` (Python) / `v8.deserialize` (JS) on dynamic data |
 | <a name="rule-deser003"></a>DESER003 | high | `Marshal.load` / `YAML.load` / `Oj.load` on dynamic data (Ruby) — dynamic data of unknown origin is medium; `mode: :strict` / `:compat` and `Oj.strict_load` stay clean |
 | <a name="rule-deser004"></a>DESER004 | high | Unsafe .NET deserializer on user-controlled input (C#): `BinaryFormatter` / `LosFormatter` / `SoapFormatter` `.Deserialize`, `NetDataContractSerializer` `.ReadObject` — dynamic data of unknown origin is medium |
+| <a name="rule-deser005"></a>DESER005 | high | `bincode::deserialize` / `deserialize_from` / `serde::decode_from_slice`, `serde_yaml::from_str` / `from_slice` / `from_reader` and `ron::from_str` on user-controlled input (Rust) — dynamic data of unknown origin is medium; constant literals, empty input and `serde_json::from_str` stay clean |
 | <a name="rule-xss006"></a>XSS006 | high | Python `mark_safe()` / `Markup()` on dynamic values, Jinja `safe` filter on dynamic expressions, `autoescape=False` |
 | <a name="rule-mass001"></a>MASS001 | high | Rails mass assignment — `.new` / `.create` / `.update` / `.assign_attributes` / `.update_attributes` with raw `params` (Strong Parameters `.permit(...)` stays silent); Python `Model(**request.form)` / `.objects.create(**request.POST)` / `.update(request.json)` with raw request data (explicit fields and validated forms stay silent); Go gin `ShouldBindJSON` / `Bind` / `ShouldBind` and `json.Decode` / `json.Unmarshal` of the request body straight into a struct (binding into a dedicated DTO/request struct stays silent); Rust axum `Json<Model>` / actix `web::Json<Model>` and `serde_json::from_str` of the body into a model that is then persisted (a `CreateUserRequest` DTO, `#[serde(deny_unknown_fields)]`, and read-only bindings stay silent) |
 | <a name="rule-perm001"></a>PERM001 | medium | World-writable file permissions — `chmod` with 0777/0666 (ordinary 0644/0755 stay silent); C# `FileSystemAccessRule` granting Everyone/BUILTIN\Users FullControl/Modify/Write (named account, Read-only and Deny stay silent) |

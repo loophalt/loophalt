@@ -458,7 +458,7 @@ PINNED_MATRIX = {
     ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DBG001", "rs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"), ("DESER001", "cs"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
     ("DISP001", "cs"), ("DISP001", "go"), ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
-    ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("DOS001", "py"), ("DOS001", "cs"), ("DOS001", "js"), ("PLG001", "go"), ("LIB002", "rs"),
+    ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("DOS001", "py"), ("DOS001", "cs"), ("DOS001", "js"), ("PLG001", "go"), ("LIB002", "rs"), ("DESER005", "rs"),
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("ERR001", "cs"),
     ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
@@ -1615,7 +1615,7 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 131, "SARIF should list all 131 rules")
+        self.assertEqual(len(rules), 132, "SARIF should list all 132 rules")
         self.assertEqual(len({r["id"] for r in rules}), 131,
                          "SARIF rule IDs must be unique")
         for rule in rules:
@@ -1925,7 +1925,7 @@ class TestFixtures(unittest.TestCase):
         validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 131 rules with full        descriptions and help links (issue #7), and the empty document
+        """A clean scan (0 results) still lists all 132 rules with full        descriptions and help links (issue #7), and the empty document
         validates — zero results is a valid SARIF document, not a
         defect (Sourcery follow-up to PRs #65/#67)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
@@ -1933,7 +1933,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 131)
+        self.assertEqual(len(rules), 132)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -2342,7 +2342,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("131 rules total", proc.stdout)
+        self.assertIn("132 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2683,8 +2683,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 131,
-                         "--rules should list 131 rule IDs")
+        self.assertEqual(len(ids), 132,
+                         "--rules should list 132 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -3922,7 +3922,7 @@ class TestFixtures(unittest.TestCase):
         # the first new registration, and never on rs_clean.rs.
         _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
         hits = [f for f in findings if f["rule_id"] == "CSRF001"]
-        self.assertEqual([f["line"] for f in hits], [296],
+        self.assertEqual([f["line"] for f in hits], [305],
                          "CSRF001 must fire exactly once on rs_vuln.rs")
         _code, findings = scan(os.path.join(FIX, "rs_clean.rs"))
         self.assertEqual([f for f in findings if f["rule_id"] == "CSRF001"],
@@ -8568,6 +8568,76 @@ class TestFixtures(unittest.TestCase):
                                 "Ruby DESER003 checks should catch each risky form")
         self.assertEqual({f["severity"] for f in findings
                           if f["rule_id"] == "DESER003"},
+                         {"high", "medium"})
+
+    def test_rust_deser005_unsafe_deserialization(self):
+        """DESER005 (issue #480): bincode / serde_yaml / ron sinks fire
+        on tainted input (high) or dynamic data of unknown origin
+        (medium); serde_json, constant literals, empty input,
+        commented-out calls and sink-shaped string literals stay
+        silent."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "use std::fs;\n"                                            # 1
+            "fn main() {\n"                                             # 2
+            "    let name = std::env::args().nth(2).unwrap();\n"        # 3 tainted
+            "    let data = std::io::read_to_string(std::io::stdin()).unwrap();\n"  # 4 tainted
+            "    let contents = fs::read_to_string(\"config.ron\").unwrap();\n"  # 5 dynamic
+            "    let v: Vec<u8> = bincode::deserialize(data.as_bytes()).unwrap();\n"  # 6 DESER005 high
+            "    let w: String = serde_yaml::from_slice(data.as_bytes()).unwrap();\n"  # 7 DESER005 high
+            "    let x: Config = ron::from_str(&name).unwrap();\n"      # 8 DESER005 high
+            "    let y: String = bincode::deserialize::<String>(data.as_bytes()).unwrap();\n"  # 9 DESER005 high (turbofish)
+            "    let z = bincode::serde::decode_from_slice(data.as_bytes(), bincode::config::standard()).unwrap();\n"  # 10 DESER005 high
+            "    let a: Vec<u8> = bincode::deserialize_from(&data.as_bytes()[..]).unwrap();\n"  # 11 DESER005 high
+            "    let b: Config = ron::from_str(&contents).unwrap();\n"  # 12 DESER005 medium
+            "    let c: Config = serde_yaml::from_reader(fs::File::open(\"config.yaml\").unwrap()).unwrap();\n"  # 13 DESER005 medium
+            "    let d: Value = serde_json::from_str(&name).unwrap();\n"  # 14 silent (safe format)
+            "    let e: Vec<u8> = bincode::deserialize(b\"\\x01\\x02\").unwrap();\n"  # 15 silent (literal)
+            "    let f: Config = serde_yaml::from_str(\"a: 1\").unwrap();\n"  # 16 silent (literal)
+            "    let g: Vec<u8> = bincode::deserialize(&[]).unwrap();\n"  # 17 silent (empty)
+            "    // let h: Vec<u8> = bincode::deserialize(data.as_bytes()).unwrap();\n"  # 18 silent (comment)
+            "    let s = \"bincode::deserialize(data.as_bytes())\";\n"  # 19 silent (string literal)
+            "}\n"                                                        # 20
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".rs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophalt.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            for ln in (6, 7, 8, 9, 10, 11):
+                self.assertEqual(by_key[("DESER005", ln)].severity, "high",
+                                 f"line {ln} should fire DESER005 high")
+            for ln in (6, 7, 9, 10, 11):
+                self.assertIn("data", by_key[("DESER005", ln)].taint,
+                              f"line {ln} should name the tainted variable")
+            self.assertIn("name", by_key[("DESER005", 8)].taint)
+            self.assertEqual(by_key[("DESER005", 12)].severity, "medium")
+            self.assertEqual(by_key[("DESER005", 13)].severity, "medium")
+            for ln in (14, 15, 16, 17, 18, 19):
+                self.assertNotIn(ln, {f.line for f in findings},
+                                 f"line {ln}: safe Rust counterpart flagged")
+        finally:
+            os.unlink(path)
+
+    def test_rust_deser005_each_vulnerable_call(self):
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        deser_lines = {f["line"] for f in findings
+                       if f["rule_id"] == "DESER005"}
+        with open(os.path.join(FIX, "rs_vuln.rs"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// DESER005" in line
+        }
+        self.assertTrue(expected_lines.issubset(deser_lines),
+                        f"DESER005 missing from fixture lines {sorted(expected_lines - deser_lines)}")
+        self.assertGreaterEqual(len(deser_lines), 6,
+                                "Rust DESER005 checks should catch each risky form")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "DESER005"},
                          {"high", "medium"})
 
     def test_mass001_rails_mass_assignment(self):
@@ -13626,12 +13696,12 @@ class TestCache(unittest.TestCase):
         ported to C# (issue #779), and to 167 when LIB001 was
         ported to JavaScript (issue #970; version assigned by
         the maintainer for this PR), and to 181 when ERR001 was
-        ported to C# (issue #709); the version-3
+        ported to C# (issue #709), and to 174 when LOG001 was ported to Rust (issue #838), and to 174 when DESER005 was added for Rust (issue #480); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 186,
-                         "CACHE_VERSION must be 186 after the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 174,
+                         "CACHE_VERSION must be 174 after the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "
