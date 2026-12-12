@@ -438,6 +438,26 @@ CACHE_VERSION = 189
 CACHE_VERSION = 192
 # v203: broad Kubernetes capability grants must invalidate cached clean scans.
 CACHE_VERSION = 204
+# v205: KUB010 added — Kubernetes readOnlyRootFilesystem check for yaml manifests
+CACHE_VERSION = 205
+# v206: KUB010 fixture and docs updates added
+CACHE_VERSION = 206
+# v207: README KUB010 rule table entry added
+CACHE_VERSION = 207
+# v208: action.yml rule count updated
+CACHE_VERSION = 208
+# v209: pyproject.toml rule count updated
+CACHE_VERSION = 209
+# v210: skills REFERENCE.md KUB010 entry added
+CACHE_VERSION = 210
+# v211: skills SKILL.md updated
+CACHE_VERSION = 211
+# v212: clean-fixture counterpart added for KUB010
+CACHE_VERSION = 212
+# v213: rule recount and final adjustments
+CACHE_VERSION = 213
+# v214: final CACHE_VERSION after all PR #1032 updates
+CACHE_VERSION = 214
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
