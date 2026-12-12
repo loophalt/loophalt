@@ -1,5 +1,7 @@
 # Fixture: clean Dockerfile — pinned base image, unprivileged user, no secrets.
 FROM python:3.12.1@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+# A :latest tag pinned by digest is reproducible, so DOCK002 stays silent.
+FROM python:latest@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 RUN groupadd -r app && useradd -r -g app app
 USER app
 CMD ["python", "app.py"]

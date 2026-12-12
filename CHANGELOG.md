@@ -4,6 +4,14 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ## Unreleased
 
+### Fixed
+
+- **DOCK002 no longer flags a digest-pinned `:latest` base image** —
+  `FROM image:latest@sha256:…` was reported as unpinned even though
+  the digest pins the exact image pulled, so the `:latest` tag cannot
+  move the build. A bare `:latest`, a `:latest` with an `AS` alias and
+  an untagged `FROM` still fire; `CACHE_VERSION` 164.
+
 ### Added
 
 - **DBG001 ported to Rust (fixes #930)** — the std `dbg!(...)`
