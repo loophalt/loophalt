@@ -1,4 +1,4 @@
-# Vulnerable Terraform fixture — TF001..TF004 and TF012 must each fire.
+# Vulnerable Terraform fixture — TF001..TF004, TF009, TF011 and TF012 must each fire.
 resource "aws_s3_bucket" "uploads" {
   bucket = "my-uploads"
   acl    = "public-read"
@@ -22,6 +22,12 @@ resource "aws_instance" "web" {
   ami                         = "ami-12345678"
   instance_type               = "t3.micro"
   associate_public_ip_address = true
+}
+
+resource "aws_launch_template" "app" {
+  metadata_options {
+    http_tokens = "optional"
+  }
 }
 
 resource "aws_iam_policy" "admin" {

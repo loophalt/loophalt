@@ -452,6 +452,13 @@ CACHE_VERSION = 205
 # Version 206 was assigned for this PR by the maintainer (205 was
 # taken by TF012 in #1024, merged ahead of this one).
 CACHE_VERSION = 206
+# v213: new Terraform check TF009 flags metadata_options with
+# http_tokens = "optional" (IMDSv1), so previously silent launch
+# templates and instances are now reported and caches need rescanning.
+# Version 213 was assigned for this PR by the maintainer (207-212 are
+# reserved for in-flight PRs; 205 was taken by TF012 and 206 by
+# TF011 on main).
+CACHE_VERSION = 213
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -22037,6 +22044,27 @@ def _iac_lines(ctx, include_comments=False):
             yield i, line
 
 
+_TF_STRING = re.compile(r'"(?:\\.|[^"\\])*"')
+
+
+def _tf_code(line):
+    """Drop a trailing # comment, respecting double-quoted strings."""
+    quote = escaped = False
+    for pos, char in enumerate(line):
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                quote = False
+        elif char == '"':
+            quote = True
+        elif char == "#":
+            return line[:pos]
+    return line
+
+
 def rule_TF001(ctx):
     """S3 bucket with a public ACL."""
     out = []
@@ -22118,6 +22146,33 @@ def rule_TF004(ctx):
                 "List the specific actions the workload calls "
                 "(e.g. \"s3:GetObject\") and scope Resource to the "
                 "exact ARNs."))
+    return out
+
+
+def rule_TF009(ctx):
+    """Launch template / instance metadata options allow IMDSv1."""
+    out = []
+    pat = re.compile(r'\bhttp_tokens\s*=\s*"optional"')
+    for i, line in _iac_lines(ctx):
+        code = _tf_code(line)
+        match = pat.search(code)
+        if not match:
+            continue
+        # a quoted occurrence (description = "... http_tokens = ...")
+        # is documentation, not configuration
+        if any(start <= match.start() < end
+               for start, end in (s.span()
+                                  for s in _TF_STRING.finditer(code))):
+            continue
+        out.append(ctx.hit(
+            "TF009", "high",
+            "IMDSv1 allowed (http_tokens = \"optional\")", i,
+            "http_tokens = \"optional\" leaves IMDSv1 enabled: any SSRF "
+            "or compromised process on the instance can read IAM "
+            "credentials from 169.254.169.254 with a plain GET — the "
+            "Capital One breach shape.",
+            "Set http_tokens = \"required\" to enforce IMDSv2, the "
+            "token-based metadata access AWS recommends."))
     return out
 
 
@@ -22738,6 +22793,7 @@ RULES = [
     ("TF002", ("tf",), rule_TF002),
     ("TF003", ("tf",), rule_TF003),
     ("TF004", ("tf",), rule_TF004),
+    ("TF009", ("tf",), rule_TF009),
     ("TF012", ("tf",), rule_TF012),
     ("TF011", ("tf",), rule_TF011),
     ("KUB001", ("yaml",), rule_KUB001),
@@ -22798,7 +22854,7 @@ RULE_CWE = {
     # wildcard IAM (CWE-284), privileged containers (CWE-250),
     # unpinned images (CWE-829).
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
-    "TF004": "CWE-284", "TF012": "CWE-200", "TF011": "CWE-284", "KUB001": "CWE-250", "KUB002": "CWE-250",
+    "TF004": "CWE-284", "TF009": "CWE-918", "TF012": "CWE-200", "TF011": "CWE-284", "KUB001": "CWE-250", "KUB002": "CWE-250",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",
