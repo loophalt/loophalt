@@ -461,6 +461,13 @@ CACHE_VERSION = 207
 # query string of http.Get / http.NewRequest / client calls are now
 # reported and caches need rescanning.
 CACHE_VERSION = 208
+# v209: PATH003 now checks Rust files (issue #968), so previously
+# silent predictable temp paths under env::temp_dir() (built
+# from process::id()/rand/time or a fixed name) written with
+# fs::write/File::create/OpenOptions without create_new(true)
+# are now reported and caches need rescanning. Version 209 was
+# assigned by the maintainer for this PR (queue re-sequence).
+CACHE_VERSION = 209
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -7457,6 +7464,169 @@ def _path003_php(ctx):
     return out
 
 
+# PATH003 — Rust (issue #968): a temp-dir path (env::temp_dir() or a
+# /tmp/ literal) built from process::id()/rand/time or a fixed name
+# is guessable, so a local attacker can pre-create a symlink at that
+# path and redirect the write. tempfile::NamedTempFile/tempdir()
+# create the file atomically and stay silent, as does
+# OpenOptions::new().create_new(true), names built from an unknown
+# (e.g. crypto-random) suffix, and commented-out code.
+_PATH003_RS_PREDICTABLE = re.compile(
+    r"\bprocess::id\s*\(|\bthread_rng\s*\(|\brand::|"
+    r"\bSystemTime::now\s*\(|\bInstant::now\s*\(")
+_PATH003_RS_TMPDIR = re.compile(
+    r"\btemp_dir\s*\(|/tmp(?=/|['\"])")
+_PATH003_RS_SINK_PATS = (
+    re.compile(r"(?<![\w:])(?:std::)?(?:fs::write|File::create|"
+               r"fs::File::create)\b"),
+    re.compile(r"\bOpenOptions\b[^;]*\.open\b"),
+)
+_PATH003_RS_SAFE = re.compile(
+    r"\b(?:NamedTempFile|tempdir)\s*(?:::|\()|"
+    r"\.create_new\s*\(\s*true\s*\)")
+_PATH003_RS_AUGASSIGN = re.compile(
+    r"(?<!\w)([A-Za-z_]\w*)\s*\+=\s*(.+)")
+
+
+def _path003_rs_fixed(expr, fixed_vars=()):
+    """True when `expr` is a fixed temp name: only string literals,
+    temp_dir()/join()/format!() scaffolding and already-fixed
+    variables — no dynamic part an attacker could not guess. A
+    variable suffix of unknown origin is not fixed (it may be
+    crypto-random), so it stays silent."""
+    code = _strip_strings(expr)
+    idents = set(re.findall(r"[A-Za-z_]\w*", code))
+    scaffolding = {"std", "env", "temp_dir", "join", "format", "Path",
+                   "PathBuf", "new", "from", "to_string", "to_owned",
+                   "as_path", "clone"}
+    return idents <= scaffolding | set(fixed_vars)
+
+
+def _path003_rs_track(name, rhs, tmp_vars, pred_vars, fixed_vars):
+    """(Re)compute whether `name` holds a temp-dir path, a predictable
+    part and/or a fixed name, from an assignment RHS. Mirrors the JS
+    tracking: reassignment to a safe value clears the flags, and a
+    NamedTempFile/tempdir() result is never a predictable path.
+    """
+    if _PATH003_RS_SAFE.search(rhs):
+        tmp_vars.discard(name)
+        pred_vars.discard(name)
+        fixed_vars.discard(name)
+        return
+    code = _strip_strings(rhs)
+    tmp = bool(_PATH003_RS_TMPDIR.search(rhs))
+    pred = bool(_PATH003_RS_PREDICTABLE.search(code))
+    if not tmp:
+        tmp = any(re.search(r"\b" + re.escape(v) + r"\b", code)
+                  for v in tmp_vars)
+    if not pred:
+        pred = any(re.search(r"\b" + re.escape(v) + r"\b", code)
+                   for v in pred_vars)
+    fixed = tmp and not pred and _path003_rs_fixed(rhs, fixed_vars)
+    for flag, varset in ((tmp, tmp_vars), (pred, pred_vars),
+                         (fixed, fixed_vars)):
+        if flag:
+            varset.add(name)
+        else:
+            varset.discard(name)
+
+
+def _path003_rs(ctx):
+    """Predictable temp path written without atomic creation (Rust,
+    issue #968).
+
+    A path under env::temp_dir() (or a /tmp/ literal) built from
+    process::id(), rand, time or a fixed name is guessable: a local
+    attacker can pre-create a symlink at that path and redirect the
+    write. The build may sit in a variable (tracked forward in file
+    order, so a reassignment to a safe value clears it), arrive
+    across `+=` statements, or sit inline in the sink's first
+    argument. tempfile::NamedTempFile/tempdir() create the file
+    atomically, OpenOptions with create_new(true) fails if the file
+    exists, a name built from an unknown suffix may be
+    crypto-random, and commented-out code is stripped first — all
+    stay silent.
+    """
+    code_lines = [_code_line(line, "rs") for line in ctx.lines]
+    tmp_vars = set()
+    pred_vars = set()
+    fixed_vars = set()
+    out = []
+    for i, code in enumerate(code_lines, 1):
+        seen = set()
+        for pat in ASSIGN_PATTERNS["rs"]:
+            for m in pat.finditer(code):
+                if m.group(1) in seen or _in_string(code, m.start(), "rs"):
+                    continue
+                seen.add(m.group(1))
+                _path003_rs_track(m.group(1), m.group(2),
+                                  tmp_vars, pred_vars, fixed_vars)
+        m = _PATH003_RS_AUGASSIGN.search(code)
+        if m and not _in_string(code, m.start(), "rs"):
+            name, rhs = m.group(1), m.group(2)
+            if name in tmp_vars or _PATH003_RS_TMPDIR.search(rhs):
+                tmp_vars.add(name)
+            if name in pred_vars or _PATH003_RS_PREDICTABLE.search(
+                    _strip_strings(rhs)):
+                pred_vars.add(name)
+                fixed_vars.discard(name)
+            elif name in fixed_vars and not _path003_rs_fixed(
+                    rhs, fixed_vars):
+                fixed_vars.discard(name)
+        for pat in _PATH003_RS_SINK_PATS:
+            matches = list(re.finditer(pat.pattern + r"\s*\(", code))
+            real = [j for j, m in enumerate(matches)
+                    if not _in_string(code, m.start(), "rs")]
+            if not real:
+                continue
+            yields = list(_iter_call_args(code_lines, i, pat.pattern))
+            for j in real:
+                if j >= len(yields):
+                    continue
+                if _PATH003_RS_SAFE.search(code):
+                    continue
+                first = _first_arg(yields[j]).strip()
+                if not first:
+                    continue
+                sink = re.sub(r"\s*\($", "", matches[j].group(0))
+                sink = "OpenOptions::open" if "OpenOptions" in sink \
+                    else sink
+                marker = _PATH003_RS_PREDICTABLE.search(
+                    _strip_strings(first))
+                if _PATH003_RS_TMPDIR.search(first) and (
+                        marker or _path003_rs_fixed(first, fixed_vars)):
+                    taint = _taint_note(
+                        None,
+                        marker.group(0) if marker else "fixed temp name",
+                        sink + "()")
+                else:
+                    var = next(
+                        (v for v in sorted(
+                            tmp_vars & (pred_vars | fixed_vars))
+                         if re.search(r"\b" + re.escape(v) + r"\b",
+                                      _strip_strings(first))), None)
+                    if var is None:
+                        continue
+                    taint = _taint_note(var, "predictable temp path",
+                                        sink + "()")
+                out.append(ctx.hit(
+                    "PATH003", "high",
+                    "Predictable temporary file name "
+                    "(predictable temp path written without atomic "
+                    "creation)",
+                    i,
+                    "A temp path built from process::id(), rand, "
+                    "time or a fixed name is guessable, so a local "
+                    "attacker can pre-create a symlink at that path "
+                    "and redirect the write through it.",
+                    "Create the file atomically with "
+                    "tempfile::NamedTempFile::new(), or open it "
+                    "with OpenOptions::new().create_new(true) so an "
+                    "existing file fails the open.",
+                    taint=taint))
+    return out
+
+
 def rule_PATH003(ctx):
     """tempfile.mktemp() returns a predictable name (race/symlink attack).
 
@@ -7465,7 +7635,9 @@ def rule_PATH003(ctx):
     and written with fs. PHP (issue #966): a sys_get_temp_dir() (or
     /tmp/) path built from uniqid()/rand()/mt_rand()/time()/getmypid()
     — or a fixed name — and written with file_put_contents/fopen/
-    fwrite.
+    fwrite. Rust (issue #968): an env::temp_dir() (or /tmp/) path
+    built from process::id()/rand/time or a fixed name and written
+    without atomic creation.
     """
     if ctx.lang == "py":
         imported = _py_imports_module(ctx.lines, "tempfile") or any(
@@ -7494,6 +7666,8 @@ def rule_PATH003(ctx):
         return _path003_js(ctx)
     if ctx.lang == "php":
         return _path003_php(ctx)
+    if ctx.lang == "rs":
+        return _path003_rs(ctx)
     return []
 
 
@@ -22740,7 +22914,7 @@ RULES = [
     ("CMD008", ("rb",), rule_CMD008),
     ("PATH001", ("js", "py", "go", "php", "rb", "rs"), rule_PATH001),
     ("PATH002", ("js", "py", "go", "php", "rs", "cs"), rule_PATH002),
-    ("PATH003", ("py", "js", "php"), rule_PATH003),
+    ("PATH003", ("py", "js", "php", "rs"), rule_PATH003),
     ("RAND001", ("js",), rule_RAND001),
     ("RAND002", ("py",), rule_RAND002),
     ("RAND003", ("go",), rule_RAND003),

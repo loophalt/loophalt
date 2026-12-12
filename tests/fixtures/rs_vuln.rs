@@ -452,3 +452,25 @@ fn pqc_vuln() {
     let _dsa: dsa::SigningKey = todo!(); // CRY010
     let _cipher = "aes-128-gcm"; // CRY011
 }
+
+// --- Issue #968: PATH003 Rust port — predictable temp path ---
+fn path003_pid_temp_path(data: &[u8]) {
+    let p = std::env::temp_dir().join(format!("up-{}", std::process::id()));
+    std::fs::write(p, data).unwrap(); // PATH003
+}
+
+fn path003_fixed_temp_path(data: &[u8]) {
+    let p = std::env::temp_dir().join("upload.dat");
+    let _f = std::fs::File::create(p).unwrap(); // PATH003
+}
+
+fn path003_time_temp_path(data: &[u8]) {
+    let p = std::env::temp_dir().join(format!(
+        "report-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    ));
+    let _f = std::fs::OpenOptions::new().write(true).create(true).open(p).unwrap(); // PATH003
+}
