@@ -41,6 +41,13 @@ resource "aws_instance" "private" {
   description                 = "associate_public_ip_address = true"
 }
 
+resource "aws_launch_template" "app" {
+  metadata_options {
+    http_tokens = "required"
+  }
+}
+# http_tokens = "optional"
+
 resource "aws_iam_policy" "reader" {
   policy = <<JSON
 {
