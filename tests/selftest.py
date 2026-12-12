@@ -323,7 +323,7 @@ EXPECTED = {
                    "ERR001", "RAND001", "SSRF001",
                    "PROTO001", "NOSQL001", "REDIR001", "JWT002", "UPL001",
                    "REDOS001", "REDOS002", "LOG001", "LOG002", "ZIP001", "TLS002", "CRY001", "CRY005",
-                   "LDAP001", "CSRF001", "HDR001", "DESER001", "DBG001",
+                   "LDAP001", "CSRF002", "HDR001", "DESER001", "DBG001",
                    "CRY002", "CRY003", "SEC003", "SEC004", "XPATH001", "CRY006", "EVAL005",
                    "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "SEC007", "EVAL008", "TIMEOUT001", "DOS001", "TMO001", "LIB001", "CRY008", "CRY009", "CRY010", "CRY011"},
     "ts_vuln.ts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
@@ -457,7 +457,7 @@ PINNED_MATRIX = {
     ("CRY006", "go"), ("CRY006", "js"), ("CRY006", "php"), ("CRY006", "py"),
     ("CRY006", "rb"), ("CRY006", "rs"), ("CRY007", "cs"), ("CRY007", "go"), ("CRY007", "js"),
     ("CRY007", "php"), ("CRY007", "py"), ("CRY007", "rb"), ("CRY007", "rs"), ("CRY008", "js"), ("CRY008", "py"), ("CRY008", "go"), ("CRY008", "php"), ("CRY008", "cs"), ("CRY008", "rb"), ("CRY008", "rs"), ("CRY009", "js"), ("CRY009", "py"), ("CRY009", "go"), ("CRY009", "php"), ("CRY009", "cs"), ("CRY009", "rb"), ("CRY009", "rs"), ("CRY010", "js"), ("CRY010", "py"), ("CRY010", "go"), ("CRY010", "php"), ("CRY010", "cs"), ("CRY010", "rb"), ("CRY010", "rs"), ("CRY011", "js"), ("CRY011", "py"), ("CRY011", "go"), ("CRY011", "php"), ("CRY011", "cs"), ("CRY011", "rb"), ("CRY011", "rs"), ("CSRF001", "go"), ("CSRF001", "js"),
-    ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DBG001", "rs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"), ("DESER001", "cs"),
+    ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF002", "js"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DBG001", "rs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"), ("DESER001", "cs"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
     ("DISP001", "cs"), ("DISP001", "go"), ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
     ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("DOS001", "py"), ("DOS001", "cs"), ("DOS001", "js"), ("PLG001", "go"), ("LIB002", "rs"),
@@ -5180,6 +5180,67 @@ class TestFixtures(unittest.TestCase):
         self.assertEqual(self._scan_source(bare, ".rb"), [],
                          "bare :null_session with no HTML render must stay "
                          "silent")
+
+    def _csrf002_js(self, code):
+        return [f for f in self._scan_source(code, ".js")
+                if f["rule_id"] == "CSRF002"]
+
+    def test_js_csrf002_fixture_lines(self):
+        """Issue #1011: every CSRF002-marked line in js_vuln.js fires
+        CSRF002, and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "js_vuln.js"))
+        hit_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "CSRF002"}
+        with open(os.path.join(FIX, "js_vuln.js"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// CSRF002" in line and "CSRF002-safe" not in line
+        }
+        self.assertEqual(
+            hit_lines, expected_lines,
+            "js_vuln.js: CSRF002 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - hit_lines)}, "
+            f"extra {sorted(hit_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "CSRF002"}, {"medium"})
+
+    def test_js_csrf002_idioms(self):
+        """Issue #1011: csurf/csrf-csrf ignoreMethods naming a
+        state-changing method fires CSRF002 (multi-line arrays and
+        the csrf-csrf ignoredMethods spelling included); the safe
+        default list, commented-out code and string literals stay
+        silent."""
+        vuln = (
+            "const express = require('express');\n"
+            "const csurf = require('csurf');\n"
+            "const app = express();\n"
+            "app.use(csurf({ ignoreMethods: ['GET', 'POST', 'PUT', 'DELETE'] }));\n"
+            "app.use(csurf({\n"
+            "  ignoreMethods: ['GET', 'PATCH'],\n"
+            "}));\n"
+            "const protection = doubleCsrf({ ignoredMethods: [\"DELETE\"] });\n"
+        )
+        csrf = self._csrf002_js(vuln)
+        self.assertEqual(
+            {f["line"] for f in csrf}, {4, 6, 8},
+            "single-line, multi-line and ignoredMethods spellings must "
+            "each fire CSRF002 once, on the line naming the option")
+        self.assertEqual({f["severity"] for f in csrf}, {"medium"})
+        for code in (
+            "app.use(csurf({ ignoreMethods: ['GET', 'HEAD', 'OPTIONS'] }));\n",
+            "app.use(csurf({\n"
+            "  ignoreMethods: ['GET', 'HEAD', 'OPTIONS'],\n"
+            "}));\n",
+            "// app.use(csurf({ ignoreMethods: ['POST'] }));\n",
+            "/* app.use(csurf({ ignoreMethods: ['POST'] })); */\n",
+            "/*\napp.use(csurf({ ignoreMethods: ['POST'] }));\n*/\n",
+            "const example = \"csurf({ ignoreMethods: ['POST'] })\";\n",
+        ):
+            self.assertEqual(self._csrf002_js(code), [],
+                             f"CSRF002 must stay silent for:\n{code}")
 
     def test_dedupe_identical_findings(self):
         """Issue #55: a rule double-emitting the same finding on one
@@ -13725,12 +13786,14 @@ class TestCache(unittest.TestCase):
         CRY008-CRY011 rules landed, and to 189 when PATH003 was
         ported to PHP (issue #966), and to 192 when COOKIE001 was
         ported to Go (issue #77; version reserved by the maintainer
-        for this PR); the version-3
+        for this PR), and to 203 when broad Kubernetes capability
+        detection landed, and to 204 when CSRF002 was ported to
+        JavaScript (issue #1011); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 203,
-                         "CACHE_VERSION must be 203 after KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 204,
+                         "CACHE_VERSION must be 204 after the CSRF002 JavaScript port (issue #1011) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "

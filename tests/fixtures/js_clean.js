@@ -240,3 +240,12 @@ app.get('/load-allowed', (req, res) => {
 });
 // ffi.Library(req.query.path, {}); // LIB001-safe: commented out
 const libNote = "koffi.load(req.query.lib)"; // LIB001-safe: sink named in a string
+
+// --- Issue #1011: CSRF002 safe counterparts (must stay silent) ---
+app.use(csrf({ ignoreMethods: ['GET', 'HEAD', 'OPTIONS'] })); // CSRF002-safe: default safe list
+app.use(csrf({
+  ignoreMethods: ['GET', 'HEAD', 'OPTIONS'],
+})); // CSRF002-safe: multi-line safe list
+// app.use(csurf({ ignoreMethods: ['POST'] })); // CSRF002-safe: commented out
+/* app.use(csurf({ ignoreMethods: ['POST'] })); */
+const csrf002Example = "csurf({ ignoreMethods: ['POST'] })"; // CSRF002-safe: quoted example

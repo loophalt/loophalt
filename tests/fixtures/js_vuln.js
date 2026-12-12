@@ -352,3 +352,9 @@ const pqcRsa = generateKeyPairSync('rsa', { modulusLength: 2048 }); // CRY008
 const pqcEc = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }); // CRY009
 const pqcDh = createDiffieHellman(2048); // CRY010
 const pqcCipher = 'aes-128-gcm'; // CRY011
+
+// --- Issue #1011: CSRF002 — csurf configured to skip state-changing methods ---
+const csurf = require('csurf');
+app.use(csurf({ ignoreMethods: ['GET', 'POST', 'PUT', 'DELETE'] })); // CSRF002
+const { doubleCsrf } = require('csrf-csrf');
+const csrfProtection1011 = doubleCsrf({ ignoredMethods: ['GET', 'PATCH'] }); // CSRF002

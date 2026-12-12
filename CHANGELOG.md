@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **CSRF002 ported to JavaScript (fixes #1011)** — a
+  csurf/csrf-csrf options object whose `ignoreMethods` (or
+  `ignoredMethods`) list names POST, PUT, PATCH or DELETE now fires
+  CSRF002 (medium, CWE-352): the middleware is installed, so CSRF001
+  stays silent, but the token check is skipped for exactly the
+  state-changing methods it exists to protect. The default safe list
+  (`GET`/`HEAD`/`OPTIONS`) stays silent, as do commented-out and
+  string-literal occurrences. JS fixtures extended and covered by
+  selftest (457 of 470 supported pairs pinned); `scan --rules` lists
+  CSRF002 with `js,rb`; `CACHE_VERSION` 204.
+
 - **KUB006** — flag SYS_ADMIN, NET_ADMIN and ALL in Kubernetes capabilities.add, in flow and block lists. Narrow capabilities and dropping ALL stay silent. CWE-250; cache version 203.
 
 - **LIB001 ported to JavaScript (fixes #970)** — ffi-napi
