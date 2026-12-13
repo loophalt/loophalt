@@ -21,3 +21,15 @@ securityContext:
     type: RuntimeDefault
   capabilities:
     add: ["NET_BIND_SERVICE"]
+
+# KUB012-safe (issue #1048): procMount Default, plus the Unmasked
+# text only as a comment and inside a ConfigMap data: block.
+securityContext:
+  procMount: Default
+# securityContext:
+#   procMount: Unmasked
+kind: ConfigMap
+data:
+  example.yaml: |
+    securityContext:
+      procMount: Unmasked

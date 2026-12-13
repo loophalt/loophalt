@@ -6,6 +6,20 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **KUB012 (fixes #1048)** — new rule: `securityContext.procMount:
+  Unmasked` in a Kubernetes manifest now fires KUB012 (high,
+  CWE-693), since it removes the masking of sensitive `/proc`
+  paths and exposes the host kernel's `/proc` surface to the
+  container. Block and flow forms fire; `procMount: Default`
+  stays silent. Detection goes through `_yaml_block_values` (as
+  KUB007/KUB006 do), so the same text inside a ConfigMap `data:`
+  block, a comment or a quoted string stays silent;
+  `_yaml_block_values` now accepts dotted keys (ConfigMap data
+  keys such as `example.yaml:`) so a text block under such a key
+  is still excluded. Fixtures extended and covered by selftest
+  (463 of 476 supported pairs pinned); `scan --rules` lists
+  KUB012 with `yaml`; `CACHE_VERSION` 210.
+
 - **PATH003 ported to Rust (fixes #968)** — a temp-dir path (`env::temp_dir()` or a `/tmp/` literal) built from `process::id()`, rand, time or a fixed name and written via `fs::write`, `File::create` or `OpenOptions` without `create_new(true)` now fires PATH003 (high, CWE-377): the name is guessable, so a local attacker can pre-create a symlink at that path and redirect the write. The build may sit in a variable (tracked forward in file order, so a reassignment to a safe value clears it), arrive across `+=` statements, or sit inline in the sink call. `tempfile::NamedTempFile`/`tempdir()`, `OpenOptions` with `create_new(true)`, a name built from an unknown (e.g. crypto-random) suffix, a build with no write, and commented-out or quoted sink text stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists PATH003 with `py,js,php,rs`; `CACHE_VERSION` 209.
 
 - **CSRF002 ported to Python (fixes #971)** — a Django view decorated
