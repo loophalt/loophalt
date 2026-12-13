@@ -468,6 +468,10 @@ CACHE_VERSION = 208
 # are now reported and caches need rescanning. Version 209 was
 # assigned by the maintainer for this PR (queue re-sequence).
 CACHE_VERSION = 209
+# v210: new rule KUB012 flags Kubernetes procMount: Unmasked
+# (issue #1048), so previously silent unmasked /proc mounts are
+# now reported and caches need rescanning.
+CACHE_VERSION = 210
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -22497,7 +22501,7 @@ def _yaml_block_values(ctx):
                 yield flow[0], flow[1], " ".join(flow[2])
                 flow = None
             continue
-        match = re.match(r"\s*(?:-\s+)?(?P<key>[\w-]+):\s*(?P<value>.*)$", line)
+        match = re.match(r"\s*(?:-\s+)?(?P<key>[\w][\w.-]*):\s*(?P<value>.*)$", line)
         item = re.match(r"\s*-\s+(.+)$", line) if match is None else None
         # YAML permits a sequence at the same indentation as its key.
         while parents and (indent < parents[-1][0] or
@@ -22527,6 +22531,35 @@ def _yaml_block_values(ctx):
                 yield number, tuple(key for _, key in parents), value
         else:
             parents.clear()
+
+
+def rule_KUB012(ctx):
+    """Kubernetes procMount is Unmasked."""
+    out = []
+    for number, path, value in _yaml_block_values(ctx):
+        # Block form: securityContext: / procMount: Unmasked.
+        # Flow form: securityContext: {procMount: Unmasked}.
+        # Going through _yaml_block_values keeps procMount text
+        # inside a ConfigMap data: block, a comment or a quoted
+        # string silent. The enum is case-sensitive.
+        block = (path[-2:] == ("securityContext", "procMount")
+                 and value.strip("\"'") == "Unmasked")
+        flow = (path[-1:] == ("securityContext",)
+                and value.lstrip().startswith("{")
+                and re.search(r"\bprocMount\s*:\s*[\"']?Unmasked[\"']?\b",
+                              value) is not None)
+        if not (block or flow):
+            continue
+        out.append(ctx.hit(
+            "KUB012", "high",
+            "Kubernetes procMount is Unmasked", number,
+            "procMount: Unmasked removes the masking of sensitive "
+            "/proc paths (such as /proc/kcore and /proc/keys), "
+            "exposing the host kernel's /proc surface to a "
+            "compromised container.",
+            "Remove procMount or set it to Default so sensitive "
+            "/proc paths stay masked."))
+    return out
 
 
 def rule_KUB007(ctx):
@@ -23021,6 +23054,7 @@ RULES = [
     ("KUB004", ("yaml",), rule_KUB004),
     ("KUB007", ("yaml",), rule_KUB007),
     ("KUB006", ("yaml",), rule_KUB006),
+    ("KUB012", ("yaml",), rule_KUB012),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
     ("SES001", ("php", "py"), rule_SES001),
 
@@ -23075,6 +23109,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF012": "CWE-200", "TF011": "CWE-284", "KUB001": "CWE-250", "KUB002": "CWE-250",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
+    "KUB012": "CWE-693",
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",
     "SQLI004": "CWE-89", "SQLI005": "CWE-89", "SQLI006": "CWE-89", "SQLI007": "CWE-89",
