@@ -17,8 +17,8 @@ This project is tested with BrowserStack.
 
 **Loophalt** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
-crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#
-and Dockerfiles, plus Terraform and Kubernetes manifests**. 134 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
+crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#,
+Java and Dockerfiles, plus Terraform and Kubernetes manifests**. 136 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
 
@@ -334,8 +334,8 @@ repos:
       - id: loophalt
 ```
 
-The hook scans every staged JavaScript, TypeScript, Python, Go, PHP, Ruby, Rust and C#
-file and fails the commit when a file has critical or high findings
+The hook scans every staged JavaScript, TypeScript, Python, Go, PHP, Ruby, Rust, C#
+and Java file and fails the commit when a file has critical or high findings
 (the scanner's default exit behaviour). The hook is a `language: python`
 hook whose entry is the installed `loophalt` console script — the package
 is pip-installable (see `pyproject.toml`).
@@ -415,7 +415,7 @@ Loophalt found 3 issue(s): 1 critical, 2 high, 0 medium
   (no shell). Never concatenate input into a command string.
 ```
 
-## Rules (134)
+## Rules (136)
 The catalogue is also available as JSON — the same fields
 `scan --explain` shows — so docs and tooling need not maintain the
 list by hand:
@@ -443,6 +443,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-sqli005"></a>SQLI005 | high | SQL string building — Ruby (`where`/`find_by_sql` with `#{…}` interpolation) |
 | <a name="rule-sqli006"></a>SQLI006 | high | SQL string building — C# (`SqlCommand` / `CommandText` with `$"…{…}"` interpolation, `+` concat, `string.Format`) |
 | <a name="rule-sqli007"></a>SQLI007 | high | SQL string building — Rust (`format!`, `+` concat, tainted query to `.query()`/`.execute()`) |
+| <a name="rule-sqli008"></a>SQLI008 | high | SQL string building — Java (`Statement.execute*` / `prepareStatement` with `+` concat, `String.format`, or a tainted query with no `?` placeholder) |
 | <a name="rule-xss001"></a>XSS001 | high | Dynamic `innerHTML` / `outerHTML` assignment |
 | <a name="rule-xss002"></a>XSS002 | medium | Dynamic `document.write()` |
 | <a name="rule-xss003"></a>XSS003 | high | React `dangerouslySetInnerHTML` with dynamic value |
@@ -455,6 +456,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-cmd006"></a>CMD006 | critical | C# `Process.Start` / `ProcessStartInfo` with user-controlled input, especially `cmd.exe /c` / `powershell` (critical for a shell, high for a tainted argument) |
 | <a name="rule-cmd007"></a>CMD007 | critical | Rust `Command::new("sh").arg("-c", …)` with tainted input (critical) / tainted program or argument (high) |
 | <a name="rule-cmd008"></a>CMD008 | critical | Ruby `open("\|…")` / `Kernel.open("\|…")` pipe command execution or dynamic `open()` with tainted input |
+| <a name="rule-cmd009"></a>CMD009 | critical | Java `Runtime.exec` / `ProcessBuilder` with dynamic command (`"sh","-c"` / tainted args; critical for a shell, high for a tainted/dynamic command) |
 | <a name="rule-path001"></a>PATH001 | high | File operation on user-influenced path (JS/TS, Python `open()` / Flask `send_file` / `send_from_directory`, Go, PHP, Ruby `File.read`/`File.open`/`IO.read`/`send_file`, Rust `fs::read`/`File::open`) |
 | <a name="rule-path002"></a>PATH002 | medium | `..` traversal combined with user input |
 | <a name="rule-path003"></a>PATH003 | high | Predictable temp file name via `tempfile.mktemp()` (Python), a `/tmp/` path built from `Math.random()`/`Date.now()`/`process.pid` and written with `fs` (JS), or a `sys_get_temp_dir()` path built from `uniqid()`/`rand()`/`time()` and written with `file_put_contents`/`fopen` (PHP), or an `env::temp_dir()` path built from `process::id()`/rand/time or a fixed name and written without atomic creation (Rust) |
@@ -490,9 +492,9 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-dbg001"></a>DBG001 | medium | Debug mode enabled (`debug=True`, `DEBUG = True`, Go `net/http/pprof` / `expvar` debug endpoints, Rails `consider_all_requests_local = true`, Ruby `binding.pry` / `byebug` / `debugger`, ASP.NET Core `UseDeveloperExceptionPage()` without an `IsDevelopment()` gate, Rust `dbg!()` left in code) |
 | <a name="rule-err001"></a>ERR001 | medium | Stack traces / exception details sent to client |
 | <a name="rule-proto001"></a>PROTO001 | high | Prototype pollution via deep-merge of user input (JS/TS) |
-| <a name="rule-deser001"></a>DESER001 | high | Unsafe deserialization (`pickle`, `shelve`, `unserialize`, `yaml.load`) — PHP `unserialize()` on dynamic data of unknown origin is medium; C# `JsonConvert.DeserializeObject` / `PopulateObject` under `TypeNameHandling.All` / `Auto` / `Arrays` / `Objects` |
+| <a name="rule-deser001"></a>DESER001 | high | Unsafe deserialization (`pickle`, `shelve`, `unserialize`, `yaml.load`, Java `ObjectInputStream.readObject()`) — PHP `unserialize()` on dynamic data of unknown origin is medium; C# `JsonConvert.DeserializeObject` / `PopulateObject` under `TypeNameHandling.All` / `Auto` / `Arrays` / `Objects` |
 | <a name="rule-nosql001"></a>NOSQL001 | high | NoSQL injection — input flowing into MongoDB-style queries (JS/TS, Python, PHP, Go mongo-driver, C# MongoDB.Driver) |
-| <a name="rule-xxe001"></a>XXE001 | high | XML external entity — XML parsers without hardening |
+| <a name="rule-xxe001"></a>XXE001 | high | XML external entity — XML parsers without hardening (incl. Java `DocumentBuilderFactory` / `SAXParserFactory` without `disallow-doctype-decl` / secure processing) |
 | <a name="rule-redir001"></a>REDIR001 | medium | Open redirect — target taken from user input (JS/TS, Python, Go, PHP, Ruby `redirect_to`) |
 | <a name="rule-zip001"></a>ZIP001 | high | Zip Slip — archive extraction without path validation (Go: `archive/zip` / `archive/tar` member names; Ruby: rubyzip `entry.extract` / `zip.extract` with entry-name paths; C#: `ZipFile.ExtractToDirectory` / `ZipArchiveEntry.ExtractToFile` with entry-name paths) |
 | <a name="rule-csrf001"></a>CSRF001 | medium | State-changing routes / PHP POST handling, no CSRF protection (Express, Flask, Go net/http, Rust axum / actix-web; app-level heuristic, entrypoint files only except PHP) |
@@ -575,7 +577,9 @@ Loophalt performs lightweight intra-file taint analysis:
    `ctx.query` / `ctx.request.body` (Koa), `request.query` / `request.body`
    (Fastify), `request.args` / `request.form`, `$_GET` / `$_POST` /
    `$_REQUEST` / `$_COOKIE`, `r.URL.Query()`, `os.Args`, Ruby `params` / `cookies` / `request.body`, C# `Request.Query` / `Request.Form` /
-   `Request.Headers`, `HttpContext.Request`, `Console.ReadLine()` and `args[0]`, and friends mark a
+   `Request.Headers`, `HttpContext.Request`, `Console.ReadLine()` and `args[0]`, Java
+   `request.getParameter()` / `request.getHeader()`, Spring `@RequestParam` /
+   `@PathVariable` parameters, `Scanner.nextLine()` / `BufferedReader.readLine()`, and friends mark a
    variable tainted. Go also covers the frameworks real services use: gin
    (`c.Query()` / `c.Param()` / `c.PostForm()` / `c.GetHeader()`), chi
    (`chi.URLParam()`), gorilla/mux (`mux.Vars()`), plus `r.Header.Get()`,
@@ -583,7 +587,7 @@ Loophalt performs lightweight intra-file taint analysis:
 2. **Direct sources** — `query($_GET['id'])` (no intermediate variable) is
    caught too.
 3. **Formatted strings** — variables holding interpolated SQL/HTML
-   (f-strings, template literals, `fmt.Sprintf`, `"…$x"`, C# `$"…{…}"` / `string.Format`) are tracked so
+   (f-strings, template literals, `fmt.Sprintf`, `"…$x"`, C# `$"…{…}"` / `string.Format`, Java `"…" + x` / `String.format(...)`) are tracked so
    `q = f"…{x}"; cursor.execute(q)` still flags.
 4. **Sinks** — SQL calls, `exec`/`system`, `eval`, file functions, HTTP
    clients. When tainted data reaches a sink, the finding shows the path:

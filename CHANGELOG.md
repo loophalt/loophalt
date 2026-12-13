@@ -6,6 +6,32 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **Java support (fixes #22)** — `.java` files are now scanned. New
+  rules **SQLI008** (high) and **CMD009** (critical for `sh -c`, high
+  otherwise) cover `Statement.execute*` / `prepareStatement` with
+  string-built queries and `Runtime.exec` / `ProcessBuilder` with
+  dynamic commands; **DESER001**, **XXE001**, **CRY001**, **CRY002**,
+  **CRY003**, **SEC001** and **SEC002** now cover Java too
+  (`ObjectInputStream.readObject()`, unhardened
+  `DocumentBuilderFactory` / `SAXParserFactory`,
+  `MessageDigest.getInstance("MD5"/"SHA-1")` for passwords,
+  `Cipher.getInstance("DES"/"DESede"/"RC4")`, hardcoded secrets).
+  Taint sources: `request.getParameter/getHeader/getCookies` (the
+  receiver may also be named `req`), Spring `@RequestParam` /
+  `@PathVariable` parameters, and `Scanner.nextLine()` /
+  `BufferedReader.readLine()` (a bare `.next()` is not a source);
+  string-built queries via `+` concat and `String.format(...)` are
+  tracked, with the taint chain preserved through the built variable.
+  Parameterized queries, literal commands, SHA-256 / AES-GCM and
+  hardened XML factories stay clean; `/bin/sh -c` counts as a shell
+  invocation and cipher names match case-insensitively. The new rule
+  numbers follow the per-language family as it now stands (SQLI005 /
+  CMD005 are Ruby, SQLI006 / CMD006 C#, SQLI007 / CMD007 Rust), so Java
+  takes SQLI008 / CMD009 — 136 rules in total. Java fixtures added and
+  covered by selftest; the pre-commit hook covers `.java` files;
+  `CACHE_VERSION` 238 (210-237 are reserved for the in-flight merge
+  queue ahead of this PR).
+
 - **PATH003 ported to Rust (fixes #968)** — a temp-dir path (`env::temp_dir()` or a `/tmp/` literal) built from `process::id()`, rand, time or a fixed name and written via `fs::write`, `File::create` or `OpenOptions` without `create_new(true)` now fires PATH003 (high, CWE-377): the name is guessable, so a local attacker can pre-create a symlink at that path and redirect the write. The build may sit in a variable (tracked forward in file order, so a reassignment to a safe value clears it), arrive across `+=` statements, or sit inline in the sink call. `tempfile::NamedTempFile`/`tempdir()`, `OpenOptions` with `create_new(true)`, a name built from an unknown (e.g. crypto-random) suffix, a build with no write, and commented-out or quoted sink text stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists PATH003 with `py,js,php,rs`; `CACHE_VERSION` 209.
 
 - **CSRF002 ported to Python (fixes #971)** — a Django view decorated

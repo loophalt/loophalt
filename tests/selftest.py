@@ -394,6 +394,8 @@ EXPECTED = {
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
     "svelte_vuln.svelte": {"EVAL001"},
+    "java_vuln.java": {"SEC001", "SEC002", "SQLI008", "CMD009", "DESER001",
+                      "XXE001", "CRY001", "CRY002", "CRY003"},
 }
 
 # Same rules must fire for the alternate extensions as for their .php counterpart.
@@ -408,7 +410,8 @@ CLEAN = ["py_concat_clean.py", "php_concat_clean.php",
          "ruby_redirect_clean.rb", "tf_clean.tf", "k8s_clean.yaml",
          "cs_clean.cs", "cs_razor_clean.cshtml",
          "rs_clean.rs", "Dockerfile_clean", "vue_clean.vue",
-         "svelte_clean.svelte", "py_django_csrf_clean.py"]
+         "svelte_clean.svelte", "py_django_csrf_clean.py",
+         "java_clean.java"]
 
 # Rule x language firing matrix (issue #99). The EXPECTED lists above
 # are subset assertions: they cannot notice when a rule stops firing for
@@ -530,6 +533,9 @@ PINNED_MATRIX = {
     ("XPATH001", "cs"),
     ("XPATH001", "rs"),
     ("XXE001", "cs"),
+    ("SEC001", "java"), ("SEC002", "java"), ("SQLI008", "java"),
+    ("CMD009", "java"), ("DESER001", "java"), ("XXE001", "java"),
+    ("CRY001", "java"), ("CRY002", "java"), ("CRY003", "java"),
 }
 
 EXEMPT_MATRIX = {
@@ -981,6 +987,38 @@ class TestFixtures(unittest.TestCase):
                     f"{name}: clean fixture produced findings: "
                     f"{[(f['rule_id'], f['line']) for f in findings]}")
                 self.assertEqual(code, 0, f"{name}: exit code should be 0")
+
+    def test_java_rule_lines(self):
+        """Java sinks fire the right rule at the right severity, on the
+        right line (issue #22): the String.format sink reports
+        SQLI008, and the sh -c sinks report CMD009 critical.
+        Fixture-level rule presence alone would let either regress."""
+        code, findings = scan(os.path.join(FIX, "java_vuln.java"))
+        self.assertEqual(code, 1)
+        with open(os.path.join(FIX, "java_vuln.java")) as fh:
+            lines = fh.read().splitlines()
+        fmt_line = next(i for i, l in enumerate(lines, 1)
+                        if "stmt.executeQuery(q2)" in l)
+        sh_lines = [i for i, l in enumerate(lines, 1)
+                    if "sh" in l and "-c" in l
+                    and ("Runtime.getRuntime().exec" in l
+                         or "ProcessBuilder" in l)]
+        self.assertTrue(sh_lines, "no sh -c sink lines in the fixture")
+        by_line = {}
+        for f in findings:
+            by_line.setdefault(f["line"], []).append(f)
+        fmt_hits = [f for f in by_line.get(fmt_line, [])
+                    if f["rule_id"] == "SQLI008"]
+        self.assertTrue(fmt_hits,
+                        f"String.format sink line {fmt_line} reports no SQLI008")
+        for ln in sh_lines:
+            crit = [f for f in by_line.get(ln, [])
+                    if f["rule_id"] == "CMD009"
+                    and f["severity"] == "critical"]
+            self.assertTrue(
+                crit,
+                f"sh -c sink line {ln} reports no critical CMD009: "
+                f"{by_line.get(ln, [])}")
 
     def test_ruby_jwt002_each_vulnerable_call(self):
         _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
@@ -1778,8 +1816,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 134, "SARIF should list all 134 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 134,
+        self.assertEqual(len(rules), 136, "SARIF should list all 136 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 136,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -2088,7 +2126,7 @@ class TestFixtures(unittest.TestCase):
         validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 134 rules with full        descriptions and help links (issue #7), and the empty document
+        """A clean scan (0 results) still lists all 136 rules with full        descriptions and help links (issue #7), and the empty document
         validates — zero results is a valid SARIF document, not a
         defect (Sourcery follow-up to PRs #65/#67)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
@@ -2096,7 +2134,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 134)
+        self.assertEqual(len(rules), 136)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -2505,7 +2543,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("134 rules total", proc.stdout)
+        self.assertIn("136 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2846,8 +2884,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 134,
-                         "--rules should list 134 rule IDs")
+        self.assertEqual(len(ids), 136,
+                         "--rules should list 136 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -13380,7 +13418,8 @@ class TestPrecommit(unittest.TestCase):
         self.assertEqual(hook["language"], "python")
         self.assertEqual(hook["entry"], "loophalt scan")
         for tag in ("javascript", "jsx", "ts", "tsx", "python", "go",
-                    "php", "rust", "csharp", "terraform", "yaml", "dockerfile"):
+                    "php", "rust", "csharp", "java", "terraform", "yaml",
+                    "dockerfile"):
             self.assertIn(tag, hook["types_or"],
                           f"types_or is missing {tag}")
 
@@ -13393,7 +13432,8 @@ class TestPrecommit(unittest.TestCase):
                        "language: python", "types_or:"):
             self.assertIn(needle, text)
         for tag in ("javascript", "jsx", "ts", "tsx", "python", "go",
-                    "php", "rust", "csharp", "terraform", "yaml", "dockerfile"):
+                    "php", "rust", "csharp", "java", "terraform", "yaml",
+                    "dockerfile"):
             self.assertIn(tag, text, f"types_or is missing {tag}")
 
     def test_hook_entry_is_executable(self):
@@ -13416,6 +13456,16 @@ class TestPrecommit(unittest.TestCase):
         proc = self._run_hook(os.path.join(FIX, "py_clean.py"))
         self.assertEqual(proc.returncode, 0,
                          "hook should pass on py_clean.py:\n" + proc.stdout)
+
+    def test_hook_fails_on_java_fixture(self):
+        proc = self._run_hook(os.path.join(FIX, "java_vuln.java"))
+        self.assertEqual(proc.returncode, 1,
+                         "hook should fail on java_vuln.java:\n" + proc.stdout)
+
+    def test_hook_passes_on_java_fixture(self):
+        proc = self._run_hook(os.path.join(FIX, "java_clean.java"))
+        self.assertEqual(proc.returncode, 0,
+                         "hook should pass on java_clean.java:\n" + proc.stdout)
 
     def test_hook_scans_each_staged_file(self):
         """Several staged files in one invocation: the hook scans them
@@ -13832,13 +13882,15 @@ class TestCache(unittest.TestCase):
         (issue #912), and to 205 when TF012 landed (issue #1016),
         and to 206 when TF011 landed (issue #1015), and to 207 when CSRF002 was ported to Python (issue #971),
         and to 208 when SEC007 was ported to Go (issue #717),
-        and to 209 when PATH003 was ported to Rust (issue #968);
-        the version-3
+        and to 209 when PATH003 was ported to Rust (issue #968),
+        and to 238 when Java support landed (issue #22; versions
+        210-237 are reserved for the in-flight merge queue ahead
+        of it); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 209,
-                         "CACHE_VERSION must be 209 after the PATH003 Rust port (issue #968) landed on top of the SEC007 Go port (issue #717) landed on top of the CSRF002 Python port (issue #971) landed on top of TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 238,
+                         "CACHE_VERSION must be 238 after Java support (issue #22) landed on top of the PATH003 Rust port (issue #968) landed on top of the SEC007 Go port (issue #717) landed on top of the CSRF002 Python port (issue #971) landed on top of TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "
@@ -14958,6 +15010,18 @@ class TestStdinScan(unittest.TestCase):
         self.assertEqual(
             [f["rule_id"] for f in findings], ["SQLI006"],
             "C# SQL injection must flag through stdin")
+        self.assertEqual(findings[0]["path"], "<stdin>")
+
+    def test_stdin_java_rule_via_stdin_lang(self):
+        # Java (issue #22) works through --stdin-lang like C# (#42).
+        code, findings = scan_stdin(
+            'String id = request.getParameter("id");\n'
+            'stmt.executeQuery("SELECT * FROM t WHERE id = '" + id + "'");\n',
+            "--stdin-lang", "java")
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            [f["rule_id"] for f in findings], ["SQLI008"],
+            "Java SQL injection must flag through stdin")
         self.assertEqual(findings[0]["path"], "<stdin>")
 
     def test_stdin_without_language_exits_2(self):
