@@ -528,3 +528,16 @@ def pqc_vuln_keys():
     dh_params = dh.generate_parameters(generator=2, key_size=2048)  # CRY010
     cipher_name = "aes-128-gcm"  # CRY011
     return rsa_key, ec_key, dh_params, cipher_name
+
+
+# --- Issue #308: GQL001 GraphQL query built from user input ---
+from gql import gql
+
+
+def graphql_user(request):
+    by_fstring = gql(f"{{ user(id: {request.args.get('id')}) {{ name }} }}")  # GQL001
+    name = request.args.get("name")
+    by_concat = gql("{ user(name: " + name + ") { name } }")  # GQL001
+    built_query = "{ user(name: %s) { name } }" % name
+    client.execute(gql(built_query))  # GQL001 (built variable)
+    return by_fstring
