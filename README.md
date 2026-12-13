@@ -18,7 +18,7 @@ This project is tested with BrowserStack.
 **Loophalt** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
 crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#
-and Dockerfiles, plus Terraform and Kubernetes manifests**. 134 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
+and Dockerfiles, plus Terraform and Kubernetes manifests**. 135 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
 
@@ -415,7 +415,7 @@ Loophalt found 3 issue(s): 1 critical, 2 high, 0 medium
   (no shell). Never concatenate input into a command string.
 ```
 
-## Rules (134)
+## Rules (135)
 The catalogue is also available as JSON — the same fields
 `scan --explain` shows — so docs and tooling need not maintain the
 list by hand:
@@ -507,6 +507,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-log002"></a>LOG002 | medium | Log injection — user input concatenated or interpolated into a log message (CWE-117; C# `ILogger` / Serilog included) |
 | <a name="rule-ldap001"></a>LDAP001 | high | LDAP injection via unescaped input (JS, Python, PHP, Ruby, C#, Rust) |
 | <a name="rule-xpath001"></a>XPATH001 | high | XPath injection — user input concatenated into an XPath expression (Python lxml, JS `document.evaluate`, PHP `DOMXPath::query`, Ruby Nokogiri `.xpath`/`.search`/`.at_xpath`/`.at`, C# `SelectSingleNode`/`XPathNavigator`, Rust sxd-xpath `evaluate_xpath`/`Factory::build`) |
+| <a name="rule-gql001"></a>GQL001 | high | GraphQL injection — query document built from user input (`gql` template interpolation / concatenation in JS, `gql(f"...")` / string-built queries in Python); literal queries with a separate variables dict/object stay silent |
 | <a name="rule-hdr001"></a>HDR001 | medium | Missing security headers (Express/Flask/Go net/http/PHP request handlers/ASP.NET Core minimal APIs/Rust axum and actix-web; app-level heuristic, entrypoint files only except PHP — PHP fires on any request-handling file, with no entrypoint gate) |
 | <a name="rule-hdr002"></a>HDR002 | medium | Security header set with a weak value — HSTS max-age below one year or missing, CSP with 'unsafe-inline'/'unsafe-eval', X-Frame-Options other than DENY/SAMEORIGIN (Express/Flask/Go net/http/PHP header()/Rails response.headers, app-level heuristic) |
 | <a name="rule-ssti001"></a>SSTI001 | high | Server-side template injection — input used AS the template (EJS/Pug/Jinja2/Go templates/Twig/Ruby ERB/Rust Tera/Handlebars/C# RazorLight/Scriban) |

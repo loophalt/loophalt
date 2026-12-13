@@ -404,3 +404,17 @@ def pqc_safe_keys():
     hybrid = "X25519+ML-KEM-768"  # hybrid key establishment
     cipher_name = "aes-256-gcm"  # CRY011-safe: 256-bit key
     return kem, sig, hybrid, cipher_name
+
+
+# --- Issue #308: GQL001-safe literal query + variables ---
+from gql import gql
+
+USER_QUERY = gql("query($id: ID!) { user(id: $id) { name } }")
+
+
+def graphql_user_safe(request):
+    result = client.execute(USER_QUERY, variable_values={"id": "42"})
+    literal = gql("{ viewer { name } }")  # GQL001-safe: literal query
+    # bad = gql(f"{{ user(id: {request.args.get('id')}) }}")  # comment
+    note = "gql(f'{ user(id: 1) }')"  # GQL001-safe: sink in a string
+    return result

@@ -240,3 +240,14 @@ app.get('/load-allowed', (req, res) => {
 });
 // ffi.Library(req.query.path, {}); // LIB001-safe: commented out
 const libNote = "koffi.load(req.query.lib)"; // LIB001-safe: sink named in a string
+
+// --- Issue #308: GQL001-safe literal query + variables ---
+const { gql } = require('@apollo/client');
+const USER_QUERY = gql`query($id: ID!) { user(id: $id) { name } }`;
+app.get('/gql-safe', (req, res) => {
+  const result = useQuery(USER_QUERY, { variables: { id: req.query.id } });
+  const viewer = useQuery(gql`{ viewer { name } }`); // GQL001-safe
+  // const badQuery = gql`{ user(id: ${req.query.id}) { name } }`;
+  const gqlNote = "gql`{ user(id: 1) { name } }`"; // GQL001-safe: string
+  res.send('ok');
+});
