@@ -14,4 +14,6 @@ fi
 # option (e.g. a file literally named `--rules`) from being parsed
 # as a scanner flag: without it the scanner would handle --rules and
 # exit before scanning any staged file.
-exec "$ROOT/loophalt" scan --no-color -- "$@"
+# The `loophalt` shell launcher retired with the package split (issue #30):
+# the loophalt/ package directory took its name. Call the shim directly.
+exec python3 "$ROOT/loophalt.py" scan --no-color -- "$@"
