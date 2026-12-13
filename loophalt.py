@@ -468,6 +468,9 @@ CACHE_VERSION = 208
 # are now reported and caches need rescanning. Version 209 was
 # assigned by the maintainer for this PR (queue re-sequence).
 CACHE_VERSION = 209
+# v210: new GQL001 rule (issue #308) — GraphQL queries built from
+# user input in JS/Python are now reported and caches need rescanning.
+CACHE_VERSION = 210
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -16543,6 +16546,239 @@ def rule_XPATH001(ctx):
     return out
 
 
+
+# ---------------------------------------------------------------------------
+# GQL — GraphQL query built from user input (issue #308)
+# ---------------------------------------------------------------------------
+
+# A file that talks GraphQL at all: gates the generic client sinks
+# (.query/.mutate/.execute), whose names belong to database clients
+# just as often. gql/graphql names are distinctive enough ungated.
+_GQL_JS_GATE = re.compile(
+    r"(?i)graphql|\bgql\b|apollo|urql|relay-runtime")
+_GQL_PY_GATE = re.compile(
+    r"(?m)^\s*(?:from|import)\s+(?:gql|graphql|ariadne|strawberry|"
+    r"graphene)\b|\bgql\s*\(")
+
+
+def _gql_dynamic(ctx, expr, lineno):
+    """(dynamic, taint_var, taint_src) for a GraphQL query expression.
+
+    A literal query — including one joined only from literals — is
+    always clean, and so is the parameterised form: the variables
+    dict is a separate argument and never reaches this check. What
+    fires is a query document built at runtime: tainted input,
+    concatenation/interpolation with a non-literal, %-formatting,
+    .format(), or a variable assigned such a built string.
+    """
+    e = expr.strip()
+    if not e:
+        return False, None, None
+    # A gql`...` document handed straight to a client sink: judge the
+    # template itself (interpolation inside it is the dynamic part).
+    m = re.match(r"gql\s*(`.*`)$", e, re.S)
+    if m:
+        e = m.group(1)
+    if "${" not in e and _fixed_string_expression(e, ctx.lang):
+        return False, None, None
+    taint_var, taint_src = ctx.flow(e, lineno)
+    dynamic = bool(
+        taint_var or taint_src
+        or "${" in e
+        or re.match(r"[fF](?:'''|\"\"\"|['\"])", e)
+        or re.search(r"""['"`]\s*%\s*(\(|\w)""", e)
+        or ".format(" in e
+        or re.search(r"""['"`]\s*\+\s*(?![\s'"`])""", e)
+        or re.search(r"""(?<![\w'"`+])\w[\w.\[\]()]*\s*\+\s*['"`]""", e)
+        or e in ctx.formatted_at(lineno))
+    return dynamic, taint_var, taint_src
+
+
+def _gql_object_query(args):
+    """Query expression inside an options object/dict, or None.
+
+    client.query({query: EXPR, variables: {...}}) — only the query /
+    mutation / source / document value is the document; the variables
+    value is the parameterised form and must stay silent.
+    """
+    a = args.strip()
+    if not a.startswith("{"):
+        return None
+    inner = a[1:-1] if a.endswith("}") else a[1:]
+    for part in _split_top_level_args(inner):
+        m = re.match(r"""\s*['"]?(?:query|mutation|source|document)"""
+                     r"""['"]?\s*:\s*(.+)$""", part, re.S)
+        if m:
+            return m.group(1)
+    return None
+
+
+def _gql_calls(ctx, func_pat):
+    """Yield (lineno, args) for every func_pat(...) call in the file.
+
+    Arguments are collected across physical lines until the parens
+    balance (a client.query({\\n query: ...,\\n}) call is one sink).
+    A match starting inside a string or comment on its line is not a
+    call and is skipped, same as call_args (issue #386).
+    """
+    text = "\n".join(ctx.lines)
+    line_starts = [0]
+    for i, ch in enumerate(text):
+        if ch == "\n":
+            line_starts.append(i + 1)
+    for m in re.finditer(func_pat + r"\s*\(", text):
+        lineno = text.count("\n", 0, m.start()) + 1
+        col = m.start() - line_starts[lineno - 1]
+        line = ctx.lines[lineno - 1]
+        if ctx.lang == "py":
+            comment_at = _py_comment_at(line)
+            if comment_at is not None and col >= comment_at:
+                continue
+        if _in_string(line, col, ctx.lang):
+            continue
+        depth, in_str, i = 1, None, m.end()
+        while i < len(text):
+            ch = text[i]
+            if in_str:
+                if ch == "\\":
+                    i += 2
+                    continue
+                if ch == in_str:
+                    in_str = None
+            elif ch in "\"'`":
+                in_str = ch
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        yield lineno, text[m.end():i]
+
+
+def rule_GQL001(ctx):
+    """GraphQL query built from user input (fixes #308)."""
+    out = []
+    seen = set()
+    pending = []
+
+    def check(expr, lineno, sink):
+        if expr is None or lineno in seen:
+            return
+        dynamic, taint_var, taint_src = _gql_dynamic(ctx, expr, lineno)
+        if not dynamic:
+            return
+        seen.add(lineno)
+        pending.append((lineno, sink, taint_var, taint_src))
+
+    if ctx.lang == "js":
+        text = "\n".join(ctx.lines)
+        # gql`...${x}...` tagged templates, including multi-line
+        # documents: any interpolation builds the document at runtime.
+        for m in re.finditer(r"(?<![\w$.])gql\s*`", text):
+            lineno = text.count("\n", 0, m.start()) + 1
+            line = ctx.lines[lineno - 1]
+            col = m.start() - (text.rfind("\n", 0, m.start()) + 1)
+            if _in_string(line, col, "js"):
+                continue
+            end = m.end()
+            while end < len(text):
+                if text[end] == "\\":
+                    end += 2
+                    continue
+                if text[end] == "`":
+                    break
+                end += 1
+            check(text[m.end() - 1:end + 1], lineno, "gql")
+        # gql("..." + x) call form.
+        for lineno, args in _gql_calls(ctx, r"(?<![\w$.])gql"):
+            check(_first_arg(args), lineno, "gql")
+        # graphql(schema, source, ...) / graphql({source: ...}).
+        for lineno, args in _gql_calls(ctx, r"(?<![\w$.])graphql"):
+            obj = _gql_object_query(args)
+            if obj is not None:
+                check(obj, lineno, "graphql")
+            else:
+                parts = _split_top_level_args(args)
+                if len(parts) >= 2:
+                    check(parts[1], lineno, "graphql")
+        # Apollo/urql hooks take the document directly.
+        for lineno, args in _gql_calls(
+                ctx, r"(?<![\w$.])use(?:Query|Mutation|Subscription)"):
+            obj = _gql_object_query(args)
+            check(obj if obj is not None else _first_arg(args),
+                  lineno, "useQuery")
+        if _GQL_JS_GATE.search(text):
+            # Receiver restricted too: db.query() in the same file
+            # is a database sink, not a GraphQL client.
+            for lineno, args in _gql_calls(
+                    ctx, r"\b(?:client|apolloClient|urqlClient|"
+                         r"gqlClient|graphqlClient|apollo|urql)"
+                         r"\s*\.\s*(?:query|mutate|execute|subscribe)"):
+                obj = _gql_object_query(args)
+                check(obj if obj is not None else _first_arg(args),
+                      lineno, "client.query")
+            # graphql-request: request(endpoint, query, variables).
+            if "graphql-request" in text:
+                for lineno, args in _gql_calls(
+                        ctx, r"(?<![\w$.])request"):
+                    parts = _split_top_level_args(args)
+                    if len(parts) >= 2:
+                        check(parts[1], lineno, "request")
+    elif ctx.lang == "py":
+        text = "\n".join(ctx.lines)
+        # gql(f"...{x}...") / gql("..." + x) / gql(built_var).
+        for lineno, args in _gql_calls(ctx, r"(?<![\w.])gql"):
+            check(_first_arg(args), lineno, "gql")
+        # graphql-core: graphql_sync(schema, source) /
+        # graphql(schema, source, variable_values=...).
+        for lineno, args in _gql_calls(
+                ctx, r"(?<![\w.])(?:graphql_sync|graphql)"):
+            parts = _split_top_level_args(args)
+            expr = None
+            for part in parts:
+                m = re.match(r"\s*source\s*=\s*(.+)$", part, re.S)
+                if m:
+                    expr = m.group(1)
+            if expr is None and len(parts) >= 2:
+                expr = parts[1]
+            check(expr, lineno, "graphql")
+        # gql-library client/session execute: the document is the
+        # first argument (or document=), variables stay separate.
+        if _GQL_PY_GATE.search(text):
+            # Receiver restricted: cursor.execute() in the same
+            # file is a database sink, not a GraphQL client.
+            for lineno, args in _gql_calls(
+                    ctx, r"\b(?:client|session|transport|gql_client|"
+                         r"graphql_client)\s*\.\s*execute"):
+                parts = _split_top_level_args(args)
+                expr = None
+                for part in parts:
+                    m = re.match(r"\s*(?:document|query)\s*=\s*(.+)$",
+                                 part, re.S)
+                    if m:
+                        expr = m.group(1)
+                if expr is None and parts:
+                    expr = parts[0]
+                check(expr, lineno, "client.execute")
+    for lineno, sink, taint_var, taint_src in pending:
+        out.append(ctx.hit(
+            "GQL001", "high",
+            "GraphQL query built from user input", lineno,
+            "Building a GraphQL query document out of request data "
+            "hands the attacker control of the document itself: "
+            "field selection becomes injection (exfiltrating fields "
+            "the caller was never meant to see) and a crafted query "
+            "string can DoS the resolver.",
+            "Send a literal query document and pass user input in "
+            "the separate variables dict/object (the parameterised "
+            "form); never interpolate or concatenate input into the "
+            "query string.",
+            taint=_taint_note(taint_var, taint_src, sink)))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # HDR — missing security headers (app-level heuristic)
 # ---------------------------------------------------------------------------
@@ -23022,6 +23258,7 @@ RULES = [
     ("KUB007", ("yaml",), rule_KUB007),
     ("KUB006", ("yaml",), rule_KUB006),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
+    ("GQL001", ("js", "py"), rule_GQL001),
     ("SES001", ("php", "py"), rule_SES001),
 
 ]
@@ -23136,6 +23373,8 @@ RULE_CWE = {
     "LOG002": "CWE-117",
     "LDAP001": "CWE-90",
     "XPATH001": "CWE-643",
+    # GraphQL query injection (CWE-943, data query logic).
+    "GQL001": "CWE-943",
     "HDR001": "CWE-693",
     "HDR002": "CWE-693",
     "COOKIE001": "CWE-614",
