@@ -23,11 +23,11 @@ itself (`loophalt scan --rules`); regenerate after any rule change.
 Exit codes: `0` clean at the `--fail-on` threshold, `1` findings at or
 above it, `2` usage/environment errors (missing path, bad git ref).
 
-## Rules (134)
+## Rules (136)
 | Rule | CWE | Languages |
 | --- | --- | --- |
-| SEC001 | CWE-798 | js,py,go,php,cs,rs,rb,tf,yaml,docker |
-| SEC002 | CWE-798 | js,py,go,php,cs,rs,rb,tf,yaml,docker |
+| SEC001 | CWE-798 | js,py,go,php,cs,rs,rb,java,tf,yaml,docker |
+| SEC002 | CWE-798 | js,py,go,php,cs,rs,rb,java,tf,yaml,docker |
 | SEC003 | CWE-321 | js,py,go,php,cs,rs,rb,tf,yaml,docker |
 | SEC004 | CWE-798 | js,py,go,php,cs,rs,rb,tf,yaml,docker |
 | SEC005 | CWE-798 | js,py,go,php,cs,rs,rb,tf,yaml,docker |
@@ -38,6 +38,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | SQLI005 | CWE-89 | rb |
 | SQLI006 | CWE-89 | cs |
 | SQLI007 | CWE-89 | rs |
+| SQLI008 | CWE-89 | java |
 | XSS001 | CWE-79 | js |
 | XSS002 | CWE-79 | js |
 | XSS003 | CWE-79 | js |
@@ -50,21 +51,22 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | CMD006 | CWE-78 | cs |
 | CMD007 | CWE-78 | rs |
 | CMD008 | CWE-78 | rb |
+| CMD009 | CWE-78 | java |
 | PATH001 | CWE-22 | js,py,go,php,rb,rs |
 | PATH002 | CWE-22 | js,py,go,php,rs,cs |
 | PATH003 | CWE-377 | py,js,php,rs |
 | RAND001 | CWE-338 | js |
 | RAND002 | CWE-338 | py |
 | RAND003 | CWE-338 | go |
-| CRY001 | CWE-916 | js,py,go,php,rb,cs,rs |
-| CRY002 | CWE-916 | js,py,go,php,rb,cs,rs |
+| CRY001 | CWE-916 | js,py,go,php,rb,cs,rs,java |
+| CRY002 | CWE-916 | js,py,go,php,rb,cs,rs,java |
 | CRY006 | CWE-916 | js,py,go,php,rb,cs,rs |
 | CRY007 | CWE-916 | js,py,cs,php,go,rb,rs |
 | CRY008 | CWE-327 | js,py,go,php,cs,rb,rs |
 | CRY009 | CWE-327 | js,py,go,php,cs,rb,rs |
 | CRY010 | CWE-327 | js,py,go,php,cs,rb,rs |
 | CRY011 | CWE-327 | js,py,go,php,cs,rb,rs |
-| CRY003 | CWE-327 | js,py,go,php,cs,rs |
+| CRY003 | CWE-327 | js,py,go,php,cs,rs,java |
 | CRY004 | CWE-329 | js,py,go,php,rb,cs,rs |
 | EVAL001 | CWE-95 | js,py,go,php |
 | EVAL002 | CWE-95 | js |
@@ -84,9 +86,9 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | DBG001 | CWE-489 | js,py,go,php,rb,cs,rs |
 | ERR001 | CWE-209 | js,py,go,php,rb,cs |
 | PROTO001 | CWE-1321 | js |
-| DESER001 | CWE-502 | js,py,php,cs |
+| DESER001 | CWE-502 | js,py,php,cs,java |
 | NOSQL001 | CWE-943 | js,py,php,go,cs,rs |
-| XXE001 | CWE-611 | py,php,cs |
+| XXE001 | CWE-611 | py,php,cs,java |
 | REDIR001 | CWE-601 | js,py,go,php,rb,cs |
 | ZIP001 | CWE-22 | js,py,php,go,rb,cs |
 | CSRF001 | CWE-352 | js,py,go,php,rs |

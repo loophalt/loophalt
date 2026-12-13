@@ -2,8 +2,8 @@
 """
 Loophalt — a lightweight static security scanner for catching loophalts in code.
 
-Scans JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C# and Dockerfiles,
-plus Terraform and Kubernetes manifests, for common security flaws:
+Scans JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#, Java and
+Dockerfiles, plus Terraform and Kubernetes manifests, for common security flaws:
 hardcoded secrets, SQL injection, XSS, command injection, path traversal,
 insecure randomness, weak crypto, eval(), SSRF, missing auth, CORS/JWT/TLS
 misconfigurations and debug leaks — with lightweight taint tracking from
@@ -33,8 +33,9 @@ Usage:
     git show HEAD:file.py | python3 loophalt.py scan - --stdin-filename file.py
 
     `-` is the only path in a stdin scan. `--stdin-lang` states the
-    language (cs, js, py, go, php, rb, tf, yaml, docker); `--stdin-filename`
-    guesses it from the extension instead and is also the path shown in
+    language (cs, docker, go, java, js, php, py, rb, tf, yaml);
+    `--stdin-filename` guesses it from the extension instead and is
+    also the path shown in
     reports. The full rule set, inline suppressions, config and exit-code
     contract behave exactly as for a file scan; the report path is
     `<stdin>` when no --stdin-filename is given. `--stdin-filename`
@@ -48,8 +49,9 @@ Exit code is 1 when any critical/high finding exists (CI-friendly), else 0.
 
 Taint tracking (v1): single-file, intra-procedural. Variables assigned from
 request/user-controlled sources (req.query, req.body, $_GET, request.args,
-r.URL.Query(), os.Args, input(), ...) are marked tainted; when a tainted
-variable reaches a sink (db query, exec, eval, file open, innerHTML, fetch)
+r.URL.Query(), os.Args, input(), request.getParameter(), ...) are marked
+tainted; when a tainted variable reaches a sink (db query, exec, eval,
+file open, innerHTML, fetch)
 the finding is reported with the data-flow noted. Two hops max (source ->
 variable -> sink); no inter-procedural or cross-file analysis yet.
 
@@ -468,6 +470,13 @@ CACHE_VERSION = 208
 # are now reported and caches need rescanning. Version 209 was
 # assigned by the maintainer for this PR (queue re-sequence).
 CACHE_VERSION = 209
+# v238: Java support (issue #22) — .java files are now scanned, with
+# new SQLI008 / CMD009 rules and DESER001 / XXE001 / CRY001-CRY003 /
+# SEC001 / SEC002 extended to Java, so previously silent Java sinks
+# are now reported and caches need rescanning. Versions 210-237 are
+# reserved for the in-flight merge queue ahead of this PR, so this
+# takes 238 (the maintainer may reassign the final slot).
+CACHE_VERSION = 238
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -721,6 +730,7 @@ LANG_BY_EXT = {
     ".cs": "cs",                          # C# (issue #42)
     ".cshtml": "cs", ".razor": "cs",      # Razor views scanned as C# (issue #848)
     ".rs": "rs",                        # Rust (issue #43)
+    ".java": "java",                    # Java (issue #22)
     ".tf": "tf",                          # Terraform (IaC wave, 2026-12-01)
     ".yaml": "yaml", ".yml": "yaml",    # Kubernetes manifests live here
 }
@@ -931,6 +941,19 @@ TAINT_SOURCES = {
         r"(?<![A-Za-z0-9_:])(Query|Json|Form|Path)\s*\(",
         r"(?<![A-Za-z0-9_:])web::(?:Query|Json|Form|Path)\b",
     ],
+    # Java (issue #22): servlet request + console/stdin readers.
+    # Spring @RequestParam/@PathVariable parameters are handled
+    # separately in find_tainted_vars (they are declarations, not
+    # assignments). The request receiver is usually `request`,
+    # sometimes `req`. Only Scanner.nextLine() is a source: a bare
+    # .next() would also match Iterator/ResultSet reads, which are
+    # not user input.
+    "java": [
+        r"(?<![A-Za-z0-9_])(?:request|req)\.(getParameter|getParameterValues|getHeader|getCookies)\s*\(",
+        r"\.nextLine\s*\(",               # Scanner.nextLine()
+        r"\.readLine\s*\(",            # BufferedReader.readLine()
+        r"new\s+Scanner\s*\(",
+    ],
 }
 
 # (variable-name pattern, assignment regex) per language. Group 1 = var name.
@@ -962,6 +985,12 @@ ASSIGN_PATTERNS = {
     # prefix is skipped by the search, which lands on `id = ...`.
     # Same shape as Java (issue #22) and Python.
     "cs": [
+        re.compile(r"(?<!\w)([A-Za-z_]\w*)\s*=\s*(.+)"),
+    ],
+    # Java: `String id = request.getParameter("id");` — the type
+    # prefix is skipped by the search, which lands on `id = ...`.
+    # Same shape as C# and Python.
+    "java": [
         re.compile(r"(?<!\w)([A-Za-z_]\w*)\s*=\s*(.+)"),
     ],
     "rs": [
@@ -1839,9 +1868,9 @@ def _code_line(line, lang):
     """
     if lang in ("go", "rs"):
         return _strip_line_comment(line, ("//",), lang)
-    if lang == "cs":
-        # C# uses // line comments like Go; a sink or source named only
-        # in a comment must stay silent (issue #42).
+    if lang in ("cs", "java"):
+        # C# and Java use // line comments like Go; a sink or source
+        # named only in a comment must stay silent (issues #42, #22).
         return _strip_line_comment(line, ("//",), lang)
     if lang == "rb":
         return _rb_code_line(line)
@@ -1884,7 +1913,7 @@ def _compute_string_spans(line, lang):
     comment_start = None
     i = 0
     n = len(line)
-    c_like = lang in ("js", "go", "php", "cs", "rs")
+    c_like = lang in ("js", "go", "php", "cs", "rs", "java")
     while i < n:
         m = _IN_STR_RE.search(line, i)
         if m is None:
@@ -2104,10 +2133,10 @@ def _blank_strings_keep_interp(text, lang):
     template `${u}` and PHP `"$u"` interpolations ARE live code and are
     kept, so derived-expression taint (issue #222) can see them. String
     prefixes (f/r/b/u) are blanked too, so `u"..."` does not read as a
-    reference to a variable named u. Only py/js/go/php are handled; other
-    languages are returned unchanged.
+    reference to a variable named u. Only py/js/go/php/java are handled;
+    other languages are returned unchanged.
     """
-    if lang not in ("py", "js", "go", "php"):
+    if lang not in ("py", "js", "go", "php", "java"):
         return text
     if '"' not in text and "'" not in text and "`" not in text:
         return text  # no string literal: nothing to blank
@@ -2173,6 +2202,11 @@ def _blank_strings_keep_interp(text, lang):
             if text[i] in "\"'":
                 quote = text[i]
                 interp = quote == '"'
+        elif lang == "java":
+            # "..." strings and 'x' char literals; neither
+            # interpolates, so their contents are inert text.
+            if text[i] in "\"'":
+                quote = text[i]
         if quote is None:
             out.append(text[i])
             i += 1
@@ -2267,7 +2301,9 @@ def _blank_strings_keep_interp(text, lang):
 
 # Bare calls that build a string from their argument instead of
 # validating it: taint flows through them (issue #222).
-_PURE_CTORS = {"py": {"str"}, "js": {"String"}, "go": set(), "php": set()}
+_PURE_CTORS = {"py": {"str"}, "js": {"String"}, "go": set(), "php": set(),
+               # Java String.valueOf(u) builds a string from u.
+               "java": {"valueOf"}}
 # Last segment of a dotted callee that builds a string from its
 # arguments: `"{}".format(u)`, `fmt.Sprintf("%s", q)`.
 _STRING_BUILDERS = {"format", "Sprintf", "sprintf"}
@@ -2392,7 +2428,7 @@ def _derived_taint(rhs, tainted, lang):
     while f-string / template / PHP-double-quoted interpolations are
     live code.
     """
-    if lang not in ("py", "js", "go", "php") or not tainted:
+    if lang not in ("py", "js", "go", "php", "java") or not tainted:
         return None
     # One combined value-reference pattern for all tainted names: a
     # single C-level regex pass over the RHS instead of one search per
@@ -2425,6 +2461,7 @@ _AUGASSIGN_PATTERNS = {
     "go": re.compile(r"(?<!\w)([A-Za-z_]\w*)\s*\+=\s*(.+)"),
     # PHP string concat-assign is `.=`; numeric `+=` does not build a path.
     "php": re.compile(r"(?<!\w)(\$[A-Za-z_]\w*)\s*\.=\s*(.+)"),
+    "java": re.compile(r"(?<!\w)([A-Za-z_]\w*)\s*\+=\s*(.+)"),
 }
 
 
@@ -2524,6 +2561,19 @@ def find_tainted_vars(lines, lang, returners=None, seeds=None):
                 code)
             if m:
                 tainted.setdefault(m.group(1), m.group(0).strip()[:60])
+        if lang == "java":
+            # Spring handler parameters are declarations, not
+            # assignments: `@RequestParam String name` /
+            # `@PathVariable Long id` bind request data straight
+            # into the parameter (issue #22).
+            code = _code_line(line, lang)
+            for m in re.finditer(
+                    r"@(?:RequestParam|PathVariable)"
+                    r"(?:\s*\([^)]*\))?\s+(?:final\s+)?"
+                    r"[A-Za-z_][\w.<>\[\]]*\s+([A-Za-z_]\w*)\s*[,)]",
+                    code):
+                tainted.setdefault(m.group(1),
+                                   "@RequestParam/@PathVariable")
     changed = True
     while changed:
         changed = False
@@ -2533,7 +2583,7 @@ def find_tainted_vars(lines, lang, returners=None, seeds=None):
             if copy and copy[1] in tainted and copy[0] not in tainted:
                 tainted[copy[0]] = tainted[copy[1]]
                 changed = True
-            if (lang in ("py", "js", "go", "php") and tainted
+            if (lang in ("py", "js", "go", "php", "java") and tainted
                     and "=" in code and not copy):
                 # Taint flows through derived expressions (issue #222):
                 # `p = "/data/" + u`, `p = u.strip()`, `p = f"{u}"`.
@@ -2950,7 +3000,7 @@ def _taint_step(tainted, origin, line, lang, clear=True, indent=None,
         origin[copy[0]] = ind
         return
     am = None
-    if lang in ("py", "js", "go", "php") and tainted and "=" in code:
+    if lang in ("py", "js", "go", "php", "java") and tainted and "=" in code:
         # Taint flows through derived expressions (issue #222). The
         # first real assignment match is kept in `am` so the clear
         # branch below can reuse it instead of re-matching the line.
@@ -3507,6 +3557,14 @@ _FORMATTED_SITES_PATS = _compile_table({
             rf"(?<!\w)([A-Za-z_]\w*)\s*{_FMT_EQ}\s*(?:{_FMT_DQ})\s*\+\s*(?![\s\"])",
             rf"(?<!\w)([A-Za-z_]\w*)\s*{_FMT_EQ}\s*[A-Za-z_][\w.\[\]()]*\s*\+\s*\"",
         ],
+        # Java: String.format(...), "..." + var and var + "..."
+        # concatenation. The `String` type prefix is skipped by the
+        # search, which lands on the variable name (issue #22).
+        "java": [
+            rf"(?<!\w)([A-Za-z_]\w*)\s*{_FMT_EQ}\s*String\.format\s*\(",
+            rf"(?<!\w)([A-Za-z_]\w*)\s*{_FMT_EQ}\s*(?:{_FMT_DQ})\s*\+\s*(?![\s\"])",
+            rf"(?<!\w)([A-Za-z_]\w*)\s*{_FMT_EQ}\s*[A-Za-z_][\w.\[\]()]*\s*\+\s*\"",
+        ],
         # Rust: format!(...) and string concat with + (String + &str).
         # Also "<lit>".to_string() / String::from("<lit>") + &var, where
         # the owned literal hides the concat from the plain patterns.
@@ -3523,7 +3581,8 @@ def _formatted_sites(lines, lang):
     """[(name, line_idx)] for variables assigned a dynamically-built string.
 
     q = f"SELECT ...{x}" / q = `...${x}` / q := fmt.Sprintf(...) /
-    $q = "...$x..." — string-built before reaching a sink (SQLi-relevant).
+    $q = "...$x..." / String q = "..." + x / String.format(...) —
+    string-built before reaching a sink (SQLi-relevant).
     """
     pats = _FORMATTED_SITES_PATS
     if lang == "rb":
@@ -4585,6 +4644,9 @@ _SEC001_PATS = {
     "rs": [re.compile(r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005,REDOS002
            r"access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*(?::[^=]+)?=\s*"
            r"\"([^\"]{12,})\"")],
+    "java": [re.compile(r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|api[_-]?secret|auth[_-]?token|"  # loophalt: skip=SEC005,REDOS002
+             r"access[_-]?token|secret[_-]?key|secret[_-]?token|client[_-]?secret)(?:_\d+|\d+)?\s*[:=]\s*"
+             r"\"([^\"]{12,})\"")],
     "rb": [re.compile(_RB_SEC001)],
     # IaC (issue #485): HCL `key = "value"`, YAML `key: value` (quotes
     # optional), Dockerfile `ENV KEY=value` / `ARG KEY=value`.
@@ -4636,6 +4698,7 @@ _SEC002_PATS = {
     "php": [re.compile(r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*=>?\s*['\"]([^'\"\s]{4,})['\"]")],
     "cs": [re.compile(r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*[:=]\s*\"([^\"]{4,})\"")],
     "rs": [re.compile(r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*(?::[^=]+)?=\s*\"([^\"]{4,})\"")],
+    "java": [re.compile(r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*[:=]\s*\"([^\"]{4,})\"")],  # loophalt: skip=SEC005,REDOS002
     "rb": [re.compile(_RB_SEC002)],
     # IaC (issue #485): the same three assignment shapes as SEC001.
     "tf": [re.compile(r"(?i)(?<![A-Za-z0-9])(passw(or)?d|passwd|pwd)(?:_\d+|\d+)?(?![A-Za-z])\s*=\s*\"([^\"\s]{4,})\"")],
@@ -5324,6 +5387,45 @@ def _sqli_rs(ctx):
                     "SQLI007", "high", "Tainted input into SQL query (Rust)", i,
                     SQLI_WHY, SQLI_FIX,
                     taint=_taint_note(taint_var, taint_src, "query")))
+    return out
+
+
+def _sqli_java(ctx):
+    """Java Statement.execute* / prepareStatement with a built query.
+
+    SQLI008 is the Java member of the per-language SQLI family
+    (SQLI005 is Ruby, SQLI006 C#, SQLI007 Rust — issue #22's original
+    SQLI005 numbering predates those ports). A query built by `+`
+    concat or String.format(...), a formatted variable, or a tainted
+    variable with no `?` placeholder fires; a parameterized
+    PreparedStatement (`?` placeholders, values bound with setString
+    and friends) and a no-arg execute stay silent.
+    """
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        code = _code_line(line, "java")
+        args = call_args(
+            code,
+            r"\.(executeQuery|executeUpdate|executeLargeUpdate|execute|"
+            r"prepareStatement)\b")
+        if args is None:
+            continue
+        first = _first_arg(args).strip()
+        taint_var, taint_src = ctx.flow(args, i)
+        if ("String.format" in first
+                or re.search(r'"\s*\+\s*|\+\s*"', first) is not None
+                or first in ctx.formatted_at(i)):
+            out.append(ctx.hit("SQLI008", "high",
+                               "SQL injection via string building (Java)", i,
+                               SQLI_WHY, SQLI_FIX,
+                               taint=_taint_note(taint_var, taint_src,
+                                                 "executeQuery")))
+        elif (taint_var or taint_src) and "?" not in first \
+                and not is_string_literal(first):
+            out.append(ctx.hit(
+                "SQLI008", "high", "Tainted input into SQL query (Java)", i,
+                SQLI_WHY, SQLI_FIX,
+                taint=_taint_note(taint_var, taint_src, "executeQuery")))
     return out
 
 
@@ -6756,6 +6858,52 @@ def rule_CMD008(ctx):
     return out
 
 
+def rule_CMD009(ctx):
+    """Java Runtime.exec / ProcessBuilder with a dynamic command.
+
+    CMD009 is the Java member of the per-language CMD family
+    (CMD005 is Ruby, CMD006 C#, CMD007 Rust, CMD008 Ruby open-pipe —
+    issue #22's original CMD005 numbering predates those ports).
+    Routing a dynamic command through `sh -c` is critical; a tainted
+    or dynamic command/argument without a shell is high. Literal
+    commands and literal argument arrays stay silent.
+    """
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        code = _code_line(line, "java")
+        args = call_args(code, r"Runtime\.getRuntime\(\)\.exec")
+        func = "Runtime.exec"
+        if args is None:
+            args = call_args(code, r"new\s+ProcessBuilder")
+            func = "ProcessBuilder"
+        if args is None:
+            continue
+        first = _first_arg(args).strip()
+        taint_var, taint_src = ctx.flow(args, i)
+        shell = (re.search(r'"(?:[^"]*/)?sh"\s*,\s*"-c"', args) is not None
+                 or re.search(r'"(?:[^"]*/)?sh\s+-c\b', args) is not None)
+        dynamic = (taint_var is not None or taint_src is not None
+                   or not is_string_literal(first))
+        if shell and dynamic:
+            out.append(ctx.hit(
+                "CMD009", "critical",
+                f"Shell invocation via {func} (Java)", i,
+                CMD_WHY,
+                "Call the binary directly with an argument array and never "
+                "route user input through sh -c.",
+                taint=_taint_note(taint_var, taint_src, func)))
+        elif dynamic:
+            out.append(ctx.hit(
+                "CMD009", "high",
+                f"Tainted/dynamic command to {func} (Java)", i,
+                "User input reaches a process command or argument. Lower "
+                "risk than sh -c, but argument injection is still possible.",
+                "Validate/allowlist the command and its arguments; pass an "
+                "argument array, never a shell string.",
+                taint=_taint_note(taint_var, taint_src, func)))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # PATH — path traversal / local file inclusion
 # ---------------------------------------------------------------------------
@@ -7811,6 +7959,10 @@ _CRY001_PATS = {
            r"password.{0,60}(MD5\.Create)")],
     "rs": [re.compile(r"(?i)(Md5::new|Md5::digest|md5::compute|md5::Md5).{0,60}(?:password|token)|"
            r"(?:password|token).{0,60}(Md5::new|Md5::digest|md5::compute|md5::Md5)")],
+    "java": [re.compile(r"(?i)(MessageDigest\.getInstance\s*\(\s*\"MD5\"|"
+             r"DigestUtils\.md5Hex\b).{0,60}password|"
+             r"password.{0,60}(MessageDigest\.getInstance\s*\(\s*\"MD5\"|"
+             r"DigestUtils\.md5Hex\b)")],
 }
 
 
@@ -7844,6 +7996,10 @@ _CRY002_PATS = {
            r"password.{0,60}(SHA1\.Create)")],
     "rs": [re.compile(r"(?i)(Sha1::new|Sha1::digest|sha1::compute|sha1::Sha1).{0,60}(?:password|token)|"
            r"(?:password|token).{0,60}(Sha1::new|Sha1::digest|sha1::compute|sha1::Sha1)")],
+    "java": [re.compile(r"(?i)(MessageDigest\.getInstance\s*\(\s*\"SHA-1\"|"
+             r"DigestUtils\.sha1Hex\b).{0,60}password|"
+             r"password.{0,60}(MessageDigest\.getInstance\s*\(\s*\"SHA-1\"|"
+             r"DigestUtils\.sha1Hex\b)")],
 }
 
 
@@ -8242,6 +8398,7 @@ _CRY003_PATS = {
     "rs": [re.compile(r"\bdes::Des\b"), re.compile(r"\bDes::new\s*\("),
            re.compile(r"\bTdesEde[23]\b"), re.compile(r"\brc4::Rc4\b"),
            re.compile(r"\bRc4::new\s*\(")],
+    "java": [re.compile(r"(?i)Cipher\.getInstance\s*\(\s*\"(des|desede|rc4)")],
 }
 
 
@@ -12579,6 +12736,28 @@ def rule_DESER001(ctx):
                             "Use the default settings (or "
                             "TypeNameHandling.None) for untrusted JSON, or "
                             "System.Text.Json instead."))
+    elif ctx.lang == "java":
+        # ObjectInputStream.readObject() on a stream the file
+        # actually opens: the formatter type must be named, so a
+        # same-named method on some other object stays silent.
+        code_lines = [_code_line(l, "java") for l in ctx.lines]
+        if not any("ObjectInputStream" in l for l in code_lines):
+            return out
+        for i, code in enumerate(code_lines, 1):
+            if re.search(r"\.readObject\s*\(", code):
+                taint_var, taint_src = ctx.flow(code, i)
+                out.append(ctx.hit(
+                    "DESER001", "high",
+                    "Unsafe deserialization (ObjectInputStream.readObject)",
+                    i,
+                    "Java native deserialization of attacker-controlled "
+                    "bytes is arbitrary code execution — readObject() runs "
+                    "readObject/readResolve methods in any class on the "
+                    "classpath before validation can happen.",
+                    "Never deserialize untrusted data with "
+                    "ObjectInputStream. Use JSON or another safe format, or "
+                    "validate with an ObjectInputFilter (JEP 290).",
+                    taint=_taint_note(taint_var, taint_src, "readObject")))
     return out
 
 
@@ -13283,6 +13462,34 @@ def rule_XXE001(ctx):
                         "XDocument allows external entity expansion (XXE).",
                         "Use DtdProcessing.Prohibit and XmlResolver = null "
                         "on XmlReaderSettings."))
+    elif ctx.lang == "java":
+        # DocumentBuilderFactory / SAXParserFactory resolve external
+        # entities by default. setExpandEntityReferences(false) alone
+        # does not reliably stop external-entity resolution, so it is
+        # not sufficient hardening on its own.
+        code_lines = [_code_line(l, "java") for l in ctx.lines]
+        code_text = "\n".join(code_lines)
+        hardened = ("disallow-doctype-decl" in code_text
+                    or "FEATURE_SECURE_PROCESSING" in code_text
+                    or "ACCESS_EXTERNAL_DTD" in code_text
+                    or "ACCESS_EXTERNAL_SCHEMA" in code_text)
+        if hardened:
+            return out
+        for i, code in enumerate(code_lines, 1):
+            if re.search(r"DocumentBuilderFactory\s*\.\s*newInstance\s*\(",
+                         code) \
+                    or re.search(r"SAXParserFactory\s*\.\s*newInstance\s*\(",
+                                 code):
+                out.append(ctx.hit(
+                    "XXE001", "high",
+                    "XML parser factory without XXE hardening", i,
+                    "DocumentBuilderFactory/SAXParserFactory resolve "
+                    "external entities by default — a crafted XML document "
+                    "can read local files (file:///etc/passwd) or hit "
+                    "internal services (SSRF).",
+                    "Set disallow-doctype-decl to true on the factory (and "
+                    "FEATURE_SECURE_PROCESSING), or restrict external "
+                    "access with ACCESS_EXTERNAL_DTD / ACCESS_EXTERNAL_SCHEMA."))
     return out
 
 
@@ -22875,7 +23082,7 @@ def rule_EXTRACT001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 126 rules
+# Rule registry — 136 rules
 
 # ---------------------------------------------------------------------------
 
@@ -22883,9 +23090,9 @@ RULES = [
     # id,       languages,        check function
     # IaC files carry credentials as often as source code does; the SEC rules
     # cover .tf, Kubernetes YAML and Dockerfiles too (issue #485).
-    ("SEC001", ("js", "py", "go", "php", "cs", "rs", "rb",
+    ("SEC001", ("js", "py", "go", "php", "cs", "rs", "rb", "java",
                 "tf", "yaml", "docker"), rule_SEC001),
-    ("SEC002", ("js", "py", "go", "php", "cs", "rs", "rb",
+    ("SEC002", ("js", "py", "go", "php", "cs", "rs", "rb", "java",
                 "tf", "yaml", "docker"), rule_SEC002),
     ("SEC003", ("js", "py", "go", "php", "cs", "rs", "rb",
                 "tf", "yaml", "docker"), rule_SEC003),
@@ -22900,6 +23107,7 @@ RULES = [
     ("SQLI005", ("rb",), _sqli_rb),
     ("SQLI006", ("cs",), _sqli_cs),
     ("SQLI007", ("rs",), _sqli_rs),
+    ("SQLI008", ("java",), _sqli_java),
     ("XSS001", ("js",), rule_XSS001),
     ("XSS002", ("js",), rule_XSS002),
     ("XSS003", ("js",), rule_XSS003),
@@ -22912,21 +23120,22 @@ RULES = [
     ("CMD006", ("cs",), rule_CMD006),
     ("CMD007", ("rs",), rule_CMD007),
     ("CMD008", ("rb",), rule_CMD008),
+    ("CMD009", ("java",), rule_CMD009),
     ("PATH001", ("js", "py", "go", "php", "rb", "rs"), rule_PATH001),
     ("PATH002", ("js", "py", "go", "php", "rs", "cs"), rule_PATH002),
     ("PATH003", ("py", "js", "php", "rs"), rule_PATH003),
     ("RAND001", ("js",), rule_RAND001),
     ("RAND002", ("py",), rule_RAND002),
     ("RAND003", ("go",), rule_RAND003),
-    ("CRY001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY001),
-    ("CRY002", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY002),
+    ("CRY001", ("js", "py", "go", "php", "rb", "cs", "rs", "java"), rule_CRY001),
+    ("CRY002", ("js", "py", "go", "php", "rb", "cs", "rs", "java"), rule_CRY002),
     ("CRY006", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY006),
     ("CRY007", ("js", "py", "cs", "php", "go", "rb", "rs"), rule_CRY007),
     ("CRY008", ("js", "py", "go", "php", "cs", "rb", "rs"), rule_CRY008),
     ("CRY009", ("js", "py", "go", "php", "cs", "rb", "rs"), rule_CRY009),
     ("CRY010", ("js", "py", "go", "php", "cs", "rb", "rs"), rule_CRY010),
     ("CRY011", ("js", "py", "go", "php", "cs", "rb", "rs"), rule_CRY011),
-    ("CRY003", ("js", "py", "go", "php", "cs", "rs"), rule_CRY003),
+    ("CRY003", ("js", "py", "go", "php", "cs", "rs", "java"), rule_CRY003),
     ("CRY004", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY004),
     ("EVAL001", ("js", "py", "go", "php"), rule_EVAL001),
     ("EVAL002", ("js",), rule_EVAL002),
@@ -22946,9 +23155,9 @@ RULES = [
     ("DBG001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_DBG001),
     ("ERR001", ("js", "py", "go", "php", "rb", "cs"), rule_ERR001),
     ("PROTO001", ("js",), rule_PROTO001),
-    ("DESER001", ("js", "py", "php", "cs"), rule_DESER001),
+    ("DESER001", ("js", "py", "php", "cs", "java"), rule_DESER001),
     ("NOSQL001", ("js", "py", "php", "go", "cs", "rs"), rule_NOSQL001),
-    ("XXE001", ("py", "php", "cs"), rule_XXE001),
+    ("XXE001", ("py", "php", "cs", "java"), rule_XXE001),
     ("REDIR001", ("js", "py", "go", "php", "rb", "cs"), rule_REDIR001),
     ("ZIP001", ("js", "py", "php", "go", "rb", "cs"), rule_ZIP001),
     ("CSRF001", ("js", "py", "go", "php", "rs"), rule_CSRF001),
@@ -23078,6 +23287,7 @@ RULE_CWE = {
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",
     "SQLI004": "CWE-89", "SQLI005": "CWE-89", "SQLI006": "CWE-89", "SQLI007": "CWE-89",
+    "SQLI008": "CWE-89",
     # Cross-site scripting (CWE-79).
     "XSS001": "CWE-79", "XSS002": "CWE-79", "XSS003": "CWE-79",
     "XSS004": "CWE-79", "XSS005": "CWE-79", "XSS006": "CWE-79",
@@ -23085,7 +23295,7 @@ RULE_CWE = {
     # OS command injection (CWE-78).
     "CMD001": "CWE-78", "CMD002": "CWE-78", "CMD003": "CWE-78",
     "CMD004": "CWE-78", "CMD005": "CWE-78", "CMD006": "CWE-78", "CMD007": "CWE-78",
-    "CMD008": "CWE-78",
+    "CMD008": "CWE-78", "CMD009": "CWE-78",
     # Path traversal / Zip Slip (CWE-22).
     "PATH001": "CWE-22", "PATH002": "CWE-22", "ZIP001": "CWE-22",
     # Predictable temporary file (CWE-377; merged into main after the
@@ -23495,6 +23705,7 @@ CATALOGUE_TEXT = {
     "CMD004": {"title": "Command injection via a PHP shell function"},
     "TF011": {"title": "Terraform: S3 public access block guardrail disabled"},
     "CMD006": {"title": "Shell invocation via a C# process API"},
+    "CMD009": {"title": "Shell invocation via a Java process API"},
     "CRY007": {"title": "Weak bcrypt/argon2 cost factor"},
     "EVAL007": {"title": "Ruby require()/require_relative()/load() with a user-controlled path"},
     "SEC007": {"title": "Credential in URL query string"},
@@ -23549,7 +23760,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 126 rules, fired or not) stays fast. Returns {} when the file
+    all 136 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META
@@ -26148,8 +26359,8 @@ def build_parser():
                         "secrets that were committed and later removed; "
                         "cannot be combined with --diff (issue #493)")
     s.add_argument("--stdin-lang", default=None, metavar="LANG",
-                   choices=["cs", "docker", "go", "js", "php", "py", "rb",
-                            "tf", "yaml"],
+                   choices=["cs", "docker", "go", "java", "js", "php", "py",
+                            "rb", "tf", "yaml"],
                    help="language of stdin when scanning '-' (issue "
                         "#143); required unless --stdin-filename has a "
                         "known extension")
@@ -26313,7 +26524,8 @@ def _scan_stdin(args):
     if lang is None:
         raise ValueError(
             "scan - needs --stdin-lang "
-            "{cs,docker,go,js,php,py,rb,tf,yaml} or --stdin-filename "
+            "{cs,docker,go,java,js,php,py,rb,tf,yaml} or "
+            "--stdin-filename "
             "with a known extension")
     config_root = (os.path.dirname(os.path.abspath(args.stdin_filename))
                    if args.stdin_filename else ".")
