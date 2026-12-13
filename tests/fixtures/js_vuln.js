@@ -352,3 +352,14 @@ const pqcRsa = generateKeyPairSync('rsa', { modulusLength: 2048 }); // CRY008
 const pqcEc = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }); // CRY009
 const pqcDh = createDiffieHellman(2048); // CRY010
 const pqcCipher = 'aes-128-gcm'; // CRY011
+
+// --- Issue #308: GQL001 GraphQL query built from user input ---
+const { gql } = require('@apollo/client');
+app.get('/gql-user', (req, res) => {
+  const byTemplate = gql`{ user(id: ${req.query.id}) { name } }`; // GQL001
+  const byConcat = gql("{ user(id: " + req.query.id + ") { name } }"); // GQL001
+  client.query({ query: "{ user(id: " + req.query.id + ") { name } }" }); // GQL001
+  const builtQuery = "{ user(id: " + req.query.id + ") { name } }";
+  client.query({ query: builtQuery }); // GQL001 (built variable)
+  res.send('ok');
+});
