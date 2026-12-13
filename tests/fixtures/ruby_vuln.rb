@@ -494,3 +494,12 @@ pqc_rsa = OpenSSL::PKey::RSA.new(2048) # CRY008
 pqc_ec = OpenSSL::PKey::EC.generate('prime256v1') # CRY009
 pqc_dh = OpenSSL::PKey::DH.new(2048) # CRY010
 pqc_cipher = 'aes-128-gcm' # CRY011
+
+# Predictable temp file names (PATH003, issue #967): a Dir.tmpdir//tmp
+# path built from Process.pid/rand/Time.now, or a fixed name, written
+# without File::EXCL can be squatted by a pre-created symlink.
+path003_p = File.join(Dir.tmpdir, "up-#{Process.pid}-#{rand(100000)}")
+File.write(path003_p, data) # PATH003 (pid + rand)
+File.write(File.join(Dir.tmpdir, 'fixed-upload.txt'), data) # PATH003 (fixed name)
+path003_t = "/tmp/report-#{Time.now.to_i}.txt"
+File.open(path003_t, 'w') { |f| f.write(data) } # PATH003 (Time.now)

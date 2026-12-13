@@ -6,6 +6,24 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **PATH003 ported to Ruby (fixes #967)** — a `Dir.tmpdir` (or
+  `/tmp/`) path built from `Process.pid`/`$$`, `rand` or `Time.now`,
+  or a fixed name, written via `File.write`/`binwrite`,
+  `IO.write`/`binwrite` or a write-mode `File.open`/`File.new`
+  without `File::EXCL` now fires PATH003 (high, CWE-377): the name
+  is guessable, so a local attacker can pre-create a symlink at that
+  path and redirect the write. The build may sit in a variable
+  (tracked forward in file order, so a reassignment to a safe value
+  clears it), arrive across `+=` statements, wrap across lines, or
+  sit inline in the sink's first argument. `Tempfile.create` /
+  `Dir.mktmpdir`, `File.open` with `'wx'` or `File::EXCL`, a
+  SecureRandom or otherwise dynamic suffix, a read-only open, and
+  commented-out or quoted sink text stay silent. Ruby fixtures
+  extended and covered by selftest; `scan --rules` lists PATH003
+  with `py,js,php,rs,rb`; `CACHE_VERSION` 210 (the maintainer's
+  reserved 157 predates main's advance to 209, so 210 is the next
+  free slot).
+
 - **PATH003 ported to Rust (fixes #968)** — a temp-dir path (`env::temp_dir()` or a `/tmp/` literal) built from `process::id()`, rand, time or a fixed name and written via `fs::write`, `File::create` or `OpenOptions` without `create_new(true)` now fires PATH003 (high, CWE-377): the name is guessable, so a local attacker can pre-create a symlink at that path and redirect the write. The build may sit in a variable (tracked forward in file order, so a reassignment to a safe value clears it), arrive across `+=` statements, or sit inline in the sink call. `tempfile::NamedTempFile`/`tempdir()`, `OpenOptions` with `create_new(true)`, a name built from an unknown (e.g. crypto-random) suffix, a build with no write, and commented-out or quoted sink text stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists PATH003 with `py,js,php,rs`; `CACHE_VERSION` 209.
 
 - **CSRF002 ported to Python (fixes #971)** — a Django view decorated
