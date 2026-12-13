@@ -33,6 +33,10 @@ if (in_array($cmd, $allowed, true)) {
 $login = $_POST['username'] ?? '';
 $loginSafe = str_replace("\n", "", $login);
 error_log("Login attempt for user: " . $loginSafe); // LOG002-safe: sanitised
+error_log("Login attempt for user: " . urlencode($login)); // LOG002-safe: encoded
+error_log("Login attempt for user: " . rawurlencode($login)); // LOG002-safe
+error_log("Login attempt for user: " . json_encode($login)); // LOG002-safe
+error_log("Login attempt for user: " . str_replace("\n", "", $login));
 
 $hash = password_hash($_POST['password'], PASSWORD_ARGON2ID);
 

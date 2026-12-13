@@ -364,6 +364,8 @@ func logLoginSafe(w http.ResponseWriter, r *http.Request) {
 	log.Printf("Login attempt for user: %s", username) // LOG002-safe: %-args
 	safe := strings.ReplaceAll(username, "\n", "")
 	log.Println("Login attempt for user: " + safe) // LOG002-safe: sanitised
+	username = strings.ReplaceAll(username, "\n", "")
+	log.Println("Login attempt for user: " + username) // LOG002-safe: reassigned
 }
 
 // --- Issue #361: EXC001-safe Go counterparts — the error is handled ---

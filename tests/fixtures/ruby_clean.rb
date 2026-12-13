@@ -191,6 +191,7 @@ log_user = params[:username] || 'guest'
 Rails.logger.info("Login attempt for user: %s", log_user) # safe: %-args (known gap)
 log_safe = log_user.gsub(/[\r\n]/, '')
 Rails.logger.info("Login attempt for user: #{log_safe}") # safe: sanitised
+Rails.logger.info("Login attempt for user: #{log_user.delete('\n')}")
 # Zip extraction guarded by a destination-containment check (ZIP001).
 # Zip extraction guarded by a destination-containment check (ZIP001).
 require 'zip'

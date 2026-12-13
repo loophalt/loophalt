@@ -103,6 +103,7 @@ function logLoginSafe(req) {
   console.log('Login attempt for user: %s', loginName); // LOG002-safe: %-args
   const loginSafe = loginName.replace(/\n/g, '');
   console.log('Login attempt for user: ' + loginSafe); // LOG002-safe: sanitised
+  console.log('Login attempt for user: ' + loginName.replaceAll('\n', ''));
 }
 
 // Static code construction — plain literals, must NOT flag (EVAL002/XSS002-safe)

@@ -13354,6 +13354,67 @@ class TestLog002(unittest.TestCase):
             ".cs")
         self.assertEqual(got, [])
 
+    def test_extra_sanitisers_from_pr685_stay_silent(self):
+        """LOG002 follow-up coverage beyond the merged #687 (from
+        #685): newline sanitisers the merged rule missed stay silent
+        — JS .replaceAll, PHP urlencode/rawurlencode/json_encode/
+        str_replace, Ruby .delete/JSON.generate/ERB::Util.url_encode,
+        Go strings.ReplaceAll and Python quote_plus — inline and on
+        reassignment, while a stripper that names no newline still
+        fires."""
+        silent = [
+            (".js", "const username = req.body.username;\n"
+             "console.log('user: ' + username.replaceAll('\\n', ''));\n"),
+            (".js", "let username = req.body.username;\n"
+             "username = username.replaceAll(/[\\r\\n]/g, '');\n"
+             "console.log(`user: ${username}`);\n"),
+            (".php", "<?php\n$username = $_GET['username'];\n"
+             "error_log(\"user: \" . urlencode($username));\n"),
+            (".php", "<?php\n$username = $_GET['username'];\n"
+             "error_log(\"user: \" . rawurlencode($username));\n"),
+            (".php", "<?php\n$username = $_GET['username'];\n"
+             "error_log(\"user: \" . json_encode($username));\n"),
+            (".php", "<?php\n$username = $_GET['username'];\n"
+             "error_log(\"user: \" . str_replace(\"\\n\", '', $username));\n"),
+            (".php", "<?php\n$username = $_GET['username'];\n"
+             "$username = urlencode($username);\n"
+             "error_log(\"user: \" . $username);\n"),
+            (".rb", "username = params[:username]\n"
+             "Rails.logger.info(\"user: #{username.delete('\\n')}\")\n"),
+            (".rb", "username = params[:username]\n"
+             "username = JSON.generate(username)\n"
+             "Rails.logger.info(\"user: #{username}\")\n"),
+            (".rb", "username = params[:username]\n"
+             "username = ERB::Util.url_encode(username)\n"
+             "Rails.logger.info(\"user: #{username}\")\n"),
+            (".go", "package main\n"
+             "import (\"log\"; \"net/http\"; \"strings\")\n"
+             "func h(w http.ResponseWriter, r *http.Request) {\n"
+             "username := r.FormValue(\"username\")\n"
+             "username = strings.ReplaceAll(username, \"\\n\", \"\")\n"
+             "log.Printf(\"user: \" + username)\n}\n"),
+            (".py", "import logging\nfrom flask import request\n"
+             "from urllib.parse import quote_plus\n"
+             "username = request.form[\"username\"]\n"
+             "username = quote_plus(username)\n"
+             "logging.info(\"user: \" + username)\n"),
+        ]
+        for suffix, src in silent:
+            with self.subTest(suffix=suffix, src=src):
+                self.assertEqual(self._log_findings(src, suffix), [])
+        firing = [
+            (".js", "const username = req.body.username;\n"
+             "console.log('user: ' + username.replaceAll('x', 'y'));\n"),
+            (".php", "<?php\n$username = $_GET['username'];\n"
+             "error_log(\"user: \" . str_replace('x', 'y', $username));\n"),
+            (".rb", "username = params[:username]\n"
+             "Rails.logger.info(\"user: #{username.delete('x')}\")\n"),
+        ]
+        for suffix, src in firing:
+            with self.subTest(suffix=suffix, src=src):
+                self.assertEqual(
+                    len(self._log_findings(src, suffix)), 1)
+
 
 class TestPrecommit(unittest.TestCase):
     """pre-commit hook (issue #53): the hooks file parses, the hook
@@ -13832,13 +13893,15 @@ class TestCache(unittest.TestCase):
         (issue #912), and to 205 when TF012 landed (issue #1016),
         and to 206 when TF011 landed (issue #1015), and to 207 when CSRF002 was ported to Python (issue #971),
         and to 208 when SEC007 was ported to Go (issue #717),
-        and to 209 when PATH003 was ported to Rust (issue #968);
+        and to 209 when PATH003 was ported to Rust (issue #968),
+        and to 210 when LOG002 learned the extra newline sanitisers
+        from #685 beyond the merged #687;
         the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 209,
-                         "CACHE_VERSION must be 209 after the PATH003 Rust port (issue #968) landed on top of the SEC007 Go port (issue #717) landed on top of the CSRF002 Python port (issue #971) landed on top of TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 210,
+                         "CACHE_VERSION must be 210 after the LOG002 extra-sanitiser follow-up from #685 landed on top of the PATH003 Rust port (issue #968) landed on top of the SEC007 Go port (issue #717) landed on top of the CSRF002 Python port (issue #971) landed on top of TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "

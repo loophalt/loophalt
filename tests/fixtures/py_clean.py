@@ -9,6 +9,7 @@ import requests
 from flask import Flask, request
 from flask_wtf.csrf import CSRFProtect
 from functools import wraps
+from urllib.parse import quote_plus
 
 app = Flask(__name__)
 CSRFProtect(app)
@@ -205,6 +206,8 @@ def log_login_safe(request):
     if not re.match(r"^[a-z0-9_]+$", username):
         raise ValueError("bad username")
     logging.info("Login attempt for user: " + username)  # LOG002-safe: validated
+    username = quote_plus(username)
+    logging.info("Login attempt for user: " + username)  # LOG002-safe: encoded
 
 
 def tpl_safe(request):

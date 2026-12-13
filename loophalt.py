@@ -468,6 +468,13 @@ CACHE_VERSION = 208
 # are now reported and caches need rescanning. Version 209 was
 # assigned by the maintainer for this PR (queue re-sequence).
 CACHE_VERSION = 209
+# v210: LOG002 follow-up coverage beyond the merged #687 (from #685):
+# more newline sanitisers are recognised (JS .replaceAll, PHP
+# urlencode/rawurlencode/json_encode/str_replace, Ruby .delete /
+# JSON.generate / ERB::Util.url_encode, Go strings.Replace(All),
+# Python quote_plus), so previously flagged sanitised log lines are
+# now silent and caches need rescanning.
+CACHE_VERSION = 210
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -15528,11 +15535,17 @@ _LOG002_FIX = ("Strip CR/LF from user input before logging it (e.g. "
 # preg_replace) or the value is encoded so a newline cannot reach
 # the log line (quoting, JSON encoding, repr, HTML escaping).
 _LOG002_WRAP_SANITIZERS = (
-    r"(?:urllib\.parse\.)?quote", r"json\.dumps", r"repr",
+    r"(?:urllib\.parse\.)?quote(?:_plus)?", r"json\.dumps", r"repr",
     r"html\.escape", r"escape", r"encodeURIComponent", r"encodeURI",
     r"QueryEscape", r"strconv\.Quote", r"CGI\.escape",
     r"encode_www_form_component",
     r"(?:Uri|HttpUtility|WebUtility)\.(?:EscapeDataString|UrlEncode|HtmlEncode)",
+    # Follow-up coverage from #685 beyond the merged #687: PHP
+    # urlencode/rawurlencode/json_encode and Ruby JSON.generate /
+    # ERB::Util.url_encode encode the whole value, so a newline in it
+    # cannot reach the log line either.
+    r"rawurlencode", r"urlencode", r"json_encode",
+    r"JSON\.generate", r"ERB::Util\.url_encode",
 )
 
 # Function-name pattern for _iter_call_args, per language (the sink
@@ -15576,11 +15589,21 @@ def _log002_sanitised_text(text, name):
     replace/gsub on it, a newline-pattern re.sub/preg_replace with it
     as the subject, or a quoting/encoding call wrapping it."""
     pat = _log002_name_pat(name)
-    if re.search(pat + r"\s*\.\s*(?:replace|Replace|gsub)\s*\([^)]*\\[nr]",
-                 text):
+    # Method newline strippers: .replace/.replaceAll (js/py), .Replace
+    # (cs), .gsub/.delete (rb — String#delete removes the named
+    # characters, so delete("\n") strips newlines).
+    if re.search(pat + r"\s*\.\s*(?:replace(?:All)?|Replace|gsub|delete)"
+                 r"\s*\([^)]*\\[nr]", text):
         return True
-    if re.search(r"(?:re\.sub|preg_replace)\s*\([^)]*\\[nr][^)]*"
+    # Function newline strippers with the value as a later argument:
+    # re.sub / preg_replace / PHP str_replace("\n", "", $value).
+    if re.search(r"(?:re\.sub|preg_replace|str_replace)\s*\([^)]*\\[nr][^)]*"
                  + pat, text):
+        return True
+    # Go strings.Replace(value, "\n", "", -1) / ReplaceAll: the value
+    # is the first argument and the newline the second.
+    if re.search(r"strings\.Replace(?:All)?\s*\(\s*" + pat
+                 + r"\s*,[^)]*\\[nr]", text):
         return True
     wrap = "|".join(_LOG002_WRAP_SANITIZERS)
     return re.search(r"(?:%s)\s*\([^)]*%s" % (wrap, pat), text) \
