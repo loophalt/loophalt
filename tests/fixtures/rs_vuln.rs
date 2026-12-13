@@ -474,3 +474,13 @@ fn path003_time_temp_path(data: &[u8]) {
     ));
     let _f = std::fs::OpenOptions::new().write(true).create(true).open(p).unwrap(); // PATH003
 }
+
+// --- Issue #780: SEC007 Rust port — credential in URL query string ---
+async fn sec007_reqwest_query_credential(key: &str, pwd: &str) {
+    let _a = reqwest::get(format!("https://api.example.com/login?password={}", pwd)).await; // SEC007
+    let url = format!("https://api.example.com/data?api_key={}", key);
+    let _b = reqwest::get(&url).await; // SEC007
+    let client = reqwest::Client::new();
+    let _c = client.get(format!("https://api.example.com/data?token={}", key)).send().await; // SEC007
+    let _d = reqwest::Client::new().post("https://api.example.com/data?secret=abc123").send().await; // SEC007
+}

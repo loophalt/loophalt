@@ -389,7 +389,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005", "TLS002", "CLEAR001", "XPATH001", "MASS001", "LIB002", "DBG001", "CRY003", "LOG001", "CRY008", "CRY009", "CRY010", "CRY011", "PATH003"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005", "TLS002", "CLEAR001", "XPATH001", "MASS001", "LIB002", "DBG001", "CRY003", "LOG001", "CRY008", "CRY009", "CRY010", "CRY011", "PATH003", "SEC007"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -501,7 +501,7 @@ PINNED_MATRIX = {
     ("SEC005", "py"), ("SEC005", "rb"), ("SEC005", "rs"),
     ("SEC006", "cs"), ("SEC006", "go"), ("SEC006", "js"), ("SEC006", "php"),
     ("SEC006", "py"), ("SEC006", "rb"), ("SEC006", "rs"),
-    ("SEC007", "cs"), ("SEC007", "go"), ("SEC007", "js"), ("SEC007", "py"), ("SEC007", "rb"),
+    ("SEC007", "cs"), ("SEC007", "go"), ("SEC007", "js"), ("SEC007", "py"), ("SEC007", "rb"), ("SEC007", "rs"),
     ("SES001", "php"), ("SES001", "py"),
     ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
     ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSH001", "py"),
@@ -8405,7 +8405,8 @@ class TestFixtures(unittest.TestCase):
                           if f["rule_id"] == "CRY003"}, {"medium"})
 
     def test_sec007_credential_in_url_query(self):
-        """SEC007 (fixes #571; C# port fixes #779): a credential in a
+        """SEC007 (fixes #571; C# port fixes #779; Rust port fixes
+        #780): a credential in a
         URL query string fires — the variable, taint and literal
         shapes, plus the C# HttpClient / HttpRequestMessage shapes —
         while the same credential in an Authorization header, a
@@ -8498,7 +8499,21 @@ class TestFixtures(unittest.TestCase):
                     {("SEC007", 5, "medium"), ("SEC007", 6, "medium"),
                      ("SEC007", 8, "medium"), ("SEC007", 9, "medium"),
                      ("SEC007", 10, "medium"), ("SEC007", 11, "medium"),
-                     ("SEC007", 12, "medium")}),        }
+                     ("SEC007", 12, "medium")}),
+            # Rust (issue #780): reqwest free functions, a variable
+            # URL behind &url, a Client::new() variable and an inline
+            # Client::new() chain fire; a commented-out call is silent.
+            ".rs": ("async fn f(key: &str, pwd: &str) {\n"              # 1
+                    "    let _a = reqwest::get(format!(\"https://api.example.com/login?password={}\", pwd)).await;\n"  # 2
+                    "    let url = format!(\"https://api.example.com/data?api_key={}\", key);\n"  # 3
+                    "    let _b = reqwest::get(&url).await;\n"          # 4
+                    "    let client = reqwest::Client::new();\n"       # 5
+                    "    let _c = client.get(format!(\"https://api.example.com/data?token={}\", key)).send().await;\n"  # 6
+                    "    let _d = reqwest::Client::new().post(\"https://api.example.com/data?secret=abc123\").send().await;\n"  # 7
+                    "    // reqwest::get(\"https://api.example.com/data?api_key=abc123\");\n"  # 8 comment
+                    "}\n",
+                    {("SEC007", 2, "medium"), ("SEC007", 4, "medium"),
+                     ("SEC007", 6, "medium"), ("SEC007", 7, "medium")}),        }
         for suffix, (src, expected) in cases.items():
             with tempfile.NamedTemporaryFile(
                     suffix=suffix, mode="w", delete=False) as tmp:
@@ -8567,6 +8582,12 @@ class TestFixtures(unittest.TestCase):
                     "        var loginBody = new StringContent(\"{\\\"password\\\": \\\"\" + pw + \"\\\"}\");\n"
                     "        var login = await http.PostAsync(\"https://api.example.com/login\", loginBody);\n"
                     "    }\n"
+                    "}\n"),
+            ".rs": ("async fn f(token: &str, pw: &str) {\n"
+                    "    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build().unwrap();\n"
+                    "    let _a = client.get(\"https://api.example.com/data\").bearer_auth(token).send().await;\n"
+                    "    let _b = client.get(\"https://api.example.com/data?page=2\").send().await;\n"
+                    "    let _c = client.post(\"https://api.example.com/login\").form(&[(\"password\", pw)]).send().await;\n"
                     "}\n"),        }
         for suffix, src in clean.items():
             with tempfile.NamedTemporaryFile(
@@ -13832,13 +13853,15 @@ class TestCache(unittest.TestCase):
         (issue #912), and to 205 when TF012 landed (issue #1016),
         and to 206 when TF011 landed (issue #1015), and to 207 when CSRF002 was ported to Python (issue #971),
         and to 208 when SEC007 was ported to Go (issue #717),
-        and to 209 when PATH003 was ported to Rust (issue #968);
+        and to 209 when PATH003 was ported to Rust (issue #968), and
+        to 232 when SEC007 was ported to Rust (issue #780; above the
+        reserved merge-queue slots through 231);
         the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 209,
-                         "CACHE_VERSION must be 209 after the PATH003 Rust port (issue #968) landed on top of the SEC007 Go port (issue #717) landed on top of the CSRF002 Python port (issue #971) landed on top of TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 232,
+                         "CACHE_VERSION must be 232 after the SEC007 Rust port (issue #780) landed on top of the PATH003 Rust port (issue #968) landed on top of the SEC007 Go port (issue #717) landed on top of the CSRF002 Python port (issue #971) landed on top of TF011 S3 public access block guardrail (issue #1015) landed on top of TF012 (issue #1016) landed on top of the REDOS001 C# port (issue #912) landed on top of KUB006 broad capability detection landed on top of the COOKIE001 Go port (issue #77) landed on top of the PATH003 PHP port (issue #966) landed on top of the post-quantum CRY008-CRY011 rules landed on top of the ERR001 C# port (issue #709) landed on top of the LIB001 JS port (issue #970) landed on top of the SEC007 C# port (issue #779) landed on top of the LOG001 Rust port (issue #838) landed on top of the CRY003 Rust port (issue #696) landed on top of the DBG001 Rust port (issue #930) landed on top of the LIB001 PHP port (issue #924) landed on top of the TMO001 JS port (issue #857) landed on top of the SSTI001 C# port (issue #705) landed on top of the CORS002 C# port (issue #781) landed on top of the LIB002 Rust rule (issue #859) landed on top of Python taint learned function scope (issue #389) landed on top of the SES001 Python port (issue #927) landed on top of the SSH001 C# port (issue #711) landed on top of the DOS001 JavaScript port (issue #917) landed on top of the DOS001 C# port (issue #920) landed on top of the PATH003 JavaScript port (issue #923) landed on top of HDR002's Ruby gate widened to ActionController::API (issue #854 follow-up) landed on top of the XSS005 PHP/Blade port (issue #913) landed on top of the DOS001 Python port (issue #916) landed on top of the HDR002 Ruby port (issue #854) landed on top of the MASS001 Rust port (issue #915) landed on top of the XSS005 C# port (issue #848) landed on top of the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "                         "(issue #839) landed on top of the XPATH001 Rust port "

@@ -6,6 +6,22 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **SEC007 ported to Rust (fixes #780)** — a credential in a URL query
+  string now fires SEC007 (medium, CWE-598) in Rust files:
+  `reqwest::get` / `post` / `put` / `delete` / `head` / `patch`, an
+  inline `Client::new().get(...)` chain, and `.get(...)` / `.post(...)`
+  on a variable bound from `Client::new()` / `Client::builder()`
+  (gated on the file mentioning reqwest, like SSRF001). A
+  `format!`-built URL, a URL built in a variable (`let url =
+  format!("...?api_key={}", key); reqwest::get(&url)`), and the
+  existing sensitive-parameter set all fire. A credential sent in a
+  header (`.bearer_auth(...)`), a non-sensitive query parameter, a
+  credential in a POST body (`.form(...)`) and a sink named only in a
+  comment stay silent. Rust fixtures extended and covered by
+  selftest; `scan --rules` lists SEC007 with `py,js,rb,cs,go,rs`;
+  `CACHE_VERSION` 232 (above the reserved merge-queue slots through
+  231).
+
 - **PATH003 ported to Rust (fixes #968)** — a temp-dir path (`env::temp_dir()` or a `/tmp/` literal) built from `process::id()`, rand, time or a fixed name and written via `fs::write`, `File::create` or `OpenOptions` without `create_new(true)` now fires PATH003 (high, CWE-377): the name is guessable, so a local attacker can pre-create a symlink at that path and redirect the write. The build may sit in a variable (tracked forward in file order, so a reassignment to a safe value clears it), arrive across `+=` statements, or sit inline in the sink call. `tempfile::NamedTempFile`/`tempdir()`, `OpenOptions` with `create_new(true)`, a name built from an unknown (e.g. crypto-random) suffix, a build with no write, and commented-out or quoted sink text stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists PATH003 with `py,js,php,rs`; `CACHE_VERSION` 209.
 
 - **CSRF002 ported to Python (fixes #971)** — a Django view decorated
