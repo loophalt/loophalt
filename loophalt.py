@@ -468,6 +468,11 @@ CACHE_VERSION = 208
 # are now reported and caches need rescanning. Version 209 was
 # assigned by the maintainer for this PR (queue re-sequence).
 CACHE_VERSION = 209
+# v232: SEC007 now checks Rust files (issue #780), so credentials in
+# the query string of reqwest::get / Client calls are now reported
+# and caches need rescanning. Version 232 is above the maintainer's
+# reserved merge-queue slots through 231 on main 7c8ee94a.
+CACHE_VERSION = 232
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -20289,8 +20294,8 @@ _SEC007_PARAM_BARE = re.compile(  # loophalt: skip=SEC005
     r"(?i)(?:^|[?&\"'])" + _SEC007_PARAM_NAMES + "=")
 
 # Outbound HTTP client calls (the SSRF001 sink shapes; py + js from
-# issue #571, go from issue #717, rb from issue #719 — php/cs/rs are
-# follow-ups). Each sink carries the index of its URL argument: Go's
+# issue #571, go from issue #717, rb from issue #719, cs from issue
+# #779, rs from issue #780 — php is a follow-up). Each sink carries the index of its URL argument: Go's
 # http.NewRequest(method, url, body) and
 # http.NewRequestWithContext(ctx, method, url, body) put the URL
 # second / third, everything else first. Ruby mirrors the SSRF001
@@ -20319,6 +20324,11 @@ _SEC007_SINKS = {
     # whose message variable resolves via _sec007_url_expr.
     "cs": [(r"\.(GetAsync|PostAsync|SendAsync|GetStringAsync)\s*\(", 0),
            (r"new\s+HttpRequestMessage\s*\(", 1)],
+    # Rust reqwest free functions are self-gating on the `reqwest::`
+    # prefix; Client chains / client variables are added in
+    # rule_SEC007, gated on the file mentioning reqwest (mirrors
+    # SSRF001), so another crate's Client::new().get(...) is silent.
+    "rs": [(r"reqwest::(get|post|put|delete|head|patch)\s*\(", 0)],
 }
 
 
@@ -20338,6 +20348,12 @@ def _sec007_url_expr(lines, sink_lineno, sink_prefix, url_arg):
     expr = url_arg.strip()
     if not expr:
         return None
+    # Rust: reqwest takes &str, so the URL often arrives as &url /
+    # &format!(...) / url.as_str() — judge the inner expression.
+    expr = re.sub(r"^&(?:mut\s+)?", "", expr)
+    m_as = re.fullmatch(r"([A-Za-z_]\w*)\.as_str\(\s*\)", expr)
+    if m_as:
+        expr = m_as.group(1)
     # Ruby Net::HTTP takes a URI object: Net::HTTP.get(URI(url)).
     # Unwrap URI(...) / URI.parse(...) so a variable URL behind the
     # wrapper resolves like a bare variable argument.
@@ -20351,7 +20367,7 @@ def _sec007_url_expr(lines, sink_lineno, sink_prefix, url_arg):
         return None
     var = m.group(0)
     assign = re.compile(
-        r"(?:^|[;{])\s*(?:const\s+|let\s+|var\s+)?"
+        r"(?:^|[;{])\s*(?:const\s+|let\s+(?:mut\s+)?|var\s+)?"
         + re.escape(var)
         # Go multi-value assignment (``req, err := http.NewRequest``)
         # and the ``:=`` declare-and-assign form (issue #717).
@@ -20367,7 +20383,7 @@ def _sec007_url_expr(lines, sink_lineno, sink_prefix, url_arg):
 
 
 def rule_SEC007(ctx):
-    """Credential sent in a URL query string (fixes #571, #717, #719)."""
+    """Credential sent in a URL query string (fixes #571, #717, #719, #779, #780)."""
     if ctx.lang not in _SEC007_SINKS:
         return []
     pats = list(_SEC007_SINKS[ctx.lang])
@@ -20378,12 +20394,34 @@ def rule_SEC007(ctx):
         # package-level http.Get is already a sink above and the loop
         # reports one finding per line.
         pats.append((r"\b(client|http)\.(Get|Post|Do)\s*\(", 0))
+    if ctx.lang == "rs" and any("reqwest" in l for l in ctx.lines):
+        # Client chains need the receiver to be a reqwest client:
+        # `Client::new().get(...)` inline, or a variable bound from
+        # `Client::new()` / `Client::builder()` (bare or
+        # `reqwest::`-qualified), mirroring SSRF001/TIMEOUT001. The
+        # gate is the same file-local `reqwest` mention as SSRF001.
+        methods = r"(get|post|put|delete|head|patch)"
+        pats.append((r"reqwest::Client::new\s*\(\s*\)\s*\.\s*"
+                     + methods + r"\s*\(", 0))
+        pats.append((r"(?<![\w:])Client::new\s*\(\s*\)\s*\.\s*"
+                     + methods + r"\s*\(", 0))
+        receivers = set()
+        for line in ctx.lines:
+            m = re.search(
+                r"(?<![A-Za-z0-9_:])([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*"
+                r"(?:reqwest::)?Client::(?:new|builder)\s*\(", line)
+            if m and not re.search(
+                    r"Client::new\s*\(\s*\)\s*\.\s*" + methods, line):
+                receivers.add(m.group(1))
+        for recv in sorted(receivers):
+            pats.append((r"\b" + re.escape(recv) + r"\." + methods
+                         + r"\s*\(", 0))
     out = []
     for i, raw_line in enumerate(ctx.lines, 1):
         # A Go sink named only in a comment must stay silent; the
         # stripper is string-aware, so https:// in a URL survives.
-        line = _code_line(raw_line, ctx.lang) if ctx.lang == "go" \
-            else raw_line
+        line = _code_line(raw_line, ctx.lang) \
+            if ctx.lang in ("go", "rs") else raw_line
         for pat, url_index in pats:
             if ctx.lang == "rb":
                 # Ruby-aware collection: comment-stripped lines (a
@@ -22986,7 +23024,7 @@ RULES = [
     ("DISP001", ("rb", "php", "py", "go", "cs"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
-    ("SEC007", ("py", "js", "rb", "cs", "go"), rule_SEC007),
+    ("SEC007", ("py", "js", "rb", "cs", "go", "rs"), rule_SEC007),
     ("PERM001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_SSH001),
