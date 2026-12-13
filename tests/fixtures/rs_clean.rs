@@ -386,3 +386,12 @@ fn path003_unknown_suffix(data: &[u8], suffix: &str) {
     let p = std::env::temp_dir().join(format!("up-{}", suffix));
     std::fs::write(p, data).unwrap();
 }
+
+// --- Issue #780: SEC007 Rust port — header/body credentials stay silent ---
+async fn sec007_reqwest_header_credential(token: &str, pw: &str) {
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build().unwrap();
+    let _a = client.get("https://api.example.com/data").bearer_auth(token).send().await;
+    let _b = client.get("https://api.example.com/data?page=2").send().await;
+    let _c = client.post("https://api.example.com/login").form(&[("password", pw)]).send().await;
+    // reqwest::get("https://api.example.com/data?api_key=abc123") — removed.
+}
