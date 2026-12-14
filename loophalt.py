@@ -19675,8 +19675,9 @@ def rule_XXE002(ctx):
 # XSS005 — framework HTML-injection sinks beyond innerHTML (JS), plus Go
 # html/template escaping bypass via template.HTML, and text/template
 # rendered into HTTP responses (no escaping at all), plus C# / Razor
-# Html.Raw() escaping bypass (issue #848), and Blade `{!! ... !!}` raw
-# output (issue #913)
+# Html.Raw() escaping bypass (issue #848), Blade `{!! ... !!}` raw
+# output (issue #913), and Rust Tera/Askama `| safe` inline templates
+# (issue #850)
 # ---------------------------------------------------------------------------
 
 # User-input shapes Blade's unescaped output must be checked against.
@@ -19819,7 +19820,8 @@ def rule_XSS005(ctx):
     trusted HTML (py); raw() / .html_safe marking dynamic values as
     trusted HTML (rb); Html.Raw() rendering dynamic values without
     HTML encoding (cs, including .cshtml / .razor views); Blade {!! !!} unescaped
-    output of user input (php)."""
+    output of user input (php); Tera / Askama `| safe` on a template
+    variable in an inline template (rs, issue #850)."""
     if ctx.lang == "php":
         return _xss005_php_blade(ctx)
     out = []
@@ -19910,6 +19912,80 @@ def rule_XSS005(ctx):
                     "(escaping bypass)", i, py_why, py_fix,
                     taint=_taint_note(taint_var, taint_src,
                                       "Markup.format")))
+        return out
+    if ctx.lang == "rs":
+        text = "\n".join(ctx.lines)
+        low = text.lower()
+        if "tera" not in low and "askama" not in low:
+            return out
+        rs_why = ("The Tera / Askama `| safe` filter switches off "
+                  "automatic HTML escaping for that value. Anything "
+                  "user-controlled flowing into it is stored/reflected "
+                  "XSS — the same hole as template.HTML() in Go "
+                  "(XSS005) through a Rust door.")
+        rs_fix = ("Drop `| safe` and let Tera / Askama escape the "
+                  "value; only mark strings you fully control as "
+                  "safe, or escape/sanitize the value first.")
+        # Inline templates only: .html template files are not scanned
+        # as Rust, so the visible shape is a template string literal
+        # in the .rs file — render_str / Tera::one_off / an Askama
+        # #[template(source = "...")] attribute, or a variable holding
+        # such a literal passed to one of those sinks. A `| safe` on
+        # a literal ({{ "<b>hi</b>" | safe }}), on a number, or after
+        # an escape filter ({{ name | escape | safe }}) stays silent,
+        # as does a sink named only in a comment.
+        safe_re = re.compile(
+            r"\{\{\s*(.+?)\s*\|\s*safe\b[^}]*\}\}")
+        def _unsafe_expr(tpl):
+            for m in safe_re.finditer(tpl):
+                expr = m.group(1).strip().lstrip("\\").strip()
+                if not expr:
+                    continue
+                if expr[0] in (chr(34), chr(39)) or re.fullmatch(r"[0-9][0-9_.]*", expr):
+                    continue  # literal marked safe: static HTML
+                filters = [f.strip().split("(")[0].strip()
+                           for f in expr.split("|")[1:]]
+                if any(f in ("escape", "e") for f in filters):
+                    continue  # escaped before safe: inert
+                return True
+            return False
+        # Variables holding an inline-template literal.
+        # var -> [(line, is_unsafe_template_literal)] in file order, so
+        # a same-named variable in another function (or a reassignment
+        # to a fixed template) does not leak into a sink.
+        tpl_vars = {}
+        for ln, line in enumerate(ctx.lines, 1):
+            code = _code_line(line, "rs")
+            m = re.search(
+                r"\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=]+)?=\s*"
+                r"(?:r#*)?\"((?:[^\"\\]|\\.)*)\"", code)
+            if m:
+                tpl_vars.setdefault(m.group(1), []).append(
+                    (ln, _unsafe_expr(m.group(2))))
+        sink = (r"(?:\.\s*render_str\s*\(|\bTera\s*::\s*one_off\s*\(|"
+                r"#\s*\[\s*template\s*\(\s*source\s*=)")
+        for i, line in enumerate(ctx.lines, 1):
+            code = _code_line(line, "rs")
+            m = re.search(sink, code)
+            if not m or _in_string(code, m.start(), "rs"):
+                continue
+            rest = code[m.end():]
+            hit = False
+            lit = re.match(r"\s*&?\s*(?:r#*)?\"((?:[^\"\\]|\\.)*)\"",
+                           rest)
+            if lit:
+                hit = _unsafe_expr(lit.group(1))
+            else:
+                var = re.match(r"\s*&?\s*(\w+)\b", rest)
+                if var:
+                    prior = [u for ln, u in tpl_vars.get(var.group(1), [])
+                             if ln < i]
+                    hit = bool(prior and prior[-1])
+            if hit:
+                out.append(ctx.hit(
+                    "XSS005", "high",
+                    "Tera / Askama `| safe` on a template variable "
+                    "(escaping bypass)", i, rs_why, rs_fix))
         return out
     if ctx.lang == "rb":
         rb_why = ("raw() and .html_safe mark a string as trusted HTML, "
@@ -23881,7 +23957,7 @@ RULES = [
     ("CMP001", ("js", "py", "go", "php", "rb", "cs"), rule_CMP001),
     ("REDIR002", ("js",), rule_REDIR002),
     ("XXE002", ("js",), rule_XXE002),
-    ("XSS005", ("js", "go", "py", "rb", "cs", "php"), rule_XSS005),
+    ("XSS005", ("js", "go", "py", "rb", "cs", "php", "rs"), rule_XSS005),
     ("DESER002", ("js", "py"), rule_DESER002),
     ("XSS006", ("py",), rule_XSS006),
     ("DESER003", ("rb",), rule_DESER003),

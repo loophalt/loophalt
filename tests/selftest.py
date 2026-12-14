@@ -391,7 +391,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005", "TLS002", "CLEAR001", "XPATH001", "MASS001", "LIB002", "DBG001", "CRY003", "LOG001", "CRY008", "CRY009", "CRY010", "CRY011", "PATH003", "LOG002", "ERR001", "REDIR001"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005", "TLS002", "CLEAR001", "XPATH001", "MASS001", "LIB002", "DBG001", "CRY003", "LOG001", "CRY008", "CRY009", "CRY010", "CRY011", "PATH003", "LOG002", "ERR001", "REDIR001", "XSS005"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -520,7 +520,7 @@ PINNED_MATRIX = {
     ("TLS005", "cs"), ("TLS006", "js"), ("TLS006", "py"), ("TMO001", "go"), ("TMO001", "js"), ("UPL001", "cs"), ("UPL001", "go"), ("UPL001", "js"),
     ("UPL001", "php"), ("UPL001", "py"), ("UPL001", "rb"), ("XPATH001", "js"), ("XPATH001", "php"),
     ("XPATH001", "py"), ("XPATH001", "rb"), ("XSS001", "js"), ("XSS002", "js"), ("XSS003", "js"),
-    ("XSS004", "php"), ("XSS005", "cs"), ("XSS005", "go"), ("XSS005", "js"), ("XSS005", "php"), ("XSS005", "py"), ("XSS005", "rb"), ("XSS006", "py"),
+    ("XSS004", "php"), ("XSS005", "cs"), ("XSS005", "go"), ("XSS005", "js"), ("XSS005", "php"), ("XSS005", "py"), ("XSS005", "rb"), ("XSS005", "rs"), ("XSS006", "py"),
     ("XSS007", "rb"), ("XSS008", "cs"), ("XXE001", "php"), ("XXE001", "py"), ("XXE002", "js"),
     ("ZIP001", "go"), ("ZIP001", "js"), ("ZIP001", "php"), ("ZIP001", "py"),
     ("ZIP001", "rb"), ("ZIP001", "cs"),
@@ -21571,6 +21571,56 @@ class TestHdr002Cs(unittest.TestCase):
         self.assertEqual(self._scan_cs(
             'class Plain { void M(HttpResponse Response) { '
             'Response.Headers.Add("Strict-Transport-Security", "max-age=60"); } }\n'), [])
+
+
+
+class TestXss005Rust(unittest.TestCase):
+    """Issue #850: XSS005 Rust Tera/Askama `| safe` inline templates."""
+
+    def _scan_rs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".rs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "XSS005"]
+        finally:
+            os.unlink(path)
+
+    def test_safe_on_variable_fires_high(self):
+        cases = [
+            "use tera::{Tera, Context};\n"
+            "fn page(name: &str, ctx: &Context) -> String {\n"
+            "    let mut tera = Tera::default();\n"
+            '    tera.render_str("Hello {{ name | safe }}", ctx).unwrap()\n}\n',
+            "use tera::{Tera, Context};\n"
+            "fn page(ctx: &Context) {\n"
+            '    let tpl = "<div>{{ bio|safe }}</div>";\n'
+            "    let mut tera = Tera::default();\n"
+            "    let _ = tera.render_str(tpl, ctx).unwrap();\n}\n",
+            "use askama::Template;\n"
+            '#[template(source = "Hello {{ name | safe }}", ext = "html")]\n'
+            "struct Page { name: String }\n",
+        ]
+        for src in cases:
+            hits = self._scan_rs(src)
+            self.assertEqual(len(hits), 1, f"expected 1 XSS005 for:\n{src}")
+            self.assertEqual(hits[0].severity, "high")
+
+    def test_literal_escaped_and_comment_silent(self):
+        clean = (
+            "use tera::{Tera, Context};\n"
+            "fn page(ctx: &Context) {\n"
+            "    let mut tera = Tera::default();\n"
+            '    let _a = tera.render_str("Hello {{ name }}", ctx).unwrap();\n'
+            '    let _b = tera.render_str("{{ name | escape | safe }}", ctx).unwrap();\n'
+            '    // let _c = tera.render_str("{{ name | safe }}", ctx).unwrap();\n'
+            "}\n")
+        self.assertEqual(self._scan_rs(clean), [])
+
 
 
 if __name__ == "__main__":
