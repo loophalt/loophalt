@@ -359,3 +359,8 @@ const mailer25 = nodemailer.createTransport({ // TLS006
   host: 'smtp.example.com',
   port: 25,
 });
+
+// --- Issue #1081: GraphQL introspection enabled (GQL001) ---
+const { ApolloServer } = require('@apollo/server');
+const gqlServer = new ApolloServer({ typeDefs, resolvers, introspection: true }); // GQL001
+const gqlDev = createGraphQLServer({ graphiql: true }); // GQL001

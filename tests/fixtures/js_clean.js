@@ -245,3 +245,9 @@ const libNote = "koffi.load(req.query.lib)"; // LIB001-safe: sink named in a str
 const secureMailer = nodemailer.createTransport({ host: 'smtp.example.com', port: 465, secure: true }); // TLS006-safe: implicit TLS
 const starttlsMailer = nodemailer.createTransport({ host: 'smtp.example.com', port: 587, secure: false }); // TLS006-safe: STARTTLS upgrade
 const secure25Mailer = nodemailer.createTransport({ host: 'smtp.example.com', port: 25, secure: true }); // TLS006-safe: TLS on
+
+// --- Issue #1081: GQL001 safe counterparts (must stay silent) ---
+const gqlSafe = new ApolloServer({ typeDefs, resolvers, introspection: false }); // GQL001-safe: disabled
+const gqlEnv = new ApolloServer({ introspection: process.env.NODE_ENV !== 'production' }); // GQL001-safe: env-gated
+// const gqlCommented = new ApolloServer({ introspection: true }); // GQL001-safe: commented out
+const gqlNote = "introspection: true"; // GQL001-safe: pattern named in a string

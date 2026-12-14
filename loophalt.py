@@ -24190,6 +24190,36 @@ def rule_EXTRACT001(ctx):
     return out
 
 
+
+def rule_GQL001(ctx):
+    """GraphQL introspection / GraphiQL enabled in server config (JS)."""
+    if ctx.lang != "js":
+        return []
+    out = []
+    pat = re.compile(r"""["']?\b(introspection|graphiql)["']?\s*:\s*(true)\b""")
+    for i, line in enumerate(ctx.lines, 1):
+        for m in pat.finditer(line):
+            # A match named only inside a string literal is inert text;
+            # a quoted *key* still fires because the `true` is code.
+            if _in_string(line, m.start(2), ctx.lang):
+                continue
+            out.append(ctx.hit(
+                "GQL001", "medium",
+                "GraphQL introspection/GraphiQL enabled in server config",
+                i,
+                "Setting introspection/graphiql: true publishes the full "
+                "GraphQL "
+                "schema — every type, field and mutation — to "
+                "unauthenticated callers, giving attackers a complete "
+                "map of the API for reconnaissance (CWE-200). Apollo "
+                "Server disables introspection in production by "
+                "default for exactly this reason.",
+                "Disable introspection/GraphiQL in production "
+                "(introspection: false), or gate it on a non-production "
+                "environment check."))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Rule registry
 
@@ -24343,6 +24373,7 @@ RULES = [
     ("KUB006", ("yaml",), rule_KUB006),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
     ("SES001", ("php", "py", "rb"), rule_SES001),
+    ("GQL001", ("js",), rule_GQL001),
 
 ]
 
@@ -24465,7 +24496,7 @@ RULE_CWE = {
     "CRLF002": "CWE-113",
     "CMP001": "CWE-208",
     # Session fixation (CWE-384).
-    "SES001": "CWE-384",
+    "SES001": "CWE-384", "GQL001": "CWE-200",
 }
 
 

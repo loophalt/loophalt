@@ -325,7 +325,7 @@ EXPECTED = {
                    "REDOS001", "REDOS002", "LOG001", "LOG002", "ZIP001", "TLS002", "CRY001", "CRY005",
                    "LDAP001", "CSRF001", "HDR001", "DESER001", "DBG001",
                    "CRY002", "CRY003", "SEC003", "SEC004", "XPATH001", "CRY006", "EVAL005",
-                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "SEC007", "EVAL008", "TIMEOUT001", "DOS001", "TMO001", "LIB001", "CRY008", "CRY009", "CRY010", "CRY011", "TLS006"},
+                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "SEC007", "EVAL008", "TIMEOUT001", "DOS001", "TMO001", "LIB001", "CRY008", "CRY009", "CRY010", "CRY011", "TLS006", "GQL001"},
     "ts_vuln.ts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.mts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.cts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
@@ -505,7 +505,7 @@ PINNED_MATRIX = {
     ("SEC006", "cs"), ("SEC006", "go"), ("SEC006", "js"), ("SEC006", "php"),
     ("SEC006", "py"), ("SEC006", "rb"), ("SEC006", "rs"),
     ("SEC007", "cs"), ("SEC007", "go"), ("SEC007", "js"), ("SEC007", "py"), ("SEC007", "rb"), ("SEC007", "php"),
-    ("SES001", "php"), ("SES001", "py"), ("SES001", "rb"),
+    ("SES001", "php"), ("SES001", "py"), ("SES001", "rb"), ("GQL001", "js"),
     ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
     ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSH001", "py"),
     ("SSH001", "rs"), ("SSH001", "cs"),
@@ -1894,8 +1894,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 138, "SARIF should list all 138 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 138,
+        self.assertEqual(len(rules), 139, "SARIF should list all 139 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 139,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -2213,7 +2213,7 @@ class TestFixtures(unittest.TestCase):
         validate_sarif(doc, self)
 
     def test_sarif_zero_findings_full_rules(self):
-        """A clean scan (0 results) still lists all 138 rules with full        descriptions and help links (issue #7), and the empty document
+        """A clean scan (0 results) still lists all 139 rules with full        descriptions and help links (issue #7), and the empty document
         validates — zero results is a valid SARIF document, not a
         defect (Sourcery follow-up to PRs #65/#67)."""
         code, sarif = scan_sarif(os.path.join(FIX, "py_clean.py"))
@@ -2221,7 +2221,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 138)
+        self.assertEqual(len(rules), 139)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -2632,7 +2632,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("138 rules total", proc.stdout)
+        self.assertIn("139 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2973,8 +2973,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 138,
-                         "--rules should list 138 rule IDs")
+        self.assertEqual(len(ids), 139,
+                         "--rules should list 139 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -21669,6 +21669,42 @@ class TestTf007(unittest.TestCase):
             '  # authorization_type = "NONE"\n'
             '  description = "authorization_type = \\"NONE\\""\n'
             '}\n')), 0)
+
+
+
+class TestGql001(unittest.TestCase):
+    """Issue #1081: GQL001 — GraphQL introspection/graphiql enabled in a
+    JS server config fires; false, env-gated, commented and string forms
+    stay silent."""
+
+    def test_issue1081_gql001(self):
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def gql(src):
+            with tempfile.NamedTemporaryFile(
+                    suffix=".js", mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                return [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "GQL001"]
+            finally:
+                os.unlink(path)
+
+        self.assertEqual(len(gql(
+            "const s = new ApolloServer({ typeDefs, resolvers, "
+            "introspection: true });\n")), 1)
+        self.assertEqual(len(gql(
+            "const s = createServer({ graphiql: true });\n")), 1)
+        self.assertEqual(len(gql(
+            "const s = new ApolloServer({ introspection: false });\n")), 0)
+        self.assertEqual(len(gql(
+            "const s = new ApolloServer({ introspection: "
+            "process.env.NODE_ENV !== 'production' });\n")), 0)
+        self.assertEqual(len(gql(
+            "// const s = new ApolloServer({ introspection: true });\n"
+            "const note = \"introspection: true\";\n")), 0)
 
 
 class TestKubernetesSeccomp(unittest.TestCase):

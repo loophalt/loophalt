@@ -1,0 +1,1 @@
+- **GQL001 new rule (fixes #1081)** — GraphQL `introspection: true` / `graphiql: true` in a JS server config (e.g. Apollo Server) now fires; `introspection: false`, env-gated values, commented-out forms and the pattern named only in a string stay silent. Fixtures in `js_vuln.js`/`js_clean.js`, EXPECTED/PINNED_MATRIX entries and docs rows added; rule count +1.
