@@ -12170,7 +12170,8 @@ _DBG001_PATS = {
            re.compile(r"_\s+\"expvar\""),
            re.compile(r"\bexpvar\.Handler\s*\(")],
     "php": [re.compile(r"ini_set\s*\(\s*['\"]display_errors['\"]\s*,\s*['\"]?1"),
-            re.compile(r"(?i)\bdisplay_errors\s*=\s*On")],
+            re.compile(r"(?i)\bdisplay_errors\s*=\s*On"),
+            re.compile(r"\bphpinfo\s*\(\s*\)")],
 }
 
 
@@ -23334,6 +23335,175 @@ def rule_DOCK001(ctx):
         "`USER <name>` before the entrypoint.")]
 
 
+def rule_DOCK009(ctx):
+    """Dockerfile RUN chmod creates a setuid or setgid binary."""
+    pats = {"docker": [
+        r"(?i)^\s*RUN\s+.*chmod\s+(?:[0-9]*[24][0-9]{3}|[a-z]*u\+s|[a-z]*g\+s)",
+    ]}
+    return regex_rule(
+        ctx, "DOCK009", "high",
+        "Setuid or setgid binary created", pats,
+        "setuid/setgid binaries inside a container allow the app user to "
+        "run code as root or another user without sudo, escalating their "
+        "privileges. The image should not ship with setuid/setgid binaries "
+        "unless the app specifically needs them.",
+        "Remove chmod u+s, chmod g+s, and 4xxx/2xxx octal modes from the "
+        "image. If the app needs to run privileged steps, use sudo or "
+        "execute those steps before switching to an unprivileged USER.")
+
+
+def rule_DOCK010(ctx):
+    """Dockerfile EXPOSE publishes sensitive admin ports."""
+    pats = {"docker": [
+        r"(?i)^\s*EXPOSE\s+(?:2375|22|3389)",
+    ]}
+    return regex_rule(
+        ctx, "DOCK010", "high",
+        "Sensitive admin port exposed", pats,
+        "EXPOSE 2375 (Docker daemon), 22 (SSH), or 3389 (RDP) in a container "
+        "image documents that the image exposes unauthenticated admin access. "
+        "Orchestrators and developers act on EXPOSE, so publishing these ports "
+        "makes it easy to accidentally expose the container's admin interface "
+        "to the network.",
+        "Remove EXPOSE for admin ports. If the container must accept admin "
+        "connections, document the port in a comment and require explicit "
+        "port binding at runtime (never default to exposing it).")
+
+
+def rule_DOCK011(ctx):
+    """Dockerfile RUN fetches code or packages over cleartext HTTP."""
+    pats = {"docker": [
+        r"(?i)^\s*RUN\s+.*git\s+clone\s+http://",
+        r"(?i)^\s*RUN\s+.*pip\s+(?:install|download)\s+.*--index-url\s+http://",
+        r"(?i)^\s*RUN\s+.*curl\s+http://.*\|.*(?:sh|bash|python)",
+        r"(?i)^\s*RUN\s+.*wget\s+http://.*\|.*(?:sh|bash|python)",
+    ]}
+    return regex_rule(
+        ctx, "DOCK011", "high",
+        "Fetches code or packages over cleartext HTTP", pats,
+        "git clone http://, pip --index-url http://, and curl/wget piped to "
+        "shell over HTTP allows man-in-the-middle (MITM) attacks to inject "
+        "malicious code or packages into the image at build time. Use HTTPS "
+        "for all fetches.",
+        "Replace http:// with https:// for all git clone, pip, curl, and "
+        "wget commands. If the upstream does not support HTTPS, consider "
+        "vendoring the dependencies or using a secure mirror.")
+
+
+def rule_DOCK012(ctx):
+    """Dockerfile ENV sets debug or development mode flags."""
+    pats = {"docker": [
+        r"(?i)^\s*ENV\s+FLASK_DEBUG\s*=\s*1",
+        r"(?i)^\s*ENV\s+NODE_ENV\s*=\s*development",
+        r"(?i)^\s*ENV\s+DEBUG\s*=\s*true",
+        r"(?i)^\s*ENV\s+DJANGO_DEBUG\s*=\s*true",
+        r"(?i)^\s*ENV\s+ASPNETCORE_ENVIRONMENT\s*=\s*Development",
+    ]}
+    return regex_rule(
+        ctx, "DOCK012", "medium",
+        "Debug or development mode enabled in ENV", pats,
+        "ENV variables baking in debug mode (FLASK_DEBUG=1, NODE_ENV=development, "
+        "DEBUG=true, etc.) into the image ensure that every container spawned "
+        "from that image ships with debug mode enabled, exposing stack traces, "
+        "config, and the interactive debugger to anyone who triggers an error.",
+        "Remove debug/development ENV flags from the Dockerfile. Set them at "
+        "runtime via environment variables or config files, gated behind "
+        "deployment environment checks (dev/staging/production).")
+
+
+
+def rule_DOCK009(ctx):
+    """Dockerfile RUN chmod creates a setuid or setgid binary."""
+    pats = {"docker": [
+        r"(?i)^\s*RUN\s+.*chmod\s+(?:[0-9]*[24][0-9]{3}|[a-z]*u\+s|[a-z]*g\+s)",
+    ]}
+    return regex_rule(
+        ctx, "DOCK009", "high",
+        "Setuid or setgid binary created", pats,
+        "setuid/setgid binaries inside a container allow the app user to "
+        "run code as root or another user without sudo, escalating their "
+        "privileges. The image should not ship with setuid/setgid binaries "
+        "unless the app specifically needs them.",
+        "Remove chmod u+s, chmod g+s, and 4xxx/2xxx octal modes from the "
+        "image. If the app needs to run privileged steps, use sudo or "
+        "execute those steps before switching to an unprivileged USER.")
+
+
+def rule_DOCK010(ctx):
+    """Dockerfile EXPOSE publishes sensitive admin ports."""
+    pats = {"docker": [
+        r"(?i)^\s*EXPOSE\s+(?:2375|22|3389)",
+    ]}
+    return regex_rule(
+        ctx, "DOCK010", "high",
+        "Sensitive admin port exposed", pats,
+        "EXPOSE 2375 (Docker daemon), 22 (SSH), or 3389 (RDP) in a container "
+        "image documents that the image exposes unauthenticated admin access. "
+        "Orchestrators and developers act on EXPOSE, so publishing these ports "
+        "makes it easy to accidentally expose the container's admin interface "
+        "to the network.",
+        "Remove EXPOSE for admin ports. If the container must accept admin "
+        "connections, document the port in a comment and require explicit "
+        "port binding at runtime (never default to exposing it).")
+
+
+def rule_DOCK011(ctx):
+    """Dockerfile RUN fetches code or packages over cleartext HTTP."""
+    pats = {"docker": [
+        r"(?i)^\s*RUN\s+.*git\s+clone\s+http://",
+        r"(?i)^\s*RUN\s+.*pip\s+(?:install|download)\s+.*--index-url\s+http://",
+        r"(?i)^\s*RUN\s+.*curl\s+http://.*\|.*(?:sh|bash|python)",
+        r"(?i)^\s*RUN\s+.*wget\s+http://.*\|.*(?:sh|bash|python)",
+    ]}
+    return regex_rule(
+        ctx, "DOCK011", "high",
+        "Fetches code or packages over cleartext HTTP", pats,
+        "git clone http://, pip --index-url http://, and curl/wget piped to "
+        "shell over HTTP allows man-in-the-middle (MITM) attacks to inject "
+        "malicious code or packages into the image at build time. Use HTTPS "
+        "for all fetches.",
+        "Replace http:// with https:// for all git clone, pip, curl, and "
+        "wget commands. If the upstream does not support HTTPS, consider "
+        "vendoring the dependencies or using a secure mirror.")
+
+
+def rule_DOCK012(ctx):
+    """Dockerfile ENV sets debug or development mode flags."""
+    pats = {"docker": [
+        r"(?i)^\s*ENV\s+FLASK_DEBUG\s*=\s*1",
+        r"(?i)^\s*ENV\s+NODE_ENV\s*=\s*development",
+        r"(?i)^\s*ENV\s+DEBUG\s*=\s*true",
+        r"(?i)^\s*ENV\s+DJANGO_DEBUG\s*=\s*true",
+        r"(?i)^\s*ENV\s+ASPNETCORE_ENVIRONMENT\s*=\s*Development",
+    ]}
+    return regex_rule(
+        ctx, "DOCK012", "medium",
+        "Debug or development mode enabled in ENV", pats,
+        "ENV variables baking in debug mode (FLASK_DEBUG=1, NODE_ENV=development, "
+        "DEBUG=true, etc.) into the image ensure that every container spawned "
+        "from that image ships with debug mode enabled, exposing stack traces, "
+        "config, and the interactive debugger to anyone who triggers an error.",
+        "Remove debug/development ENV flags from the Dockerfile. Set them at "
+        "runtime via environment variables or config files, gated behind "
+        "deployment environment checks (dev/staging/production).")
+
+
+def rule_PROXY001(ctx):
+    """Express HTTP server trusts proxy headers without validation."""
+    pats = {"js": [
+        r"(?i)\bapp\.set\s*\(\s*['\"]trust\s+proxy['\"]\s*,\s*true\s*\)",
+    ]}
+    return regex_rule(
+        ctx, "PROXY001", "high",
+        "Express trust proxy enabled without validation", pats,
+        "app.set('trust proxy', true) tells Express to trust the X-Forwarded-For "
+        "header from any source, allowing an attacker to forge request IP addresses. "
+        "This breaks authentication, rate limiting, and abuse detection that rely "
+        "on client IP.",
+        "Either remove trust proxy, or validate it against a whitelist of trusted "
+        "proxy IPs: app.set('trust proxy', ['127.0.0.1', '::1', 'trusted.ip'])")
+
+
 def rule_DOCK002(ctx):
     """Base image unpinned or tagged :latest."""
     out = regex_rule(
@@ -24166,7 +24336,13 @@ RULES = [
     ("DOCK003", ("docker",), rule_DOCK003),
     ("DOCK004", ("docker",), rule_DOCK004),
     ("DOCK005", ("docker",), rule_DOCK005),
-    ("TMO001", ("go", "js"), rule_TMO001),
+    ("DOCK009", ("docker",), rule_DOCK009),
+    ("DOCK010", ("docker",), rule_DOCK010),
+    ("DOCK011", ("docker",), rule_DOCK011),
+    ("DOCK012", ("docker",), rule_DOCK012),
+    ("DOCK009", ("docker",), rule_DOCK009),
+    ("PROXY001", ("js",), rule_PROXY001),
+    ("TMO001", ("go", "js", "php"), rule_TMO001),
     ("XSS007", ("rb",), rule_XSS007),
     ("XSS008", ("cs",), rule_XSS008),
     ("LS001", ("js",), rule_LS001),
@@ -24227,7 +24403,7 @@ RULE_CWE = {
     # baked-in secrets (CWE-798).
     "ASSERT001": "CWE-617", "CLEAR001": "CWE-319",
     "DOCK001": "CWE-250", "DOCK002": "CWE-829", "DOCK003": "CWE-798",
-    "DOCK004": "CWE-829", "DOCK005": "CWE-250",
+    "DOCK004": "CWE-829", "DOCK005": "CWE-250", "DOCK009": "CWE-250", "DOCK010": "CWE-250", "DOCK011": "CWE-295", "DOCK012": "CWE-489", "PROXY001": "CWE-345",
     # wave 3: Rails XSS (CWE-79), web-storage tokens (CWE-922),
     # postMessage origin (CWE-707), pprof exposure (CWE-489 family —
     # debug code in production), zip-slip extraction (CWE-22).
