@@ -421,4 +421,12 @@ fn err001_safe(err: anyhow::Error, correlation_id: &str) {
     // .body(err.to_string())
     let example = ".body(err.to_string())";
     let _ = (_a, _b, _c, example);
+// XSS005 clean (issue #850): auto-escaped interpolation, a literal
+// marked safe, and a value escaped before `| safe` stay silent.
+fn profile_page_safe(tera: &mut tera::Tera, ctx: &tera::Context) -> String {
+    let _a = tera.render_str("Hello {{ name }}", ctx).unwrap(); // XSS005-safe: escaped
+    let _b = tera.render_str("{{ \"<b>static</b>\" | safe }}", ctx).unwrap(); // XSS005-safe: literal
+    let _c = tera.render_str("{{ name | escape | safe }}", ctx).unwrap(); // XSS005-safe: escaped first
+    // let _d = tera.render_str("{{ name | safe }}", ctx).unwrap(); // XSS005-safe: commented out
+    _a
 }
