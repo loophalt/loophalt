@@ -31,3 +31,6 @@ securityContext:
     type: Unconfined
   capabilities:
     add: ["SYS_ADMIN"]
+  seLinuxOptions:
+    type: spc_t
+  seLinuxOptions: {type: unconfined_t}

@@ -24923,7 +24923,7 @@ def _yaml_block_values(ctx):
                 yield flow[0], flow[1], " ".join(flow[2])
                 flow = None
             continue
-        match = re.match(r"\s*(?:-\s+)?(?P<key>[\w-]+):\s*(?P<value>.*)$", line)
+        match = re.match(r"\s*(?:-\s+)?(?P<key>[\w./-]+):\s*(?P<value>.*)$", line)
         item = re.match(r"\s*-\s+(.+)$", line) if match is None else None
         # YAML permits a sequence at the same indentation as its key.
         while parents and (indent < parents[-1][0] or
@@ -24953,6 +24953,33 @@ def _yaml_block_values(ctx):
                 yield number, tuple(key for _, key in parents), value
         else:
             parents.clear()
+
+
+def rule_KUB017(ctx):
+    """Kubernetes seLinuxOptions type disables SELinux confinement."""
+    out = []
+    for number, path, value in _yaml_block_values(ctx):
+        unsafe = False
+        if path[-2:] == ("seLinuxOptions", "type"):
+            unsafe = value.strip("\"'") in ("spc_t", "unconfined_t")
+        elif path and path[-1] in ("seLinuxOptions", "securityContext") \
+                and value.startswith("{"):
+            # Flow form: seLinuxOptions: {type: spc_t}
+            unsafe = bool(re.search(
+                r"\btype\s*:\s*[\"'']?(?:spc_t|unconfined_t)[\"'']?\s*[,}]",
+                value))
+        if unsafe:
+            out.append(ctx.hit(
+                "KUB017", "high",
+                "Kubernetes seLinuxOptions type disables SELinux confinement",
+                number,
+                "spc_t / unconfined_t runs the container effectively "
+                "unconfined by SELinux, so a compromised process is no "
+                "longer separated from host files and other containers "
+                "by mandatory access control.",
+                "Use a restricted SELinux type such as container_t, or "
+                "omit seLinuxOptions to keep the runtime default."))
+    return out
 
 
 def rule_KUB007(ctx):
@@ -25476,6 +25503,7 @@ RULES = [
     ("KUB004", ("yaml",), rule_KUB004),
     ("KUB007", ("yaml",), rule_KUB007),
     ("KUB006", ("yaml",), rule_KUB006),
+    ("KUB017", ("yaml",), rule_KUB017),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
     ("SES001", ("php", "py", "rb"), rule_SES001),
 
@@ -25530,6 +25558,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "KUB001": "CWE-250", "KUB002": "CWE-250",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
+    "KUB017": "CWE-693",
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",
     "SQLI004": "CWE-89", "SQLI005": "CWE-89", "SQLI006": "CWE-89", "SQLI007": "CWE-89",
