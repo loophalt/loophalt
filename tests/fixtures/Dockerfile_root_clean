@@ -1,0 +1,8 @@
+# Fixture: build as root, then switch to an unprivileged user (issue #1022).
+# USER root
+FROM python:3.12.1
+RUN groupadd -r app && useradd -r -g app app
+USER root
+RUN chown -R app:app /app
+USER app
+CMD ["python", "app.py"]

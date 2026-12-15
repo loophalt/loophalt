@@ -415,7 +415,7 @@ CLEAN = ["py_concat_clean.py", "php_concat_clean.php",
          "go_text_template_clean.go", "ruby_clean.rb", "ruby_clean.erb",
          "ruby_redirect_clean.rb", "tf_clean.tf", "k8s_clean.yaml",
          "cs_clean.cs", "cs_razor_clean.cshtml",
-         "rs_clean.rs", "Dockerfile_clean", "vue_clean.vue",
+         "rs_clean.rs", "Dockerfile_clean", "Dockerfile_root_clean", "vue_clean.vue",
          "svelte_clean.svelte", "py_django_csrf_clean.py",
          "ruby_sinatra_csrf_clean.rb",
          "deser_torch_clean.py"]
@@ -13116,6 +13116,39 @@ class TestFixtures(unittest.TestCase):
             vulns = report["vulnerabilities"]
             self.assertEqual(len(vulns), 2)
             self.assertEqual(len({v["id"] for v in vulns}), 2)
+
+
+class TestDock001RootUser(unittest.TestCase):
+    """Issue #1022: an explicit final USER root/0 must fire DOCK001;
+    switching back to an unprivileged user stays silent."""
+
+    def _dock001_lines(self, code):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "Dockerfile")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(code)
+            _code, findings = scan(path)
+        return [f["line"] for f in findings if f["rule_id"] == "DOCK001"]
+
+    def test_explicit_root_final_user_fires(self):
+        base = "FROM python:3.12.1\n{user}\nCMD [\"python\", \"app.py\"]\n"
+        for user in ("USER root", "USER 0", "USER root:root", "USER 0:0",
+                     "user Root"):
+            with self.subTest(user=user):
+                self.assertEqual(self._dock001_lines(base.format(user=user)),
+                                 [2])
+
+    def test_switch_back_and_commented_root_stay_silent(self):
+        self.assertEqual(self._dock001_lines(
+            "FROM python:3.12.1\nUSER root\nUSER app\n"), [])
+        self.assertEqual(self._dock001_lines(
+            "FROM python:3.12.1\n# USER root\nUSER app\n"), [])
+        self.assertEqual(self._dock001_lines(
+            "FROM python:3.12.1\nUSER 1000:1000\n"), [])
+
+    def test_no_user_behaviour_unchanged(self):
+        self.assertEqual(self._dock001_lines(
+            "FROM python:3.12.1\nCMD [\"python\", \"app.py\"]\n"), [1])
 
 
 class TestNosqlPhp(unittest.TestCase):

@@ -4,6 +4,10 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ## Unreleased
 
+### Fixed
+
+- **DOCK001 now flags an explicit final `USER root` (fixes #1022)** — previously any `USER` instruction silenced the rule, so `USER root` (or `USER 0`, optionally with a group) as the last user scanned clean even though the container runs as root. The rule now judges the last `USER` instruction: root/0 fires DOCK001 at that line, while the build-as-root-then-switch pattern (`USER root` … `USER app`) and the no-USER behaviour are unchanged. Commented-out `USER` lines stay silent. `Dockerfile_vuln` now ends in `USER root`, a new `Dockerfile_root_clean` fixture covers the switch-back pattern, covered by selftest.
+
 ### Added
 
 - **PATH003 ported to Rust (fixes #968)** — a temp-dir path (`env::temp_dir()` or a `/tmp/` literal) built from `process::id()`, rand, time or a fixed name and written via `fs::write`, `File::create` or `OpenOptions` without `create_new(true)` now fires PATH003 (high, CWE-377): the name is guessable, so a local attacker can pre-create a symlink at that path and redirect the write. The build may sit in a variable (tracked forward in file order, so a reassignment to a safe value clears it), arrive across `+=` statements, or sit inline in the sink call. `tempfile::NamedTempFile`/`tempdir()`, `OpenOptions` with `create_new(true)`, a name built from an unknown (e.g. crypto-random) suffix, a build with no write, and commented-out or quoted sink text stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists PATH003 with `py,js,php,rs`; `CACHE_VERSION` 209.

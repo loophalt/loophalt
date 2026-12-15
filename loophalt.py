@@ -24446,10 +24446,29 @@ def rule_CLEAR001(ctx):
 # ---------------------------------------------------------------------------
 
 def rule_DOCK001(ctx):
-    """Dockerfile with no USER instruction (container runs as root)."""
-    for line in ctx.lines:
-        if re.match(r"(?i)\s*USER\s+\S+", line):
-            return []
+    """Dockerfile with no USER instruction, or a final USER root/0
+    (container runs as root either way)."""
+    last_user = None
+    for i, line in enumerate(ctx.lines, 1):
+        m = re.match(r"(?i)\s*USER\s+(\S+)", line)
+        if m:
+            last_user = (i, m.group(1))
+    if last_user is not None:
+        line_no, user = last_user
+        if user.split(":", 1)[0].lower() in ("root", "0"):
+            return [ctx.hit(
+                "DOCK001", "medium",
+                "Dockerfile final USER is root — container runs as root",
+                line_no,
+                "The last USER instruction selects root explicitly, so "
+                "the container's processes run as root exactly as in "
+                "the no-USER case: a single application compromise is "
+                "a root compromise inside the container, with a much "
+                "shorter path to the host.",
+                "Create an unprivileged user in the image and make "
+                "`USER <name>` the final USER instruction before the "
+                "entrypoint.")]
+        return []
     return [ctx.hit(
         "DOCK001", "medium",
         "Dockerfile has no USER — container runs as root", 1,
