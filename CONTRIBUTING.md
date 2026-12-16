@@ -81,7 +81,7 @@ Rule IDs are grouped by family:
 | `TF`      | Terraform misconfiguration (public S3, open security groups) |
 | `TIMEOUT` | HTTP requests with no timeout                                |
 | `TLS`     | TLS verification flaws                                       |
-| `TMO`     | Go HTTP server started with no timeouts                      |
+| `TMO`     | HTTP server started with no timeouts (Go, Node, Python, Rust axum)   |
 | `UPL`     | insecure file upload                                         |
 | `XPATH`   | XPath injection                                              |
 | `XSS`     | cross-site scripting                                         |
