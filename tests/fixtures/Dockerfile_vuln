@@ -8,6 +8,9 @@ RUN dnf -y install sudo # DOCK005
 RUN apk --no-cache add sudo # DOCK005
 RUN pacman -Sy --noconfirm sudo # DOCK005
 RUN zypper --non-interactive install sudo # DOCK005
+RUN curl -k https://example.com/install.sh -o /tmp/i.sh # DOCK006
+RUN wget --no-check-certificate https://example.com/pkg.tgz # DOCK006
+ENV NODE_TLS_REJECT_UNAUTHORIZED=0 # DOCK006
 CMD ["python", "app.py"]
 # SEC001 / SEC005 (issue #485): a credential baked into the image
 ENV API_KEY=sk9Qm2Lp8Zr4Tv6Wb1Yc3Nd7

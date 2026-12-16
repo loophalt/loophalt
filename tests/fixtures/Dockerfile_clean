@@ -2,5 +2,9 @@
 FROM python:3.12.1@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 RUN groupadd -r app && useradd -r -g app app
 RUN microdnf remove -y sudo
+RUN curl -fsSL https://example.com/pkg.tgz -o /tmp/pkg.tgz && echo "curl -k is not used here"
+RUN wget https://example.com/pkg2.tgz
+# RUN curl -k https://example.com/disabled.sh
+ENV NODE_TLS_REJECT_UNAUTHORIZED=1
 USER app
 CMD ["python", "app.py"]

@@ -25157,6 +25157,35 @@ def rule_DOCK005(ctx):
         "entrypoint.")
 
 
+def rule_DOCK006(ctx):
+    """Build artifact downloaded with TLS verification disabled."""
+    # curl/wget must sit in command position (start of the RUN, or
+    # after && / ; / |) so `RUN echo "curl -k ..."` stays silent;
+    # the flag scan stops at a separator or trailing comment so a
+    # later command's -k is not blamed on this download. curl's -k
+    # may hide in a short-flag cluster (-fsSk); --keepalive-time and
+    # friends must not match, hence the (?!-) guard. The ENV forms
+    # switch verification off for every later build step (and, for
+    # NODE_TLS_REJECT_UNAUTHORIZED, for the running app too).
+    cmd = r"(?i)^\s*RUN\s+(?:[^&;|]*?(?:&&|;|\|)\s*)?(?:sudo\s+)?"
+    pats = {"docker": [
+        cmd + r"curl\b[^&;|>#]*\s(?:--insecure\b|-(?!-)[A-Za-z]*k[A-Za-z]*\b)",
+        cmd + r"wget\b[^&;|>#]*\s--no-check-certificate\b",
+        r"(?i)^\s*ENV\s+.*\b(?:NODE_TLS_REJECT_UNAUTHORIZED|"
+        r"PYTHONHTTPSVERIFY)\s*(?:=|\s)\s*[\"']?0\b",
+    ]}
+    return regex_rule(
+        ctx, "DOCK006", "high",
+        "Download with TLS verification disabled in Dockerfile", pats,
+        "curl -k/--insecure and wget --no-check-certificate accept "
+        "any certificate, so a man-in-the-middle can serve a "
+        "different artifact than the one the build expects — the "
+        "download is unauthenticated even over https.",
+        "Drop the insecure flag and let the download verify against "
+        "the system CA bundle (install ca-certificates if the base "
+        "image lacks it); pin and checksum the artifact as well.")
+
+
 # ---------------------------------------------------------------------------
 # IaC wave (giants study 2026-12-01): the Snyk IaC / Checkmarx KICS /
 # Sonar IaC lesson — misconfiguration scanning is pattern work a
@@ -25977,6 +26006,7 @@ RULES = [
     ("DOCK003", ("docker",), rule_DOCK003),
     ("DOCK004", ("docker",), rule_DOCK004),
     ("DOCK005", ("docker",), rule_DOCK005),
+    ("DOCK006", ("docker",), rule_DOCK006),
     ("TMO001", ("go", "js", "py"), rule_TMO001),
     ("XSS007", ("rb",), rule_XSS007),
     ("XSS008", ("cs",), rule_XSS008),
@@ -26039,7 +26069,7 @@ RULE_CWE = {
     # baked-in secrets (CWE-798).
     "ASSERT001": "CWE-617", "CLEAR001": "CWE-319",
     "DOCK001": "CWE-250", "DOCK002": "CWE-829", "DOCK003": "CWE-798",
-    "DOCK004": "CWE-829", "DOCK005": "CWE-250",
+    "DOCK004": "CWE-829", "DOCK005": "CWE-250", "DOCK006": "CWE-295",
     # wave 3: Rails XSS (CWE-79), web-storage tokens (CWE-922),
     # postMessage origin (CWE-707), pprof exposure (CWE-489 family —
     # debug code in production), zip-slip extraction (CWE-22).
