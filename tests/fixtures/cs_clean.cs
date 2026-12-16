@@ -549,3 +549,17 @@ public void ConfigureStrongHeaders(WebApplication app)
         await next();
     });
 }
+
+// --- Issue #465: COOKIE001-safe cookies with HttpOnly (C#) ---
+public void SetStrongCookies(HttpResponse response, string token)
+{
+    response.Cookies.Append("session", token, new CookieOptions { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax }); // COOKIE001-safe
+    response.Cookies.Append("prefs", token, new CookieOptions
+    {
+        HttpOnly = true, // COOKIE001-safe: multi-line initializer
+        Secure = true
+    });
+    var cookie = new HttpCookie("auth", token) { HttpOnly = true, Secure = true }; // COOKIE001-safe
+    response.Headers.Append("Set-Cookie", "theme=dark; Path=/; HttpOnly; Secure"); // COOKIE001-safe
+    // response.Cookies.Append("debug", token); // COOKIE001-safe: commented out
+}

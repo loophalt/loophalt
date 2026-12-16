@@ -390,7 +390,7 @@ EXPECTED = {
                      "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "CRY007", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005", "HDR002", "CRY008", "CRY009", "CRY010", "CRY011", "SES001", "XXE001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001", "XSS005"},    "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001", "ASSERT001", "DISP001", "XSS005", "DOS001", "SSH001", "CORS002", "SSTI001", "SEC007", "ERR001", "CRY008", "CRY009", "CRY010", "CRY011", "REDOS001", "CSRF001", "REDOS002", "HDR002", "REDOS003", "EVAL001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001", "ASSERT001", "DISP001", "XSS005", "DOS001", "SSH001", "CORS002", "SSTI001", "SEC007", "ERR001", "CRY008", "CRY009", "CRY010", "CRY011", "REDOS001", "CSRF001", "REDOS002", "HDR002", "REDOS003", "EVAL001", "COOKIE001"},
     "cs_razor_vuln.cshtml": {"XSS005"},
     "cs_bare_vuln.cs": {"HDR001", "SEC002"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
@@ -451,7 +451,7 @@ PINNED_MATRIX = {
     ("CLEAR001", "py"), ("CLEAR001", "rb"), ("CLEAR001", "cs"), ("CLEAR001", "rs"), ("CMD001", "js"), ("CMD002", "py"),
     ("CMD003", "go"), ("CMD004", "php"), ("CMD005", "rb"), ("CMD006", "cs"),
     ("CMD007", "rs"), ("CMD008", "rb"), ("CMP001", "go"), ("CMP001", "js"), ("CMP001", "php"),
-    ("CMP001", "py"), ("CMP001", "rb"), ("CMP001", "cs"), ("COOKIE001", "js"), ("COOKIE001", "php"), ("COOKIE001", "py"), ("COOKIE001", "rb"), ("COOKIE001", "rs"), ("COOKIE001", "go"),
+    ("CMP001", "py"), ("CMP001", "rb"), ("CMP001", "cs"), ("COOKIE001", "js"), ("COOKIE001", "php"), ("COOKIE001", "py"), ("COOKIE001", "rb"), ("COOKIE001", "rs"), ("COOKIE001", "go"), ("COOKIE001", "cs"),
     ("CORS001", "go"), ("CORS001", "js"), ("CORS001", "php"), ("CORS001", "py"),
     ("CORS001", "rb"), ("CORS001", "rs"),
     ("CORS002", "go"), ("CORS002", "js"), ("CORS002", "php"), ("CORS002", "py"),
@@ -19780,6 +19780,52 @@ class TestCookie001Rust(unittest.TestCase):
             'let _r = Response::builder().header("Set-Cookie", "session=abc; HttpOnly; Secure; SameSite=Lax");\n'
         )
         self.assertEqual(self._scan_rs(clean), [])
+
+
+class TestCookie001Cs(unittest.TestCase):
+    """Issue #465: COOKIE001 C# Response.Cookies.Append / HttpCookie
+    without HttpOnly (CookieOptions defaults HttpOnly to false)."""
+
+    def _scan_cs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "COOKIE001"]
+        finally:
+            os.unlink(path)
+
+    def test_append_and_explicit_off_flag_medium(self):
+        cases = [
+            'response.Cookies.Append("session", token);\n',
+            'response.Cookies.Append("session", token, new CookieOptions { Secure = true });\n',
+            'response.Cookies.Append("session", token, new CookieOptions { HttpOnly = false });\n',
+            'response.Cookies.Append("session", token, new CookieOptions { HttpOnly = true, Secure = false });\n',
+            'var c = new HttpCookie("auth", token);\n',
+            'response.Headers.Append("Set-Cookie", "theme=dark; Path=/");\n',
+        ]
+        for src in cases:
+            hits = self._scan_cs(src)
+            self.assertEqual(len(hits), 1, f"expected 1 COOKIE001 for:\n{src}")
+            self.assertEqual(hits[0].severity, "medium")
+
+    def test_hardened_csharp_cookies_and_comments_stay_silent(self):
+        clean = (
+            '// response.Cookies.Append("debug", token);\n'
+            'response.Cookies.Append("session", token, new CookieOptions { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax });\n'
+            'response.Cookies.Append("prefs", token, new CookieOptions\n'
+            '{\n'
+            '    HttpOnly = true,\n'
+            '    Secure = true\n'
+            '});\n'
+            'var c = new HttpCookie("auth", token) { HttpOnly = true, Secure = true };\n'
+            'response.Headers.Append("Set-Cookie", "theme=dark; Path=/; HttpOnly; Secure");\n'
+        )
+        self.assertEqual(self._scan_cs(clean), [])
 
 
 class TestCookie001Go(unittest.TestCase):

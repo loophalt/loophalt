@@ -19616,6 +19616,60 @@ def rule_COOKIE001(ctx):
                     "are not seen by this check.)", _COOKIE_FIX,
                     cwe="CWE-1004"))
         return out
+    if ctx.lang == "cs":
+        # C# (issue #465): ASP.NET Core CookieOptions defaults
+        # HttpOnly to false, so Response.Cookies.Append(name, value)
+        # with no options — or options that never set HttpOnly —
+        # ships a JS-readable cookie; classic HttpCookie (and
+        # System.Net.Cookie) likewise default HttpOnly/Secure to
+        # false. The statement is collected across lines until its
+        # semicolon (capped), so HttpOnly = true on a following line
+        # of a multi-line CookieOptions initializer stays silent.
+        # An explicit HttpOnly = false fires on its own line; an
+        # explicit Secure = false inside the cookie statement is
+        # the stronger finding for that statement.
+        cs_code = [_code_line(l, "cs") for l in ctx.lines]
+        for i, code in enumerate(cs_code, 1):
+            if re.search(r"\bHttpOnly\s*=\s*false\b", code):
+                out.append(ctx.hit(
+                    "COOKIE001", "medium", "Cookie HttpOnly explicitly off",
+                    i, _COOKIE_WHY, _COOKIE_FIX, cwe="CWE-1004"))
+                continue
+            is_append = bool(re.search(
+                r"\bCookies\s*\.\s*Append\s*\(", code))
+            is_cookie_obj = bool(re.search(
+                r"\bnew\s+(?:[\w.]+\.)?(?:HttpCookie|Cookie)\s*\(", code))
+            is_set_cookie_hdr = bool(re.search(
+                r"\bHeaders\s*(?:\.\s*Append\s*\(\s*\"Set-Cookie\""
+                r"|\[\s*\"Set-Cookie\"\s*\]\s*=)", code))
+            if not (is_append or is_cookie_obj or is_set_cookie_hdr):
+                continue
+            stmt_parts = []
+            for j in range(i - 1, min(len(cs_code), i + 9)):
+                stmt_parts.append(cs_code[j])
+                if ";" in cs_code[j]:
+                    break
+            stmt = "\n".join(stmt_parts)
+            if re.search(r"\bHttpOnly\s*=\s*false\b", stmt):
+                continue  # explicit-off line reports on its own line
+            if re.search(r"\bSecure\s*=\s*false\b", stmt):
+                out.append(ctx.hit(
+                    "COOKIE001", "medium", "Cookie Secure explicitly off",
+                    i, _COOKIE_WHY, _COOKIE_FIX, cwe="CWE-614"))
+                continue
+            if is_set_cookie_hdr:
+                has_http_only = "httponly" in stmt.lower()
+            else:
+                has_http_only = bool(re.search(
+                    r"\bHttpOnly\s*=\s*true\b", stmt))
+            if not has_http_only:
+                out.append(ctx.hit(
+                    "COOKIE001", "medium",
+                    "Cookie set without HttpOnly flag", i,
+                    _COOKIE_WHY + " (Heuristic: flags configured elsewhere "
+                    "are not seen by this check.)", _COOKIE_FIX,
+                    cwe="CWE-1004"))
+        return out
     for i, line in enumerate(ctx.lines, 1):
         low = line.lower()
         if ctx.lang == "py":
@@ -25758,7 +25812,7 @@ RULES = [
     ("HDR001", ("js", "py", "go", "php", "cs", "rs"), rule_HDR001),
     ("HDR002", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_HDR002),
     ("SSTI001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_SSTI001),
-    ("COOKIE001", ("js", "py", "php", "rb", "rs", "go"), rule_COOKIE001),
+    ("COOKIE001", ("js", "py", "php", "rb", "rs", "go", "cs"), rule_COOKIE001),
     ("RAND004", ("php",), rule_RAND004),
     ("RAND005", ("rb",), rule_RAND005),
     ("TLS003", ("js", "py", "php", "rb", "rs"), rule_TLS003),
