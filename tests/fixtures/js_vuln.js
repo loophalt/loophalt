@@ -434,3 +434,19 @@ function handleLogin(req, res) {
 app.post('/login', handleLogin);
 
 app.use(express.static(__dirname, { dotfiles: 'allow' })); // SEC008
+
+// --- Issue #1187: NEXT001 Next.js remotePatterns wildcard hostname ---
+const nextConfigAny = { images: { remotePatterns: [{ protocol: 'https', hostname: '**' }] } }; // NEXT001
+const nextConfigStar = { images: { remotePatterns: [{ hostname: "*" }] } }; // NEXT001
+const nextConfigMulti = {
+  images: {
+    remotePatterns: [
+      { protocol: 'https', hostname: 'images.example.com' },
+      {
+        protocol: 'https',
+        hostname: '**', // NEXT001
+        pathname: '/**',
+      },
+    ],
+  },
+};

@@ -326,7 +326,7 @@ EXPECTED = {
                    "REDOS001", "REDOS002", "LOG001", "LOG002", "ZIP001", "TLS002", "CRY001", "CRY005",
                    "LDAP001", "CSRF002", "HDR001", "DESER001", "DBG001",
                    "CRY002", "CRY003", "SEC003", "SEC004", "XPATH001", "CRY006", "EVAL005",
-                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "SEC007", "EVAL008", "TIMEOUT001", "DOS001", "TMO001", "LIB001", "CRY008", "CRY009", "CRY010", "CRY011", "TLS006", "MASS001", "SSH001", "GQL001", "BIND001", "ASSERT001", "DISP001", "WS002", "SES001"},
+                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "SEC007", "EVAL008", "TIMEOUT001", "DOS001", "TMO001", "LIB001", "CRY008", "CRY009", "CRY010", "CRY011", "TLS006", "MASS001", "SSH001", "GQL001", "BIND001", "ASSERT001", "DISP001", "WS002", "SES001", "NEXT001"},
     "ts_vuln.ts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.mts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.cts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
@@ -503,7 +503,7 @@ PINNED_MATRIX = {
     ("KUB004", "yaml"), ("KUB007", "yaml"), ("KUB006", "yaml"), ("KUB016", "yaml"), ("KUB018", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"), ("KUB019", "yaml"), ("KUB020", "yaml"), ("KUB005", "yaml"), ("KUB009", "yaml"), ("KUB011", "yaml"), ("KUB010", "yaml"), ("KUB012", "yaml"), ("KUB015", "yaml"), ("KUB013", "yaml"), ("KUB014", "yaml"), ("GHA001", "yaml"), ("GHA002", "yaml"), ("KUB017", "yaml"), ("KUB008", "yaml"),
     ("LDAP001", "rb"), ("LDAP001", "cs"), ("LDAP001", "rs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LOG001", "cs"), ("LOG001", "rs"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
-    ("LOG002", "py"), ("LOG002", "rb"), ("LOG002", "cs"), ("LOG002", "rs"), ("LS001", "js"), ("MASS001", "go"), ("MASS001", "php"), ("MASS001", "py"), ("MASS001", "rb"), ("MASS001", "rs"), ("MASS001", "js"), ("MSG001", "js"), ("MASS001", "cs"), ("WS002", "js"),
+    ("LOG002", "py"), ("LOG002", "rb"), ("LOG002", "cs"), ("LOG002", "rs"), ("LS001", "js"), ("MASS001", "go"), ("MASS001", "php"), ("MASS001", "py"), ("MASS001", "rb"), ("MASS001", "rs"), ("MASS001", "js"), ("MSG001", "js"), ("MASS001", "cs"), ("WS002", "js"), ("NEXT001", "js"),
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
     ("PATH001", "cs"), ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
@@ -1828,6 +1828,45 @@ class TestFixtures(unittest.TestCase):
         _code, findings = scan(os.path.join(FIX, "js_clean.js"))
         self.assertEqual([f for f in findings if f["rule_id"] == "WS002"], [])
 
+    def test_next001_remote_patterns_wildcard_hostname(self):
+        """NEXT001 (issue #1187): a Next.js images.remotePatterns entry
+        with hostname '**' (or '*') turns the image optimizer into an
+        open proxy; named hostnames, subdomain wildcards scoped to a
+        real domain, a wildcard pathname next to a named hostname, a
+        wildcard hostname outside remotePatterns, commented-out
+        config and the pattern named in a string stay silent."""
+        src = (
+            "module.exports = { images: { remotePatterns: [{ protocol: 'https', hostname: '**' }] } };\n"  # 1 NEXT001
+            "const a = { images: { remotePatterns: [{ hostname: \"*\" }] } };\n"  # 2 NEXT001
+            "const b = { images: { remotePatterns: [\n"  # 3
+            "  { hostname: 'images.example.com' },\n"  # 4 silent
+            "  { hostname: '**', pathname: '/**' },\n"  # 5 NEXT001
+            "] } };\n"  # 6
+            "const c = { \"images\": { \"remotePatterns\": [{ \"hostname\": \"**\" }] } };\n"  # 7 NEXT001 quoted keys
+            "const d = { images: { remotePatterns: [{ hostname: '*.example.com' }, { hostname: '**.example.com' }] } };\n"  # 8 silent
+            "const e = { images: { remotePatterns: [{ hostname: 'images.example.com', pathname: '**' }] } };\n"  # 9 silent
+            "const f = { server: { hostname: '**' } };\n"  # 10 silent: outside remotePatterns
+            "// const g = { images: { remotePatterns: [{ hostname: '**' }] } };\n"  # 11 silent: commented
+            "const note = \"remotePatterns: [{ hostname: '**' }]\";\n"  # 12 silent: in a string
+            "const h = { images: { remotePatterns: [{ hostname: process.env.IMG_HOST }] } };\n"  # 13 silent: variable
+        )
+        findings = self._scan_source(src, ".js")
+        hits = {f["line"] for f in findings if f["rule_id"] == "NEXT001"}
+        self.assertEqual(hits, {1, 2, 5, 7})
+        # Fixture lines marked NEXT001 must fire on their own line, and
+        # the clean fixture must not fire NEXT001 at all.
+        _code, findings = scan(os.path.join(FIX, "js_vuln.js"))
+        hits = {f["line"] for f in findings if f["rule_id"] == "NEXT001"}
+        expected_lines = set()
+        with open(os.path.join(FIX, "js_vuln.js")) as fh:
+            for num, line in enumerate(fh, 1):
+                if line.rstrip().endswith("// NEXT001"):
+                    expected_lines.add(num)
+        self.assertTrue(expected_lines)
+        self.assertEqual(expected_lines - hits, set(),
+                         f"NEXT001 missing from fixture lines {sorted(expected_lines - hits)}")
+        _code, findings = scan(os.path.join(FIX, "js_clean.js"))
+        self.assertEqual([f for f in findings if f["rule_id"] == "NEXT001"], [])
 
     def test_cmp001_rs(self):
         """CMP001 (issue #694): Rust secret comparisons with == fire —
@@ -2593,8 +2632,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 182, "SARIF should list all 182 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 182,
+        self.assertEqual(len(rules), 183, "SARIF should list all 183 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 183,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -2931,7 +2970,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 182)
+        self.assertEqual(len(rules), 183)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -3392,7 +3431,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("182 rules total", proc.stdout)
+        self.assertIn("183 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -3733,8 +3772,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 182,
-                         "--rules should list 182 rule IDs")
+        self.assertEqual(len(ids), 183,
+                         "--rules should list 183 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
