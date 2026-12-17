@@ -582,6 +582,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-tf017"></a>TF017 | medium | Terraform: ElastiCache encryption disabled (`transit_encryption_enabled`/`at_rest_encryption_enabled` set to `false`) |
 | <a name="rule-tf018"></a>TF018 | high | Terraform: GCP `google_compute_firewall` allow rule with `source_ranges` open to `0.0.0.0/0`/`::/0` |
 | <a name="rule-tf023"></a>TF023 | medium | Terraform: ElastiCache replication group with at-rest encryption disabled (`at_rest_encryption_enabled = false`) |
+| <a name="rule-tf032"></a>TF032 | high | Terraform: GKE `master_authorized_networks_config` open to `0.0.0.0/0`/`::/0` on `google_container_cluster` |
 | <a name="rule-tf008"></a>TF008 | medium | Terraform: EBS volume / instance block device with `encrypted = false` |
 | <a name="rule-kub001"></a>KUB001 | high | Kubernetes: privileged container (`privileged: true`) |
 | <a name="rule-kub002"></a>KUB002 | medium | Kubernetes: `allowPrivilegeEscalation: true` |

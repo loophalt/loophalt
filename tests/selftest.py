@@ -360,7 +360,7 @@ EXPECTED = {
     # path argument to a file sink counts as user-influenced there.
     "mktemp_vuln.js": {"PATH003", "PATH001"},
     "mktemp_vuln.php": {"PATH003", "PATH001"},
-    "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", "TF007", "TF012", "TF011", "TF016", "TF020", "TF021", "TF022", "TF024", "TF005", "TF006", "TF010", "TF009", "TF013", "TF014", "TF019", "TF017", "TF018", "TF015", "TF023", "TF008"},
+    "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", "TF007", "TF012", "TF011", "TF016", "TF020", "TF021", "TF022", "TF024", "TF005", "TF006", "TF010", "TF009", "TF013", "TF014", "TF019", "TF017", "TF018", "TF015", "TF023", "TF032", "TF008"},
     "k8s_vuln.yaml": {"KUB016", "KUB006", "KUB007", "KUB001", "KUB002", "KUB003", "KUB004", "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "KUB018", "KUB019", "KUB020", "KUB005", "KUB009", "KUB011", "KUB010", "KUB012", "KUB015", "KUB013", "KUB014", "KUB017", "KUB008"},
     "go_vuln.go": {"SEC006", "SEC001", "SEC002", "SEC005", "SQLI003", "CMD003", "CRY003", "CRY004", "RAND003",
                    "TLS004", "TLS002", "REDOS001", "LOG001", "LOG002", "XSS005", "AUTH001",
@@ -532,7 +532,7 @@ PINNED_MATRIX = {
     ("SSRF001", "go"), ("SSRF001", "js"), ("SSRF001", "php"), ("SSRF001", "py"),
     ("SSRF001", "rb"), ("SSRF001", "cs"), ("SSRF001", "rs"), ("SSTI001", "cs"), ("SSTI001", "go"), ("SSTI001", "js"), ("SSTI001", "php"),
     ("SSTI001", "py"), ("SSTI001", "rb"), ("SSTI001", "rs"), ("TF001", "tf"), ("TF002", "tf"), ("TF003", "tf"), ("TF004", "tf"), ("TF007", "tf"), ("TF012", "tf"), ("TF011", "tf"), ("TF016", "tf"), ("TF020", "tf"), ("TF021", "tf"), ("TF022", "tf"), ("TF024", "tf"),
-    ("TIMEOUT001", "go"), ("TIMEOUT001", "js"), ("TIMEOUT001", "php"), ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TIMEOUT001", "rs"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"), ("TF005", "tf"), ("TF006", "tf"), ("TF010", "tf"), ("TF009", "tf"), ("TF013", "tf"), ("TF014", "tf"), ("TF019", "tf"), ("TF017", "tf"), ("TF018", "tf"), ("TF015", "tf"), ("TF023", "tf"), ("TF008", "tf"),
+    ("TIMEOUT001", "go"), ("TIMEOUT001", "js"), ("TIMEOUT001", "php"), ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TIMEOUT001", "rs"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"), ("TF005", "tf"), ("TF006", "tf"), ("TF010", "tf"), ("TF009", "tf"), ("TF013", "tf"), ("TF014", "tf"), ("TF019", "tf"), ("TF017", "tf"), ("TF018", "tf"), ("TF015", "tf"), ("TF023", "tf"), ("TF032", "tf"), ("TF008", "tf"),
     ("TLS001", "rb"), ("TLS001", "rs"), ("TLS002", "cs"), ("TLS002", "go"), ("TLS002", "js"),
     ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS002", "rs"), ("TLS003", "js"),
     ("TLS003", "php"), ("TLS003", "py"), ("TLS003", "rb"), ("TLS003", "rs"),
@@ -28247,6 +28247,51 @@ class TestExtract001FullyTrusted(unittest.TestCase):
                 self.assertEqual(len(hits), expected)
                 for hit in hits:
                     self.assertEqual(hit["severity"], "medium")
+
+
+class TestTf032(unittest.TestCase):
+    """Issue #1171: TF032 — google_container_cluster with
+    master_authorized_networks_config allowing 0.0.0.0/0 (or ::/0)
+    fires, while scoped CIDRs and comments stay silent."""
+
+    def test_issue1171_tf032(self):
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def tf32(src):
+            with tempfile.NamedTemporaryFile(
+                    suffix=".tf", mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                return [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "TF032"]
+            finally:
+                os.unlink(path)
+
+        self.assertEqual(len(tf32(
+            'resource "google_container_cluster" "main" {\n'
+            '  master_authorized_networks_config {\n'
+            '    cidr_blocks {\n'
+            '      cidr_block = "0.0.0.0/0"\n'
+            '    }\n  }\n}\n')), 1)
+        self.assertEqual(len(tf32(
+            'resource "google_container_cluster" "main" {\n'
+            '  master_authorized_networks_config {\n'
+            '    cidr_blocks { cidr_block = "::/0" }\n'
+            '  }\n}\n')), 1)
+        for clean in (
+            'resource "google_container_cluster" "main" {\n'
+            '  master_authorized_networks_config {\n'
+            '    cidr_blocks {\n'
+            '      cidr_block = "203.0.113.0/24"\n'
+            '    }\n  }\n}\n',
+            'resource "google_container_cluster" "main" {\n'
+            '  # cidr_block = "0.0.0.0/0"\n}\n',
+            'resource "google_compute_firewall" "fw" {\n'
+            '  cidr_block = "0.0.0.0/0"\n}\n',
+        ):
+            self.assertEqual(tf32(clean), [])
 
 
 if __name__ == "__main__":

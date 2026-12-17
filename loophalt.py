@@ -30957,6 +30957,57 @@ def rule_TF023(ctx):
     return out
 
 
+def rule_TF032(ctx):
+    """GKE master_authorized_networks open to 0.0.0.0/0 (or ::/0)."""
+    if ctx.lang != "tf":
+        return []
+    out = []
+    cidr = re.compile(
+        r'(?:^\s*|\{\s*)cidr_block\s*=\s*"(0\.0\.0\.0/0|::/0)"')
+    in_cluster = False
+    depth = 0
+    auth_depth = None
+    for i, line in _iac_lines(ctx):
+        if not in_cluster:
+            if not re.search(
+                    r'^\s*resource\s+"google_container_cluster"'
+                    r'\s+"[^"]+"\s*\{', line):
+                continue
+            in_cluster = True
+            depth = line.count("{") - line.count("}")
+            auth_depth = None
+            if depth <= 0:
+                in_cluster = False
+                depth = 0
+            continue
+        if auth_depth is None and re.search(
+                r"^\s*master_authorized_networks_config\s*\{", line):
+            auth_depth = depth + line.count("{") - line.count("}")
+        elif auth_depth is not None:
+            m = cidr.search(line)
+            if m:
+                out.append(ctx.hit(
+                    "TF032", "high",
+                    "GKE master authorized networks open to "
+                    + m.group(1), i,
+                    "master_authorized_networks_config allowing "
+                    + m.group(1) + " exposes the GKE Kubernetes API "
+                    "server to the whole internet, leaving only "
+                    "credential strength between an attacker and "
+                    "cluster-admin.",
+                    "Restrict master_authorized_networks_config to "
+                    "the office/VPN ranges that administer the "
+                    "cluster, or use a private endpoint."))
+        depth += line.count("{") - line.count("}")
+        if auth_depth is not None and depth < auth_depth:
+            auth_depth = None
+        if depth <= 0:
+            in_cluster = False
+            depth = 0
+            auth_depth = None
+    return out
+
+
 _TF008_RESOURCE = re.compile(
     r'\bresource\s+"(aws_ebs_volume|aws_instance)"\s+"[^"]*"\s*\{')
 _TF008_BLOCK_DEVICE = re.compile(
@@ -32699,6 +32750,7 @@ RULES = [
     ("TF017", ("tf",), rule_TF017),
     ("TF018", ("tf",), rule_TF018),
     ("TF023", ("tf",), rule_TF023),
+    ("TF032", ("tf",), rule_TF032),
     ("TF008", ("tf",), rule_TF008),
     ("KUB001", ("yaml",), rule_KUB001),
     ("KUB002", ("yaml",), rule_KUB002),
@@ -32781,7 +32833,7 @@ RULE_CWE = {
     # wildcard IAM (CWE-284), privileged containers (CWE-250),
     # unpinned images (CWE-829).
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
-    "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
+    "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311", "TF032": "CWE-200",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
     "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
     "TF006": "CWE-200",

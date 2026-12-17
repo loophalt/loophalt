@@ -1,0 +1,1 @@
+- **TF032 — Flag Terraform `google_container_cluster` with `master_authorized_networks_config` open to `0.0.0.0/0`/`::/0` (fixes #1171)** — detects GKE clusters whose Kubernetes API server is reachable from the whole internet in `.tf` files while keeping scoped CIDRs and commented lines silent; adds fixture and `TestTf032` selftest coverage.

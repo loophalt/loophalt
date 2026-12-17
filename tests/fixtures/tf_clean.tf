@@ -332,3 +332,14 @@ resource "aws_instance" "web" {
   }
   user_data = "encrypted = false"
 }
+
+# Scoped authorized networks and a commented-out 0.0.0.0/0 stay silent.
+resource "google_container_cluster" "scoped" {
+  name = "scoped"
+  master_authorized_networks_config {
+    cidr_blocks {
+      cidr_block = "203.0.113.0/24"
+    }
+    # cidr_blocks { cidr_block = "0.0.0.0/0" }
+  }
+}
