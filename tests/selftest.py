@@ -25316,6 +25316,90 @@ class TestDock005PackageManagers(unittest.TestCase):
              if f["rule_id"] == "DOCK005"}, {"medium"})
 
 
+class TestDock003SecretArg(unittest.TestCase):
+    """Issue #1134: a secret-named ARG with no default fires DOCK003
+    (its --build-arg value leaks via image history), while non-secret
+    ARGs, commented-out lines and secret-mount consumption stay
+    silent. Baked-in values keep firing as before."""
+
+    def _dock003_lines(self, src):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "Dockerfile")
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write(src)
+            _, findings = scan(path)
+        return sorted(f["line"] for f in findings
+                      if f["rule_id"] == "DOCK003")
+
+    def test_secret_arg_without_default_fires(self):
+        src = (
+            "FROM python:3.12.1\n"          # 1
+            "ARG NPM_TOKEN\n"               # 2
+            "ARG API_KEY\n"                 # 3
+            "ARG DB_PASSWORD\n"             # 4
+            "ARG MY_SECRET=\n"              # 5
+            "arg github_token\n"            # 6
+            "ARG PRIVATE_KEY\n"             # 7
+            "USER app\n"                    # 8
+        )
+        self.assertEqual(self._dock003_lines(src),
+                         [2, 3, 4, 5, 6, 7])
+
+    def test_non_secret_and_commented_args_stay_silent(self):
+        src = (
+            "FROM python:3.12.1\n"
+            "ARG VERSION\n"
+            "ARG NODE_ENV=production\n"
+            "ARG TOKENIZER\n"
+            "# ARG NPM_TOKEN\n"
+            "USER app\n"
+        )
+        self.assertEqual(self._dock003_lines(src), [])
+
+    def test_secret_mount_consumption_stays_silent(self):
+        src = (
+            "FROM python:3.12.1\n"
+            "ARG REGISTRY_TOKEN\n"
+            "RUN --mount=type=secret,id=registry_token,"
+            "env=REGISTRY_TOKEN npm install\n"
+            "USER app\n"
+        )
+        self.assertEqual(self._dock003_lines(src), [])
+
+    def test_secret_mount_line_stays_silent_for_sec005(self):
+        """The mount spec references a secret by name and carries no
+        value, so SEC005 must not flag its long id/env string; a
+        baked-in high-entropy value on another line still fires."""
+        src = (
+            "FROM python:3.12.1\n"          # 1
+            "ENV API_KEY=Zx9kQ2mV7pL4tR8wB3nF6yH1cJ5dG0sA\n"  # 2
+            "RUN --mount=type=secret,id=registry_token,"
+            "env=REGISTRY_TOKEN npm install\n"  # 3
+            "USER app\n"                    # 4
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "Dockerfile")
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write(src)
+            _, findings = scan(path)
+        self.assertEqual(
+            sorted(f["line"] for f in findings
+                   if f["rule_id"] == "SEC005"), [2])
+
+    def test_baked_in_value_still_fires(self):
+        src = (
+            "FROM python:3.12.1\n"          # 1
+            "ENV API_KEY=abc123\n"          # 2
+            "USER app\n"                    # 3
+        )
+        self.assertEqual(self._dock003_lines(src), [2])
+
+
+class TestTf007(unittest.TestCase):
+    """Issue #975: TF007 — aws_lambda_function_url with authorization_type
+    = "NONE" fires, while AWS_IAM, quoted strings, and comments stay silent."""
+
+
 class TestMass001Js(unittest.TestCase):
     """Issue #1138: MASS001 in JS — new Model(req.body),
     Model.create(req.body) and the Mongoose update family fire,
@@ -26888,6 +26972,15 @@ class TestKubernetesCapabilities(unittest.TestCase):
          ('capabilities:\n  add:\n    - NET_ADMIN\n', 1),
          ('capabilities:\n  add:\n  - ALL\n', 1),
          ('capabilities:\n  add: [NET_BIND_SERVICE, SYS_ADMIN]\n', 1),
+         # Issue #1173: escape/privilege capabilities beyond
+         # SYS_ADMIN/NET_ADMIN/ALL, flow and block forms.
+         ('securityContext:\n  capabilities:\n    add: ["SYS_PTRACE", "NET_RAW"]\n', 1),
+         ('capabilities:\n  add:\n    - SYS_MODULE\n', 1),
+         ('capabilities:\n  add: [DAC_OVERRIDE]\n', 1),
+         ('capabilities:\n  add:\n  - SETUID\n  - SETGID\n', 2),
+         ('capabilities:\n  add: [AUDIT_WRITE, SYS_TIME, MKNOD]\n', 1),
+         ('capabilities:\n  add: []\n', 0),
+         ('capabilities:\n  drop: [SYS_PTRACE, NET_RAW]\n', 0),
          ('capabilities:\n  drop: [ALL]\n', 0),
          ('capabilities:\n  add: [NET_BIND_SERVICE]\n', 0),
          ('# capabilities:\n#   add: [ALL]\n', 0),
@@ -27887,8 +27980,9 @@ class TestTf002MultilineAndIpv6(unittest.TestCase):
 class TestDock003MultiAssignmentEnv(unittest.TestCase):
     """DOCK003 only checked the first assignment on an ENV line, so
     ENV APP_ENV=prod API_KEY=... baked the secret into the image
-    silently. Every assignment is now checked; an empty value, a
-    valueless ARG and non-secret assignments stay silent."""
+    silently. Every assignment is now checked; an empty value and
+    non-secret assignments stay silent. (A valueless secret-named
+    ARG fires under issue #1134 — see TestDock003SecretArg.)"""
 
     def _dock003_lines(self, src):
         sys.path.insert(0, ROOT)
@@ -27922,7 +28016,7 @@ class TestDock003MultiAssignmentEnv(unittest.TestCase):
             'ENV API_KEY="" APP_ENV=prod\n'
             'ENV API_KEY= APP_ENV=prod\n'
             'ENV APP_ENV=prod API_KEY=\n'
-            'ARG BUILD_TOKEN\n'
+            'ARG BUILD_VERSION\n'
             'USER app\n'
         )
         self.assertEqual(self._dock003_lines(src), [])

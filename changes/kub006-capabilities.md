@@ -1,0 +1,1 @@
+- **KUB006 — also flag `SYS_PTRACE` / `SYS_MODULE` / `NET_RAW` / `DAC_OVERRIDE` / `SETUID` / `SETGID` / `AUDIT_WRITE` / `SYS_TIME` / `MKNOD` in `capabilities.add` (fixes #1173)** — these container-escape / privilege capabilities scanned clean; only `NET_BIND_SERVICE` (the one capability Pod Security Standards restricted permits) and drop-only/empty blocks stay silent.

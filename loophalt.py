@@ -4954,6 +4954,12 @@ def rule_SEC005(ctx):
             continue
         if _gated_search(r"(?i)(process\.env|os\.environ|getenv|getpass)", line):
             continue
+        # A BuildKit secret mount references a secret by id/env name;
+        # the mount spec itself carries no secret value, so its long
+        # id=...,env=... string is not a baked-in credential
+        # (maintainer review on PR #1156).
+        if ctx.lang == "docker" and "--mount=type=secret" in line:
+            continue
         if ctx.lang == "rb":
             line = _rb_without_env_names(line)
         m = lit.search(line)
@@ -29482,7 +29488,8 @@ def rule_DOCK002(ctx):
 
 
 def rule_DOCK003(ctx):
-    """Secret-looking value baked into ENV/ARG."""
+    """Secret-looking value baked into ENV/ARG, or a secret-named ARG
+    with no default whose value arrives via --build-arg (issue #1134)."""
     secret_name = (r"[\w.-]*(?:password|passwd|secret|token|"
                    r"api[_-]?key|private[_-]?key)[\w.-]*")
     pats = {"docker": [
@@ -29499,7 +29506,7 @@ def rule_DOCK003(ctx):
         # (ENV DB_PASSWORD hunter2).
         r"(?i)^\s*ENV\s+" + secret_name + r"\s+\S+",
     ]}
-    return regex_rule(
+    out = regex_rule(
         ctx, "DOCK003", "high",
         "Secret value in Dockerfile ENV/ARG", pats,
         "Values set with ENV/ARG are visible to anyone who can pull "
@@ -29508,6 +29515,52 @@ def rule_DOCK003(ctx):
         "Pass secrets at runtime (orchestrator secrets, --env-file on "
         "a trusted host) or use BuildKit secret mounts; never bake "
         "them into the image.")
+    # A secret-named ARG with no default has no value in the file, but
+    # the value supplied with --build-arg is recorded in the image
+    # config/history, so anyone who can pull the image can read it
+    # back with `docker history`. A name consumed only through a
+    # BuildKit secret mount (--mount=type=secret,id=NAME or
+    # env=NAME) never lands in a layer or the history, so it stays
+    # silent; commented-out lines are already blanked in ctx.lines.
+    secret_mounts = set()
+    for line in ctx.lines:
+        for mount in re.finditer(r"--mount=type=secret\b[^\s]*", line):
+            for ref in re.finditer(r"(?:id|env)=([\w.-]+)", mount.group(0)):
+                secret_mounts.add(ref.group(1).lower())
+    for i, line in enumerate(ctx.lines, 1):
+        m = re.match(r"(?i)^\s*ARG\s+([A-Za-z_][\w.-]*)\s*(?:=\s*)?$",
+                     line)
+        if not m:
+            continue
+        name = m.group(1)
+        # Match whole name segments (NPM_TOKEN, API_KEY, DB_PASSWORD)
+        # so names that merely contain a keyword (TOKENIZER) stay
+        # silent.
+        spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name)
+        segments = [seg for seg in re.split(r"[^A-Za-z0-9]+", spaced.lower())
+                    if seg]
+        pairs = list(zip(segments, segments[1:]))
+        if not (set(segments) & {"password", "passwd", "secret",
+                                 "token", "apikey"}
+                or ("api", "key") in pairs
+                or ("private", "key") in pairs):
+            continue
+        if name.lower() in secret_mounts:
+            continue
+        out.append(ctx.hit(
+            "DOCK003", "high",
+            "Secret passed as Dockerfile build ARG — leaks via image "
+            "history", i,
+            "This ARG names a secret but sets no default, so its value "
+            "is supplied with --build-arg — and build-arg values are "
+            "recorded in the image config/history, readable by anyone "
+            "who can pull the image (docker history).",
+            "Use a BuildKit secret mount instead "
+            "(RUN --mount=type=secret,id=<name> ...), which never "
+            "lands in a layer or the image history; never pass "
+            "secrets as build args."))
+    return out
+
 
 
 def rule_DOCK004(ctx):
@@ -31370,12 +31423,18 @@ def rule_KUB006(ctx):
         if path[-2:] != ("capabilities", "add"):
             continue
         values = value[1:-1].split(",") if value.startswith("[") and value.endswith("]") else [value]
-        unsafe = any(v.strip().strip("\"'") in {"SYS_ADMIN", "NET_ADMIN", "ALL"}
-                     for v in values)
+        unsafe = any(v.strip().strip("\"'") in {
+            "SYS_ADMIN", "NET_ADMIN", "ALL",
+            # Pod Security Standards (restricted) permit only
+            # NET_BIND_SERVICE; these are container-escape /
+            # privilege primitives too (issue #1173).
+            "SYS_PTRACE", "SYS_MODULE", "NET_RAW", "DAC_OVERRIDE",
+            "SETUID", "SETGID", "AUDIT_WRITE", "SYS_TIME", "MKNOD",
+        } for v in values)
         if unsafe:
             out.append(ctx.hit(
                 "KUB006", "high", "Kubernetes container adds broad capabilities", number,
-                "SYS_ADMIN, NET_ADMIN and ALL grant broad powers that weaken the container boundary and increase the impact of a compromise.",
+                "Added capabilities such as SYS_ADMIN, SYS_PTRACE, SYS_MODULE, NET_RAW, DAC_OVERRIDE or SETUID grant broad powers that weaken the container boundary and increase the impact of a compromise.",
                 "Drop ALL capabilities and add only the narrow capabilities the workload needs, such as NET_BIND_SERVICE."))
     return out
 
