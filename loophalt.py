@@ -29614,6 +29614,39 @@ def rule_DOCK008(ctx):
     return out
 
 
+_DOCK009_CHMOD_RE = re.compile(
+    r"(?i)(?:^\s*RUN\s+|&&|\|\||;|\|)\s*(?:sudo\s+)?chmod\s+"
+    r"(?:--\s+)?(?:-{1,2}[A-Za-z][\w-]*(?:=\S+)?\s+)*"
+    r"(?:0?[2-7][0-7]{3}|[ugoa]*(?:[+=][rwxXst]*s[rwxXst]*"
+    r"(?:,[ugoa]*[-+=][rwxXst]*)*|[-+=][rwxXst]*"
+    r"(?:,[ugoa]*[+=][rwxXst]*s[rwxXst]*)+))(?=\s|$)"
+)
+
+
+def rule_DOCK009(ctx):
+    """RUN chmod granting setuid/setgid (u+s, g+s, +s, 4755, 2755)."""
+    if ctx.lang != "docker":
+        return []
+    out = []
+    why = ("`RUN chmod` with a setuid/setgid mode (`u+s`, `g+s`, `+s`, "
+           "`4755`, `2755`) makes the binary run with its owner's "
+           "(often root's) privileges for every user in the container "
+           "— a ready-made privilege-escalation step past the "
+           "unprivileged USER (CWE-250).")
+    fix = ("Drop the setuid/setgid bit: use an ordinary mode such as "
+           "`755` for executables or `a+x`, and grant any extra access "
+           "through group membership or file capabilities scoped to "
+           "the one operation that needs it.")
+    for i, line in enumerate(ctx.lines, 1):
+        code = _docker_code_line(line)
+        if _DOCK009_CHMOD_RE.search(code):
+            out.append(ctx.hit(
+                "DOCK009", "high",
+                "setuid/setgid permissions (chmod u+s/4755) in Dockerfile",
+                i, why, fix))
+    return out
+
+
 def rule_DOCK011(ctx):
     """Code or packages fetched over cleartext http:// in a RUN step:
     git clone, a pip index URL, an npm/yarn registry, or an apt
@@ -32432,6 +32465,7 @@ RULES = [
     ("DOCK006", ("docker",), rule_DOCK006),
     ("DOCK007", ("docker",), rule_DOCK007),
     ("DOCK008", ("docker",), rule_DOCK008),
+    ("DOCK009", ("docker",), rule_DOCK009),
     ("DOCK011", ("docker",), rule_DOCK011),
     ("XSS007", ("rb",), rule_XSS007),
     ("XSS008", ("cs",), rule_XSS008),
@@ -32530,7 +32564,7 @@ RULE_CWE = {
     # baked-in secrets (CWE-798), cleartext fetch (CWE-319).
     "ASSERT001": "CWE-617", "CLEAR001": "CWE-319",
     "DOCK001": "CWE-250", "DOCK002": "CWE-829", "DOCK003": "CWE-798",
-    "DOCK004": "CWE-829", "DOCK005": "CWE-250", "DOCK013": "CWE-200", "DOCK006": "CWE-295", "DOCK007": "CWE-732", "DOCK008": "CWE-295", "DOCK011": "CWE-319",
+    "DOCK004": "CWE-829", "DOCK005": "CWE-250", "DOCK013": "CWE-200", "DOCK006": "CWE-295", "DOCK007": "CWE-732", "DOCK008": "CWE-295", "DOCK009": "CWE-250", "DOCK011": "CWE-319",
     # wave 3: Rails XSS (CWE-79), web-storage tokens (CWE-922),
     # postMessage origin (CWE-707), pprof exposure (CWE-489 family —
     # debug code in production), zip-slip extraction (CWE-22).

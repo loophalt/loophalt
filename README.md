@@ -18,7 +18,7 @@ This project is tested with BrowserStack.
 **Loophalt** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
 crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#
-and Dockerfiles, plus Terraform and Kubernetes manifests**. 180 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
+and Dockerfiles, plus Terraform and Kubernetes manifests**. 181 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
 
@@ -550,6 +550,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-dock006"></a>DOCK006 | high | TLS verification disabled in Dockerfile (`curl -k`/`--insecure`, `wget --no-check-certificate`, `NODE_TLS_REJECT_UNAUTHORIZED=0`, `PYTHONHTTPSVERIFY=0`) |
 | <a name="rule-dock007"></a>DOCK007 | medium | World-writable `RUN chmod` (`777`/`0777`/`666`/`0666`) in Dockerfile |
 | <a name="rule-dock008"></a>DOCK008 | high | Dockerfile package install with TLS verification disabled (`--trusted-host`, `strict-ssl false`, plain-http index/source) |
+| <a name="rule-dock009"></a>DOCK009 | high | Setuid/setgid `RUN chmod` (`u+s`/`g+s`/`+s`/`4755`/`2755`) in Dockerfile |
 | <a name="rule-dock011"></a>DOCK011 | high | Dockerfile fetches code/packages over cleartext `http://` (git clone, pip index, npm registry) |
 | <a name="rule-xss007"></a>XSS007 | high | Rails `html_safe` / `raw()` bypassing output escaping |
 | <a name="rule-xss008"></a>XSS008 | high | C# `Response.Write` / `WriteAsync` of unencoded user input (`HtmlEncode` stays clean) |
@@ -1000,7 +1001,7 @@ loophalt/
 ├── README.md
 └── tests/
     ├── selftest.py        # python3 tests/selftest.py
-    └── fixtures/          # 90 fixtures (42 vulnerable + 40 clean + 8 other)
+    └── fixtures/          # 91 fixtures (42 vulnerable + 41 clean + 8 other)
 ```
 
 ## Contributing

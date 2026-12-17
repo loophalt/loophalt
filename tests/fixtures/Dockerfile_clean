@@ -6,6 +6,10 @@ RUN groupadd -r app && useradd -r -g app app
 RUN microdnf remove -y sudo
 RUN curl -fsSL https://example.com/install.sh -o /tmp/i.sh
 RUN chmod 755 /app
+RUN chmod a+x /app/run.sh
+RUN chmod u-s /app/helper
+# RUN chmod u+s /app/helper
+RUN echo "chmod 4755 /app/helper"
 RUN git clone https://example.com/repo.git /app
 RUN pip install --extra-index-url https://pypi.example.com/simple flask
 RUN npm config set registry https://registry.example.com/
