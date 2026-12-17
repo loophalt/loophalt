@@ -332,3 +332,31 @@ resource "aws_instance" "web" {
   }
   user_data = "encrypted = false"
 }
+
+# Encryption at rest on, omitted, commented-out, enabled = false in
+# a different block, and encrypt_at_rest under an unrelated resource
+# all stay silent.
+resource "aws_opensearch_domain" "search" {
+  domain_name = "search"
+  encrypt_at_rest {
+    enabled = true
+  }
+  advanced_security_options {
+    enabled = false
+  }
+}
+
+resource "aws_elasticsearch_domain" "legacy" {
+  domain_name = "legacy"
+  encrypt_at_rest {
+    # enabled = false
+    enabled = var.encrypt_at_rest
+  }
+}
+
+resource "aws_s3_bucket" "data" {
+  bucket = "data"
+  encrypt_at_rest {
+    enabled = false
+  }
+}
