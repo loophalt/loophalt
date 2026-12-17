@@ -411,7 +411,7 @@ EXPECTED = {
     "php_csrf_vuln.php": {"CSRF002", "SQLI004", "HDR001"},
     "mktemp_vuln.cs": {"PATH003"},
     "Dockerfile_dock008_vuln": {"DOCK008"},
-    ".github/workflows/gha_vuln.yml": {"GHA001", "GHA002"},
+    ".github/workflows/gha_vuln.yml": {"GHA001", "GHA002", "GHA004"},
 }
 
 # Same rules must fire for the alternate extensions as for their .php counterpart.
@@ -500,7 +500,7 @@ PINNED_MATRIX = {
      ("JWT001", "rb"), ("JWT001", "rs"), ("HDR001", "rb"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
-    ("KUB004", "yaml"), ("KUB007", "yaml"), ("KUB006", "yaml"), ("KUB016", "yaml"), ("KUB018", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"), ("KUB019", "yaml"), ("KUB020", "yaml"), ("KUB005", "yaml"), ("KUB009", "yaml"), ("KUB011", "yaml"), ("KUB010", "yaml"), ("KUB012", "yaml"), ("KUB015", "yaml"), ("KUB013", "yaml"), ("KUB014", "yaml"), ("GHA001", "yaml"), ("GHA002", "yaml"), ("KUB017", "yaml"), ("KUB008", "yaml"),
+    ("KUB004", "yaml"), ("KUB007", "yaml"), ("KUB006", "yaml"), ("KUB016", "yaml"), ("KUB018", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"), ("KUB019", "yaml"), ("KUB020", "yaml"), ("KUB005", "yaml"), ("KUB009", "yaml"), ("KUB011", "yaml"), ("KUB010", "yaml"), ("KUB012", "yaml"), ("KUB015", "yaml"), ("KUB013", "yaml"), ("KUB014", "yaml"), ("GHA001", "yaml"), ("GHA002", "yaml"), ("GHA004", "yaml"), ("KUB017", "yaml"), ("KUB008", "yaml"),
     ("LDAP001", "rb"), ("LDAP001", "cs"), ("LDAP001", "rs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LOG001", "cs"), ("LOG001", "rs"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
     ("LOG002", "py"), ("LOG002", "rb"), ("LOG002", "cs"), ("LOG002", "rs"), ("LS001", "js"), ("MASS001", "go"), ("MASS001", "php"), ("MASS001", "py"), ("MASS001", "rb"), ("MASS001", "rs"), ("MASS001", "js"), ("MSG001", "js"), ("MASS001", "cs"), ("WS002", "js"),
@@ -26462,7 +26462,7 @@ class TestIssue931GithubActions(unittest.TestCase):
                                "gha_vuln.yml"),
                   encoding="utf-8") as fh:
             lines = fh.readlines()
-        for rule in ("GHA001", "GHA002"):
+        for rule in ("GHA001", "GHA002", "GHA004"):
             hit_lines = {f["line"] for f in findings
                          if f["rule_id"] == rule}
             expected_lines = {
@@ -26473,6 +26473,60 @@ class TestIssue931GithubActions(unittest.TestCase):
             self.assertEqual(
                 {f["severity"] for f in findings
                  if f["rule_id"] == rule}, {"high"})
+
+
+class TestIssue1181Gha004BranchPinned(unittest.TestCase):
+    """Issue #1181: GHA004 flags GitHub Actions uses: pinned to a mutable
+    branch (@main, @master, etc.) while allowing version tags, full SHAs,
+    local actions, Docker actions, and comments."""
+
+    def _gha004(self, src, rel=os.path.join(".github", "workflows", "ci.yml")):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            _code, findings = scan(path)
+        return [(f["rule_id"], f["line"]) for f in findings
+                if f["rule_id"] == "GHA004"]
+
+    def test_branch_refs_fire(self):
+        src = ("name: ci\n"
+               "on: push\n"
+               "jobs:\n"
+               "  build:\n"
+               "    runs-on: ubuntu-latest\n"
+               "    steps:\n"
+               "      - uses: actions/checkout@main\n"
+               "      - uses: actions/setup-node@master\n"
+               "      - name: dev branch\n"
+               "        uses: 'some-org/action@develop'\n"
+               "      - uses: some-org/action/sub@feature/ci\n")
+        self.assertEqual(self._gha004(src),
+                         [("GHA004", 7), ("GHA004", 8),
+                          ("GHA004", 10), ("GHA004", 11)])
+
+    def test_pinned_local_docker_and_comments_clean(self):
+        src = ("name: ci\n"
+               "on: push\n"
+               "jobs:\n"
+               "  build:\n"
+               "    runs-on: ubuntu-latest\n"
+               "    steps:\n"
+               "      - uses: actions/checkout@v4\n"
+               "      - uses: actions/setup-node@v4.2.1\n"
+               "      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0\n"
+               "      - uses: pypa/gh-action-pypi-publish@release/v1\n"
+               "      - uses: ./local/action\n"
+               "      - uses: docker://alpine:3.20\n"
+               "      # - uses: actions/checkout@main\n"
+               "      - run: |\n"
+               "          uses: actions/checkout@main\n")
+        self.assertEqual(self._gha004(src), [])
+        # Outside .github/workflows is generic YAML, not a workflow.
+        vuln = ("jobs:\n  build:\n    steps:\n"
+                "      - uses: actions/checkout@main\n")
+        self.assertEqual(self._gha004(vuln, rel="pod.yaml"), [])
 
 
 class TestKubernetesSeccomp(unittest.TestCase):

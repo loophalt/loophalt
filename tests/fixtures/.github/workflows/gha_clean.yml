@@ -18,3 +18,8 @@ jobs:
           TITLE: ${{ github.event.issue.title }}
           BRANCH: ${{ github.head_ref }}
         run: echo "$TITLE $BRANCH"
+      - uses: actions/setup-node@v4.2.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      - uses: ./local-action
+      - uses: docker://alpine:3.20
+      # - uses: actions/checkout@main
