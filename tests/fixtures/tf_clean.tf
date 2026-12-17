@@ -159,6 +159,23 @@ resource "google_sql_database_instance" "db" {
   }
 }
 
+resource "aws_msk_cluster" "events" {
+  encryption_info {
+    encryption_in_transit {
+      client_broker = "TLS"
+      # client_broker = "PLAINTEXT"
+    }
+  }
+}
+
+resource "aws_msk_cluster" "migrating" {
+  encryption_info {
+    encryption_in_transit {
+      client_broker = "TLS_PLAINTEXT"
+    }
+  }
+}
+
 # 0.0.0.0/0 under an unrelated resource stays silent for TF024.
 resource "google_compute_firewall" "internal" {
   source_ranges = ["10.0.0.0/8"]

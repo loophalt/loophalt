@@ -162,6 +162,14 @@ resource "google_sql_database_instance" "db" {
   }
 }
 
+resource "aws_msk_cluster" "events" {
+  encryption_info {
+    encryption_in_transit {
+      client_broker = "PLAINTEXT"
+    }
+  }
+}
+
 # TF002: the open range sits on its own line of a multi-line list, in
 # the IPv6 list, and in a standalone ingress-rule resource.
 resource "aws_security_group" "ssh" {

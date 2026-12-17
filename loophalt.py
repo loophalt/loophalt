@@ -30622,6 +30622,70 @@ def rule_TF024(ctx):
     return out
 
 
+def rule_TF030(ctx):
+    """MSK cluster with plaintext client-to-broker traffic."""
+    if ctx.lang != "tf":
+        return []
+    out = []
+    value_pat = re.compile(r'\bclient_broker\s*=\s*"PLAINTEXT"')
+    depth = 0
+    resource_base = None
+    for i, line in _iac_lines(ctx):
+        # Drop string literals and trailing comments for the block
+        # structure, so quoted or commented-out braces cannot open
+        # or close a block.
+        code = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
+        code = re.sub(r"'(?:\\.|[^'\\])+'", "''", code)
+        code = re.split(r"#|//", code, 1)[0]
+        if resource_base is None:
+            m = re.search(
+                r'^\s*resource\s+"aws_msk_cluster"'
+                r'\s+"[^"]+"\s*\{', line)
+            if m:
+                resource_base = depth
+        if resource_base is not None:
+            m = value_pat.search(line)
+            if m:
+                # The match must be real code: not inside a string
+                # literal and not after a comment marker. The exact
+                # "PLAINTEXT" value keeps "TLS" and the migration
+                # mode "TLS_PLAINTEXT" silent.
+                prefix = line[:m.start()]
+                in_string = False
+                commented = False
+                pos = 0
+                while pos < len(prefix):
+                    char = prefix[pos]
+                    if in_string:
+                        if char == "\\":
+                            pos += 1
+                        elif char == '"':
+                            in_string = False
+                    elif char == '"':
+                        in_string = True
+                    elif char == "#" or prefix[pos:pos + 2] == "//":
+                        commented = True
+                        break
+                    pos += 1
+                if not in_string and not commented:
+                    out.append(ctx.hit(
+                        "TF030", "high",
+                        "MSK cluster allows plaintext client traffic "
+                        "(client_broker = \"PLAINTEXT\")", i,
+                        "client_broker = \"PLAINTEXT\" on an "
+                        "aws_msk_cluster lets producers and consumers "
+                        "talk to the Kafka brokers in cleartext, "
+                        "including any SASL credentials and message "
+                        "payloads (CWE-319).",
+                        "Set client_broker = \"TLS\" inside "
+                        "encryption_info.encryption_in_transit so "
+                        "client-to-broker traffic is encrypted."))
+        depth += code.count("{") - code.count("}")
+        if resource_base is not None and depth <= resource_base:
+            resource_base = None
+    return out
+
+
 def rule_TF006(ctx):
     """EKS cluster with a public API endpoint."""
     out = []
@@ -32691,6 +32755,7 @@ RULES = [
     ("TF021", ("tf",), rule_TF021),
     ("TF022", ("tf",), rule_TF022),
     ("TF024", ("tf",), rule_TF024),
+    ("TF030", ("tf",), rule_TF030),
     ("TF005", ("tf",), rule_TF005),
     ("TF006", ("tf",), rule_TF006),
     ("TF010", ("tf",), rule_TF010),
@@ -32781,7 +32846,7 @@ RULE_CWE = {
     # wildcard IAM (CWE-284), privileged containers (CWE-250),
     # unpinned images (CWE-829).
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
-    "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
+    "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF030": "CWE-319", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
     "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
     "TF006": "CWE-200",
