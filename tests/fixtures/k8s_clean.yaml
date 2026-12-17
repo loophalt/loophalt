@@ -126,3 +126,15 @@ data:
     securityContext:
       runAsUser: 0
       runAsNonRoot: false
+
+# KUB023: documented safe sysctls stay silent.
+securityContext:
+  sysctls:
+    - name: kernel.shm_rmid_forced
+      value: "0"
+    - name: net.ipv4.ip_local_port_range
+      value: "1024 65535"
+    - name: net.ipv4.tcp_syncookies
+      value: "1"
+    - name: net.ipv4.ping_group_range
+      value: "0 65535"

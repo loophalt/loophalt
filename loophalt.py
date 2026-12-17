@@ -31543,6 +31543,49 @@ def rule_KUB019(ctx):
     return out
 
 
+_UNSAFE_SYSCTL = re.compile(
+    r"^(?:kernel\.msg\w*|kernel\.sem|fs\.mqueue\.\w+"
+    r"|net\.ipv4\.ip_forward"
+    r"|net\.ipv6\.conf\.[\w-]+\.forwarding)$")
+
+
+def rule_KUB023(ctx):
+    """Pod securityContext.sysctls sets an unsafe (non-namespaced)
+    kernel parameter."""
+    out = []
+    for number, path, value in _yaml_block_values(ctx):
+        # A ConfigMap data: payload naming a sysctl is text, not a
+        # pod spec; commented-out lines never reach here.
+        if "data" in path:
+            continue
+        names = []
+        if path and path[-1] == "name" and "sysctls" in path:
+            scalar = re.sub(r"^(?:&[\w-]+|!!?\w+)\s+", "",
+                            value.strip())
+            names = [scalar.strip("\"'").rstrip(",")]
+        elif "{" in value and ("sysctls" in path
+                               or re.search(r"\bsysctls\s*:", value)):
+            # Flow form: sysctls: [{name: kernel.sem, value: "..."}]
+            names = re.findall(
+                r"\bname\s*:\s*[\"']?([\w.-]+)", value)
+        for name in names:
+            if _UNSAFE_SYSCTL.match(name):
+                out.append(ctx.hit(
+                    "KUB023", "high",
+                    "Kubernetes unsafe sysctl in securityContext.sysctls",
+                    number,
+                    "securityContext.sysctls sets an unsafe sysctl, one "
+                    "of the unsafe sysctls Kubernetes gates behind "
+                    "the kubelet --allowed-unsafe-sysctls flag: it "
+                    "is not namespaced per-pod, so setting it from "
+                    "a workload manifest changes node-wide kernel "
+                    "behaviour and weakens isolation between pods.",
+                    "Drop the sysctl from the pod spec; if it is "
+                    "genuinely required, allowlist it on the node "
+                    "deliberately with --allowed-unsafe-sysctls."))
+    return out
+
+
 def rule_KUB004(ctx):
     """Container image unpinned or :latest (the DOCK002 lesson, for
     Kubernetes manifests)."""
@@ -32712,6 +32755,7 @@ RULES = [
     ("KUB018", ("yaml",), rule_KUB018),
     ("KUB019", ("yaml",), rule_KUB019),
     ("KUB020", ("yaml",), rule_KUB020),
+    ("KUB023", ("yaml",), rule_KUB023),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs", "go"), rule_XPATH001),
     ("SES001", ("php", "py", "rb", "rs", "js", "go", "cs"), rule_SES001),
     ("GQL001", ("js", "py"), rule_GQL001),
@@ -32783,7 +32827,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
-    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
+    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "KUB023": "CWE-693", "TF005": "CWE-200", "KUB005": "CWE-250",
     "TF006": "CWE-200",
     "KUB009": "CWE-522",
     "KUB011": "CWE-200", "KUB010": "CWE-250",

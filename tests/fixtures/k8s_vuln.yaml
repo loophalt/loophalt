@@ -75,3 +75,12 @@ volumes:
       path: /
 # KUB005 flow form must keep firing.
 securityContext: {runAsUser: 0, runAsNonRoot: false}
+
+# KUB023: unsafe sysctls, block and flow form.
+securityContext:
+  sysctls:
+    - name: kernel.msgmax
+      value: "65536"
+    - name: net.ipv4.ip_forward
+      value: "1"
+securityContext: {sysctls: [{name: fs.mqueue.msg_max, value: "100"}]}
