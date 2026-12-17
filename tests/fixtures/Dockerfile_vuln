@@ -24,3 +24,7 @@ ENV PROVIDER_TOKEN=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789
 COPY . . # DOCK013
 # DOCK003: the secret is a later assignment on a multi-assignment ENV line
 ENV APP_ENV=prod SESSION_SECRET=correcthorsebatterystaple
+RUN chmod u+s /usr/local/bin/helper
+RUN chmod g+s /usr/local/bin/tool
+RUN chmod 4755 /usr/local/bin/suid_app
+RUN apt-get update && chmod 2755 /usr/local/bin/sgid_app

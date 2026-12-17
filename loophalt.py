@@ -29674,6 +29674,34 @@ def rule_DOCK007(ctx):
                 why, fix))
     return out
 
+_DOCK009_CHMOD_RE = re.compile(
+    r"(?i)^\s*RUN\b[^\n]*\bchmod\b(?:\s+-[a-zA-Z]+)*\s+"
+    r"(?:[ugoas]*\+[ugoas]*s[ugoas]*|[246][0-7]{3}|0[246][0-7]{3})\b"
+)
+
+def rule_DOCK009(ctx):
+    """Dockerfile RUN chmod setting setuid/setgid bits (u+s, g+s, 4xxx, 2xxx)."""
+    if ctx.lang != "docker":
+        return []
+    out = []
+    why = ("`RUN chmod` with setuid/setgid (`u+s`, `g+s`, `+s`, or `4xxx`/`2xxx`/`6xxx` "
+           "modes) causes the binary to execute with its owner's (often root's) "
+           "privileges for every user in the container — a direct privilege-escalation "
+           "path past an unprivileged `USER` (CWE-732).")
+    fix = ("Remove setuid/setgid bits and use least-privilege modes such as `755` "
+           "for executables or `644` for data files. If elevated privileges are "
+           "strictly required, grant minimal Linux capabilities instead.")
+    for i, raw in enumerate(ctx.lines, 1):
+        code = _docker_code_line(raw)
+        if not code.strip():
+            continue
+        if _DOCK009_CHMOD_RE.search(code):
+            out.append(ctx.hit(
+                "DOCK009", "high",
+                "setuid/setgid binary permissions in Dockerfile (chmod +s / 4xxx / 2xxx)", i,
+                why, fix))
+    return out
+
 
 def _docker_code_line(line):
     """Dockerfile line with comments and quoted string contents blanked.
@@ -32732,6 +32760,7 @@ RULES = [
     ("DOCK003", ("docker",), rule_DOCK003),
     ("DOCK004", ("docker",), rule_DOCK004),
     ("DOCK005", ("docker",), rule_DOCK005),
+    ("DOCK009", ("docker",), rule_DOCK009),
     ("DOCK013", ("docker",), rule_DOCK013),
     ("TMO001", ("go", "js", "py", "rs", "cs", "rb"), rule_TMO001),
     ("DOCK006", ("docker",), rule_DOCK006),
@@ -32838,7 +32867,7 @@ RULE_CWE = {
     # baked-in secrets (CWE-798), cleartext fetch (CWE-319).
     "ASSERT001": "CWE-617", "CLEAR001": "CWE-319",
     "DOCK001": "CWE-250", "DOCK002": "CWE-829", "DOCK003": "CWE-798",
-    "DOCK004": "CWE-829", "DOCK005": "CWE-250", "DOCK013": "CWE-200", "DOCK006": "CWE-295", "DOCK007": "CWE-732", "DOCK008": "CWE-295", "DOCK011": "CWE-319",
+    "DOCK004": "CWE-829", "DOCK005": "CWE-250", "DOCK013": "CWE-200", "DOCK006": "CWE-295", "DOCK007": "CWE-732", "DOCK009": "CWE-732", "DOCK008": "CWE-295", "DOCK011": "CWE-319",
     # wave 3: Rails XSS (CWE-79), web-storage tokens (CWE-922),
     # postMessage origin (CWE-707), pprof exposure (CWE-489 family —
     # debug code in production), zip-slip extraction (CWE-22).
