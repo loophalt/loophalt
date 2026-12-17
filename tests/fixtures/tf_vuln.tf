@@ -200,6 +200,16 @@ resource "azurerm_storage_account" "legacy" {
   allow_blob_public_access = true
 }
 
+resource "azurerm_storage_account" "data" {
+  name                       = "datastore"
+  https_traffic_only_enabled = false
+}
+
+resource "azurerm_storage_account" "olddata" {
+  name                      = "olddatastore"
+  enable_https_traffic_only = false
+}
+
 resource "aws_elasticache_replication_group" "app" {
   replication_group_id       = "app"
   transit_encryption_enabled = false
