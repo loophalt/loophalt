@@ -30827,6 +30827,48 @@ def rule_TF023(ctx):
     return out
 
 
+def rule_TF031(ctx):
+    """ECR repository with image scan-on-push disabled."""
+    out = []
+    in_repo = False
+    depth = 0
+    for i, line in _iac_lines(ctx):
+        code = _tf_strip_comment(line)
+        if re.search(
+                r'^\s*resource\s+"aws_ecr_repository"'
+                r'\s+"[^"]+"\s*\{', code):
+            in_repo = True
+            depth = _tf_brace_delta(code)
+            # fall through: the opening line itself may carry the
+            # whole image_scanning_configuration block inline
+        if in_repo:
+            # String literals are not configuration: blank them so a
+            # description mentioning the flag stays silent.
+            if re.search(r"(?<![\w])scan_on_push\s*=\s*false\b",
+                         _TF_STRING.sub('""', code)):
+                out.append(ctx.hit(
+                    "TF031", "medium",
+                    "ECR image scan-on-push disabled", i,
+                    "scan_on_push = false turns off vulnerability "
+                    "scanning for every image pushed to this ECR "
+                    "repository, so known-CVE base images and "
+                    "dependencies ship with no signal at all.",
+                    "Set scan_on_push = true in "
+                    "image_scanning_configuration (or enable "
+                    "enhanced scanning) and gate deploys on "
+                    "critical findings."))
+            if depth <= 0:
+                in_repo = False
+                depth = 0
+            elif not re.search(
+                    r'^\s*resource\s+"aws_ecr_repository"', code):
+                depth += _tf_brace_delta(code)
+                if depth <= 0:
+                    in_repo = False
+                    depth = 0
+    return out
+
+
 _TF008_RESOURCE = re.compile(
     r'\bresource\s+"(aws_ebs_volume|aws_instance)"\s+"[^"]*"\s*\{')
 _TF008_BLOCK_DEVICE = re.compile(
@@ -32463,6 +32505,7 @@ RULES = [
     ("TF017", ("tf",), rule_TF017),
     ("TF018", ("tf",), rule_TF018),
     ("TF023", ("tf",), rule_TF023),
+    ("TF031", ("tf",), rule_TF031),
     ("TF008", ("tf",), rule_TF008),
     ("KUB001", ("yaml",), rule_KUB001),
     ("KUB002", ("yaml",), rule_KUB002),
@@ -32543,7 +32586,7 @@ RULE_CWE = {
     # wildcard IAM (CWE-284), privileged containers (CWE-250),
     # unpinned images (CWE-829).
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
-    "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
+    "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311", "TF031": "CWE-693",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
     "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
     "TF006": "CWE-200",

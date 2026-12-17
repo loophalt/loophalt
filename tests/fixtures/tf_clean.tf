@@ -332,3 +332,14 @@ resource "aws_instance" "web" {
   }
   user_data = "encrypted = false"
 }
+
+# ECR scan-on-push on, and the commented-out / string forms of
+# false, stay silent.
+resource "aws_ecr_repository" "app" {
+  name = "app"
+  # scan_on_push = false
+  description = "scan_on_push = false"
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+}

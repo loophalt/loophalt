@@ -263,3 +263,10 @@ resource "aws_instance" "web" {
     encrypted   = false
   }
 }
+
+resource "aws_ecr_repository" "app" {
+  name = "app"
+  image_scanning_configuration {
+    scan_on_push = false
+  }
+}
