@@ -361,7 +361,7 @@ EXPECTED = {
     "mktemp_vuln.js": {"PATH003", "PATH001"},
     "mktemp_vuln.php": {"PATH003", "PATH001"},
     "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", "TF007", "TF012", "TF011", "TF016", "TF020", "TF021", "TF022", "TF024", "TF005", "TF006", "TF010", "TF009", "TF013", "TF014", "TF019", "TF017", "TF018", "TF015", "TF023", "TF008"},
-    "k8s_vuln.yaml": {"KUB016", "KUB006", "KUB007", "KUB001", "KUB002", "KUB003", "KUB004", "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "KUB018", "KUB019", "KUB020", "KUB005", "KUB009", "KUB011", "KUB010", "KUB012", "KUB015", "KUB013", "KUB014", "KUB017", "KUB008"},
+    "k8s_vuln.yaml": {"KUB016", "KUB006", "KUB007", "KUB001", "KUB002", "KUB003", "KUB004", "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "KUB018", "KUB019", "KUB020", "KUB005", "KUB009", "KUB011", "KUB010", "KUB012", "KUB015", "KUB013", "KUB014", "KUB017", "KUB008", "KUB022"},
     "go_vuln.go": {"SEC006", "SEC001", "SEC002", "SEC005", "SQLI003", "CMD003", "CRY003", "CRY004", "RAND003",
                    "TLS004", "TLS002", "REDOS001", "LOG001", "LOG002", "XSS005", "AUTH001",
                    "HDR001", "UPL001", "CRY005", "ERR001", "CORS001", "JWT002",
@@ -500,7 +500,7 @@ PINNED_MATRIX = {
      ("JWT001", "rb"), ("JWT001", "rs"), ("HDR001", "rb"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
-    ("KUB004", "yaml"), ("KUB007", "yaml"), ("KUB006", "yaml"), ("KUB016", "yaml"), ("KUB018", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"), ("KUB019", "yaml"), ("KUB020", "yaml"), ("KUB005", "yaml"), ("KUB009", "yaml"), ("KUB011", "yaml"), ("KUB010", "yaml"), ("KUB012", "yaml"), ("KUB015", "yaml"), ("KUB013", "yaml"), ("KUB014", "yaml"), ("GHA001", "yaml"), ("GHA002", "yaml"), ("KUB017", "yaml"), ("KUB008", "yaml"),
+    ("KUB004", "yaml"), ("KUB007", "yaml"), ("KUB006", "yaml"), ("KUB016", "yaml"), ("KUB018", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"), ("KUB019", "yaml"), ("KUB020", "yaml"), ("KUB005", "yaml"), ("KUB009", "yaml"), ("KUB011", "yaml"), ("KUB010", "yaml"), ("KUB012", "yaml"), ("KUB015", "yaml"), ("KUB013", "yaml"), ("KUB014", "yaml"), ("GHA001", "yaml"), ("GHA002", "yaml"), ("KUB017", "yaml"), ("KUB008", "yaml"), ("KUB022", "yaml"),
     ("LDAP001", "rb"), ("LDAP001", "cs"), ("LDAP001", "rs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LOG001", "cs"), ("LOG001", "rs"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
     ("LOG002", "py"), ("LOG002", "rb"), ("LOG002", "cs"), ("LOG002", "rs"), ("LS001", "js"), ("MASS001", "go"), ("MASS001", "php"), ("MASS001", "py"), ("MASS001", "rb"), ("MASS001", "rs"), ("MASS001", "js"), ("MSG001", "js"), ("MASS001", "cs"), ("WS002", "js"),
@@ -25520,6 +25520,78 @@ class TestKub020(unittest.TestCase):
             "volumeMounts:\n  - name: data\n"
             "    # mountPropagation: Bidirectional\n")), 0)
 
+
+
+class TestKub022(unittest.TestCase):
+    """Issue #1174: KUB022 — stdin: true together with tty: true
+    on the same container fires, while either flag alone, the
+    flags split across two containers, false values, a ConfigMap
+    data: payload naming them, and commented-out lines stay
+    silent."""
+
+    def test_issue1174_kub022(self):
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def kub22(src):
+            with tempfile.NamedTemporaryFile(
+                    suffix=".yaml", mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                return [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "KUB022"]
+            finally:
+                os.unlink(path)
+
+        pod = ("apiVersion: v1\nkind: Pod\nspec:\n"
+               "  containers:\n    - name: app\n"
+               "      image: app:1.2.3\n")
+        hits = kub22(pod + "      stdin: true\n      tty: true\n")
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].severity, "medium")
+        # Flag order and the first-key list-item form still fire.
+        self.assertEqual(len(kub22(
+            "containers:\n  - stdin: true\n    tty: true\n")), 1)
+        self.assertEqual(len(kub22(
+            pod + "      tty: True\n      stdin: TRUE\n")), 1)
+        # A nested list between the flags does not split the block.
+        self.assertEqual(len(kub22(
+            pod + "      stdin: true\n      env:\n"
+            "        - name: MODE\n          value: prod\n"
+            "      tty: true\n")), 1)
+        # Flow form fires only within one flow mapping.
+        self.assertEqual(len(kub22(
+            "containers: [{name: app, stdin: true, tty: true}]\n")), 1)
+        self.assertEqual(len(kub22(
+            "containers:\n  - {name: app, stdin: true, tty: true}\n")), 1)
+        self.assertEqual(len(kub22(
+            "containers: [{stdin: true}, {tty: true}]\n")), 0)
+        # Either flag alone, false values, a quoted "true".
+        self.assertEqual(len(kub22(pod + "      stdin: true\n")), 0)
+        self.assertEqual(len(kub22(pod + "      tty: true\n")), 0)
+        self.assertEqual(len(kub22(
+            pod + "      stdin: true\n      tty: false\n")), 0)
+        self.assertEqual(len(kub22(
+            pod + "      stdin: false\n      tty: false\n")), 0)
+        self.assertEqual(len(kub22(
+            pod + '      stdin: "true"\n      tty: "true"\n')), 0)
+        # Split across two containers stays silent.
+        self.assertEqual(len(kub22(
+            "containers:\n  - name: a\n    stdin: true\n"
+            "  - name: b\n    tty: true\n")), 0)
+        # ConfigMap data: payloads and comments stay silent.
+        self.assertEqual(len(kub22(
+            "kind: ConfigMap\ndata:\n"
+            '  note: "stdin: true, tty: true"\n')), 0)
+        self.assertEqual(len(kub22(
+            "kind: ConfigMap\ndata:\n  pod.yaml: |\n"
+            "    containers:\n      - name: app\n"
+            "        stdin: true\n        tty: true\n")), 0)
+        self.assertEqual(len(kub22(
+            pod + "      # stdin: true\n      # tty: true\n")), 0)
+        self.assertEqual(len(kub22(
+            pod + "      stdin: true # tty: true was removed\n")), 0)
 
 
 class TestTf020(unittest.TestCase):

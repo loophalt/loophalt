@@ -75,3 +75,16 @@ volumes:
       path: /
 # KUB005 flow form must keep firing.
 securityContext: {runAsUser: 0, runAsNonRoot: false}
+
+# KUB022 (issue #1174): stdin: true and tty: true on the same
+# container keep an interactive terminal attached.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: debug
+spec:
+  containers:
+    - name: app
+      image: app:1.2.3
+      stdin: true
+      tty: true

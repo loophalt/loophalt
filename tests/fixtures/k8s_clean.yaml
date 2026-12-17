@@ -126,3 +126,37 @@ data:
     securityContext:
       runAsUser: 0
       runAsNonRoot: false
+
+# KUB022-safe (issue #1174): either flag alone, the flags split
+# across two containers, false values, a commented-out pair and
+# a ConfigMap data: payload naming them must all stay silent.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: app
+spec:
+  containers:
+    - name: stdin-only
+      image: app:1.2.3
+      stdin: true
+      tty: false
+    - name: tty-only
+      image: app:1.2.3
+      stdin: false
+      tty: true
+    # - name: commented
+    #   stdin: true
+    #   tty: true
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: example
+data:
+  note: "stdin: true, tty: true"
+  pod.yaml: |
+    spec:
+      containers:
+        - name: app
+          stdin: true
+          tty: true

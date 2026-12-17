@@ -611,6 +611,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-gql002"></a>GQL002 | medium | Python `GraphQLView` / `GraphQLView.as_view(...)` registered with `graphiql=True` ships the GraphiQL IDE and introspection; `graphiql=False`, an omitted flag and debug-gated values (`app.debug` / `settings.DEBUG`) stay silent |
 | <a name="rule-kub008"></a>KUB008 | high | Kubernetes: `hostPath` volume mounts a node directory into the pod |
 | <a name="rule-proxy002"></a>PROXY002 | high | Django `USE_X_FORWARDED_HOST = True` / `SECURE_PROXY_SSL_HEADER` trusting client-supplied `X-Forwarded-Host` / `X-Forwarded-Proto` headers (host-header poisoning) |
+| <a name="rule-kub022"></a>KUB022 | medium | Kubernetes container with `stdin: true` and `tty: true` on the same container keeps an interactive terminal attached; either flag alone, the flags split across two containers, `false` values, a ConfigMap `data:` payload naming them and commented-out lines stay silent |
 
 Each finding carries: rule id, severity, `file:line`, code snippet, taint
 path (when tracked), *why it matters*, and a *fix suggestion*.

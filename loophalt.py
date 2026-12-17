@@ -31693,6 +31693,101 @@ def rule_KUB010(ctx):
     return out
 
 
+def rule_KUB022(ctx):
+    """Kubernetes container with stdin: true and tty: true.
+
+    Both flags together keep an interactive terminal attached to
+    the workload -- an unnecessary interactive-shell surface in
+    production manifests, usually left over from debugging.
+    Judged on the parsed block values (like the other KUB rules),
+    not the raw line, and scoped per container: the two flags
+    must sit in the same container block, so stdin on one
+    container and tty on its neighbour stay silent, as do either
+    flag alone, false values, a quoted "true" (a YAML string, not
+    the boolean), a ConfigMap data:/stringData:/binaryData:
+    payload naming them, text blocks and commented-out lines.
+    The flow form (containers: [{stdin: true, tty: true}]) fires
+    only when both flags are in the same flow mapping.
+    """
+    raw = getattr(ctx, "raw_lines", ctx.lines)
+
+    def block_id(number, key_col):
+        """Identity of the mapping block a key at ``key_col`` on
+        line ``number`` belongs to: the list-item line that opened
+        its container (``- name: app``), a document separator, or
+        the nearest dedented parent key. Nested lists inside the
+        container (env:, ports:) indent at or past the key column,
+        so they never split the block."""
+        line = raw[number - 1]
+        if re.match(r"\s*-\s+\S", line):
+            return number
+        for idx in range(number - 2, -1, -1):
+            text = raw[idx]
+            stripped = text.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if stripped == "---" or stripped.startswith("--- "):
+                return idx + 1
+            item = re.match(r"(\s*)-\s+\S", text)
+            if item and len(item.group(1)) < key_col:
+                return idx + 1
+            key = re.match(r"(\s*)[\w./-]+:", text)
+            if key and len(key.group(1)) < key_col - 1:
+                return idx + 1
+        return 0
+
+    groups = {}
+    flow_lines = []
+    for number, path, value in _yaml_block_values(ctx):
+        # A ConfigMap data: payload (or annotation/label text)
+        # naming the flags is text, not a container spec.
+        if any(key in ("data", "stringData", "binaryData",
+                       "annotations", "labels")
+               for key in path[:-1]):
+            continue
+        if path and path[-1] in ("stdin", "tty"):
+            scalar = re.sub(r"^(?:&[\w-]+|!!?\w+)\s+", "",
+                            value.strip())
+            if scalar.rstrip(",") in ("true", "True", "TRUE"):
+                match = re.match(
+                    r"\s*(?:-\s+)?(?P<key>stdin|tty)\s*:", raw[number - 1])
+                key_col = match.start("key") if match else 0
+                groups.setdefault(block_id(number, key_col),
+                                  {})[path[-1]] = number
+            continue
+        if "{" in value and not any(
+                key in ("data", "stringData", "binaryData")
+                for key in path):
+            # Flow form: both flags must be keys of the same
+            # innermost flow mapping, so [{stdin: true},
+            # {tty: true}] (split across containers) stays
+            # silent. Quoted strings are stripped first so the
+            # pair named inside a string cannot fire.
+            flow = re.sub(r"\"(?:\\.|[^\"\\])*\"|'[^']*'", "''",
+                          value)
+            for mapping in re.findall(r"\{[^{}]*\}", flow):
+                if all(re.search(
+                        r"(?:^|[{,]\s*)" + flag +
+                        r"\s*:\s*(?:true|True|TRUE)\s*(?=[,}])",
+                        mapping) for flag in ("stdin", "tty")):
+                    flow_lines.append(number)
+                    break
+    lines = sorted(max(flags.values()) for flags in groups.values()
+                   if len(flags) == 2)
+    lines.extend(flow_lines)
+    return [ctx.hit(
+        "KUB022", "medium",
+        "Kubernetes container keeps an interactive terminal "
+        "(stdin: true and tty: true)", number,
+        "stdin: true together with tty: true keeps an interactive "
+        "terminal attached to the workload -- an unnecessary "
+        "interactive-shell surface in production manifests, "
+        "usually left over from debugging (CWE-250).",
+        "Remove stdin and tty from production manifests; use "
+        "kubectl exec for debugging instead.")
+        for number in sorted(set(lines))]
+
+
 # ---------------------------------------------------------------------------
 # GitHub Actions workflows (issue #931): the two canonical Actions
 # holes. Workflow YAML is otherwise generic YAML here (the KUB rules
@@ -32728,6 +32823,7 @@ RULES = [
     ("GQL002", ("py",), rule_GQL002),
     ("KUB008", ("yaml",), rule_KUB008),
     ("PROXY002", ("py",), rule_PROXY002),
+    ("KUB022", ("yaml",), rule_KUB022),
 
 ]
 
@@ -32796,6 +32892,10 @@ RULE_CWE = {
     "GHA001": "CWE-829", "GHA002": "CWE-78",
     "KUB017": "CWE-693",
     "KUB008": "CWE-200", "TF008": "CWE-311",
+    # Interactive terminal kept on the workload:
+    # unnecessary privilege surface (CWE-250,
+    # same family as KUB002 / KUB005 / KUB010).
+    "KUB022": "CWE-250",
     # SQL injection (CWE-89).
     "SQLI001": "CWE-89", "SQLI002": "CWE-89", "SQLI003": "CWE-89",
     "SQLI004": "CWE-89", "SQLI005": "CWE-89", "SQLI006": "CWE-89", "SQLI007": "CWE-89",
