@@ -263,3 +263,8 @@ resource "aws_instance" "web" {
     encrypted   = false
   }
 }
+
+resource "google_storage_bucket" "data" {
+  name                        = "data"
+  uniform_bucket_level_access = false
+}
