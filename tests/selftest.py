@@ -359,7 +359,7 @@ EXPECTED = {
     # path argument to a file sink counts as user-influenced there.
     "mktemp_vuln.js": {"PATH003", "PATH001"},
     "mktemp_vuln.php": {"PATH003", "PATH001"},
-    "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", "TF007", "TF012", "TF011", "TF016", "TF020", "TF021", "TF022", "TF024", "TF005", "TF006", "TF010", "TF009", "TF013", "TF014", "TF019", "TF017", "TF018", "TF015", "TF023", "TF008"},
+    "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", "TF007", "TF012", "TF011", "TF016", "TF020", "TF021", "TF022", "TF024", "TF005", "TF006", "TF010", "TF009", "TF013", "TF014", "TF019", "TF017", "TF018", "TF015", "TF023", "TF008", "TF031"},
     "k8s_vuln.yaml": {"KUB016", "KUB006", "KUB007", "KUB001", "KUB002", "KUB003", "KUB004", "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "KUB018", "KUB019", "KUB020", "KUB005", "KUB009", "KUB011", "KUB010", "KUB012", "KUB015", "KUB013", "KUB014", "KUB017", "KUB008"},
     "go_vuln.go": {"SEC006", "SEC001", "SEC002", "SEC005", "SQLI003", "CMD003", "CRY003", "CRY004", "RAND003",
                    "TLS004", "TLS002", "REDOS001", "LOG001", "LOG002", "XSS005", "AUTH001",
@@ -530,7 +530,7 @@ PINNED_MATRIX = {
     ("SSRF001", "go"), ("SSRF001", "js"), ("SSRF001", "php"), ("SSRF001", "py"),
     ("SSRF001", "rb"), ("SSRF001", "cs"), ("SSRF001", "rs"), ("SSTI001", "cs"), ("SSTI001", "go"), ("SSTI001", "js"), ("SSTI001", "php"),
     ("SSTI001", "py"), ("SSTI001", "rb"), ("SSTI001", "rs"), ("TF001", "tf"), ("TF002", "tf"), ("TF003", "tf"), ("TF004", "tf"), ("TF007", "tf"), ("TF012", "tf"), ("TF011", "tf"), ("TF016", "tf"), ("TF020", "tf"), ("TF021", "tf"), ("TF022", "tf"), ("TF024", "tf"),
-    ("TIMEOUT001", "go"), ("TIMEOUT001", "js"), ("TIMEOUT001", "php"), ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TIMEOUT001", "rs"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"), ("TF005", "tf"), ("TF006", "tf"), ("TF010", "tf"), ("TF009", "tf"), ("TF013", "tf"), ("TF014", "tf"), ("TF019", "tf"), ("TF017", "tf"), ("TF018", "tf"), ("TF015", "tf"), ("TF023", "tf"), ("TF008", "tf"),
+    ("TIMEOUT001", "go"), ("TIMEOUT001", "js"), ("TIMEOUT001", "php"), ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TIMEOUT001", "rs"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"), ("TF005", "tf"), ("TF006", "tf"), ("TF010", "tf"), ("TF009", "tf"), ("TF013", "tf"), ("TF014", "tf"), ("TF019", "tf"), ("TF017", "tf"), ("TF018", "tf"), ("TF015", "tf"), ("TF023", "tf"), ("TF008", "tf"), ("TF031", "tf"),
     ("TLS001", "rb"), ("TLS001", "rs"), ("TLS002", "cs"), ("TLS002", "go"), ("TLS002", "js"),
     ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS002", "rs"), ("TLS003", "js"),
     ("TLS003", "php"), ("TLS003", "py"), ("TLS003", "rb"), ("TLS003", "rs"),
@@ -2495,8 +2495,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 180, "SARIF should list all 180 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 180,
+        self.assertEqual(len(rules), 181, "SARIF should list all 181 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 181,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -2826,7 +2826,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 180)
+        self.assertEqual(len(rules), 181)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -3287,7 +3287,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("180 rules total", proc.stdout)
+        self.assertIn("181 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -3628,8 +3628,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 180,
-                         "--rules should list 180 rule IDs")
+        self.assertEqual(len(ids), 181,
+                         "--rules should list 181 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -27873,6 +27873,54 @@ class TestTf023(unittest.TestCase):
             '  at_rest_encryption_enabled = false\n}\n',
         ):
             self.assertEqual(tf23(clean), [])
+
+
+class TestTf031(unittest.TestCase):
+    """Issue #1170: TF031 — aws_ecr_repository with
+    scan_on_push = false fires, while true, an omitted block,
+    other resources, and comments stay silent."""
+
+    def test_issue1170_tf031(self):
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def tf31(src):
+            with tempfile.NamedTemporaryFile(
+                    suffix=".tf", mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                return [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "TF031"]
+            finally:
+                os.unlink(path)
+
+        self.assertEqual(len(tf31(
+            'resource "aws_ecr_repository" "app" {\n'
+            '  image_scanning_configuration {\n'
+            '    scan_on_push = false\n'
+            '  }\n'
+            '}\n')), 1)
+        # Inline block on the resource line fires too.
+        self.assertEqual(len(tf31(
+            'resource "aws_ecr_repository" "app" { '
+            'image_scanning_configuration { scan_on_push = false } }\n')), 1)
+        for clean in (
+            'resource "aws_ecr_repository" "app" {\n'
+            '  image_scanning_configuration {\n'
+            '    scan_on_push = true\n'
+            '  }\n'
+            '}\n',
+            'resource "aws_ecr_repository" "app" {\n'
+            '  name = "app"\n}\n',
+            'resource "aws_ecr_repository" "app" {\n'
+            '  # scan_on_push = false\n}\n',
+            'resource "aws_ecr_repository" "app" {\n'
+            '  description = "scan_on_push = false"\n}\n',
+            'resource "aws_s3_bucket" "app" {\n'
+            '  scan_on_push = false\n}\n',
+        ):
+            self.assertEqual(tf31(clean), [])
 
 
 class TestIssue1160LlmPlugin(unittest.TestCase):
