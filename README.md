@@ -574,6 +574,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-tf021"></a>TF021 | medium | Terraform: CloudFront `viewer_protocol_policy = "allow-all"` allows cleartext HTTP |
 | <a name="rule-tf022"></a>TF022 | high | Terraform: Azure SQL server allows public network access (`public_network_access_enabled = true` on `azurerm_mssql_server`) |
 | <a name="rule-tf024"></a>TF024 | high | Terraform: Cloud SQL `authorized_networks` open to `0.0.0.0/0` |
+| <a name="rule-tf030"></a>TF030 | high | Terraform: MSK cluster with plaintext client traffic (`client_broker = "PLAINTEXT"`) |
 | <a name="rule-tf005"></a>TF005 | medium | Terraform: RDS `publicly_accessible = true` |
 | <a name="rule-tf006"></a>TF006 | high | Terraform: EKS cluster API endpoint is public (`endpoint_public_access = true`) |
 | <a name="rule-tf010"></a>TF010 | medium | Terraform: KMS key rotation disabled (`enable_key_rotation = false`) |
