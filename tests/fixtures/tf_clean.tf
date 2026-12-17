@@ -332,3 +332,14 @@ resource "aws_instance" "web" {
   }
   user_data = "encrypted = false"
 }
+
+resource "google_storage_bucket" "data" {
+  name                        = "data"
+  uniform_bucket_level_access = true
+  # uniform_bucket_level_access = false
+  description = "uniform_bucket_level_access = false"
+}
+
+resource "google_storage_bucket" "defaulted" {
+  name = "defaulted"
+}

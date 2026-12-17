@@ -30827,6 +30827,45 @@ def rule_TF023(ctx):
     return out
 
 
+def rule_TF028(ctx):
+    """GCS bucket with uniform bucket-level access disabled."""
+    if ctx.lang != "tf":
+        return []
+    out = []
+    depth = 0
+    resource_base = None
+    for i, line in _iac_lines(ctx):
+        # Drop string literals and trailing comments for the block
+        # structure, so a quoted or commented-out attribute or brace
+        # cannot open/close the resource or fire the rule.
+        code = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
+        code = re.split(r"#|//", code, 1)[0]
+        if resource_base is None and re.search(
+                r'^\s*resource\s+"google_storage_bucket"'
+                r'\s+"[^"]+"\s*\{', line):
+            resource_base = depth
+        if resource_base is not None and re.search(
+                r"(?<![\w])uniform_bucket_level_access\s*=\s*false\b",
+                code):
+            out.append(ctx.hit(
+                "TF028", "medium",
+                "GCS bucket with uniform bucket-level access "
+                "disabled", i,
+                "uniform_bucket_level_access = false keeps legacy "
+                "per-object ACLs alive on the bucket, so individual "
+                "objects can be made public (allUsers) even when "
+                "bucket-level IAM looks locked down \u2014 the classic "
+                "GCS public-object leak shape.",
+                "Set uniform_bucket_level_access = true and grant "
+                "access through IAM only; consider "
+                'public_access_prevention = "enforced" as well so '
+                "public exposure is blocked outright."))
+        depth += code.count("{") - code.count("}")
+        if resource_base is not None and depth <= resource_base:
+            resource_base = None
+    return out
+
+
 _TF008_RESOURCE = re.compile(
     r'\bresource\s+"(aws_ebs_volume|aws_instance)"\s+"[^"]*"\s*\{')
 _TF008_BLOCK_DEVICE = re.compile(
@@ -32463,6 +32502,7 @@ RULES = [
     ("TF017", ("tf",), rule_TF017),
     ("TF018", ("tf",), rule_TF018),
     ("TF023", ("tf",), rule_TF023),
+    ("TF028", ("tf",), rule_TF028),
     ("TF008", ("tf",), rule_TF008),
     ("KUB001", ("yaml",), rule_KUB001),
     ("KUB002", ("yaml",), rule_KUB002),
@@ -32543,7 +32583,7 @@ RULE_CWE = {
     # wildcard IAM (CWE-284), privileged containers (CWE-250),
     # unpinned images (CWE-829).
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
-    "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
+    "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311", "TF028": "CWE-732",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
     "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
     "TF006": "CWE-200",
