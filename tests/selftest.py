@@ -28248,6 +28248,40 @@ class TestExtract001FullyTrusted(unittest.TestCase):
                 for hit in hits:
                     self.assertEqual(hit["severity"], "medium")
 
+class TestDock009SetuidChmod(unittest.TestCase):
+    """DOCK009: Dockerfile chmod setting setuid/setgid bits."""
+
+    def _scan_dockerfile(self, content):
+        import tempfile, sys
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        import loophalt
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "Dockerfile")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(content)
+            return [f for f in loophalt.scan_file(path) if f.rule_id == "DOCK009"]
+
+    def test_fires_on_setuid_and_setgid_modes(self):
+        vuln = chr(10).join([
+            "FROM alpine:3.19",
+            "RUN chmod u+s /usr/local/bin/app",
+            "RUN chmod g+s /usr/local/bin/app",
+            "RUN chmod 4755 /usr/local/bin/app",
+            "RUN apt-get update && chmod 2755 /usr/local/bin/app",
+        ]) + chr(10)
+        hits = self._scan_dockerfile(vuln)
+        self.assertEqual(len(hits), 4)
+        self.assertTrue(all(h.severity == "high" for h in hits))
+
+    def test_silent_on_clean_dockerfiles(self):
+        clean = chr(10).join([
+            "FROM alpine:3.19",
+            "RUN chmod 755 /usr/local/bin/app",
+            "# RUN chmod u+s /usr/local/bin/app",
+            "RUN echo \"chmod u+s /usr/local/bin/app\"",
+        ]) + chr(10)
+        self.assertEqual(self._scan_dockerfile(clean), [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -149,6 +149,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | DOCK006 | CWE-295 | docker |
 | DOCK007 | CWE-732 | docker |
 | DOCK008 | CWE-295 | docker |
+| DOCK009 | CWE-732 | docker |
 | DOCK011 | CWE-319 | docker |
 | XSS007 | CWE-79 | rb |
 | XSS008 | CWE-79 | cs |
