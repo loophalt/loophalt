@@ -18,7 +18,7 @@ This project is tested with BrowserStack.
 **Loophalt** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
 crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#
-and Dockerfiles, plus Terraform and Kubernetes manifests**. 180 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
+and Dockerfiles, plus Terraform and Kubernetes manifests**. 181 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
 
@@ -608,6 +608,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-gha002"></a>GHA002 | high | GitHub Actions: untrusted `${{ github.event.* }}` / `github.head_ref` interpolated directly into a `run:` script (script injection; pass via `env:` instead) |
 | <a name="rule-kub017"></a>KUB017 | high | Kubernetes `seLinuxOptions` type `spc_t` / `unconfined_t` disables SELinux confinement |
 | <a name="rule-gql002"></a>GQL002 | medium | Python `GraphQLView` / `GraphQLView.as_view(...)` registered with `graphiql=True` ships the GraphiQL IDE and introspection; `graphiql=False`, an omitted flag and debug-gated values (`app.debug` / `settings.DEBUG`) stay silent |
+| <a name="rule-host001"></a>HOST001 | medium | Django `ALLOWED_HOSTS` list containing `'*'` (including `+=`) disables Host-header validation; explicit host lists, `[]`, subdomain wildcards, env-driven values, DEBUG-gated conditionals and commented-out settings stay silent |
 | <a name="rule-kub008"></a>KUB008 | high | Kubernetes: `hostPath` volume mounts a node directory into the pod |
 
 Each finding carries: rule id, severity, `file:line`, code snippet, taint

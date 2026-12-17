@@ -585,3 +585,6 @@ graphql_view = GraphQLView.as_view(
     schema=schema,
     graphiql=True,
 )  # GQL002 (multiline registration)
+
+# --- Issue #1183: HOST001 Django ALLOWED_HOSTS wildcard ---
+ALLOWED_HOSTS = ['*']  # HOST001

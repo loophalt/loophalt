@@ -330,7 +330,7 @@ EXPECTED = {
     "ts_vuln.ts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.mts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.cts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
-    "py_vuln.py": {"GQL002", "SEC006", "SEC001", "SEC002", "SQLI002", "CMD002", "SSRF001", "TLS001", "TIMEOUT001",
+    "py_vuln.py": {"HOST001", "GQL002", "SEC006", "SEC001", "SEC002", "SQLI002", "CMD002", "SSRF001", "TLS001", "TIMEOUT001",
                    "PATH001", "EVAL001", "EVAL006", "RAND002", "CRY001", "CRY002",
                    "AUTH001", "DBG001", "ERR001",
                    "DESER001", "NOSQL001", "XXE001", "REDIR001", "ZIP001",
@@ -523,7 +523,7 @@ PINNED_MATRIX = {
     ("SEC006", "cs"), ("SEC006", "go"), ("SEC006", "js"), ("SEC006", "php"),
     ("SEC006", "py"), ("SEC006", "rb"), ("SEC006", "rs"),
     ("SEC007", "cs"), ("SEC007", "go"), ("SEC007", "js"), ("SEC007", "py"), ("SEC007", "rb"), ("SEC007", "php"),
-    ("SES001", "php"), ("SES001", "py"), ("SES001", "rb"), ("SES001", "rs"), ("GQL002", "py"), ("SES001", "js"), ("SES001", "go"), ("SES001", "cs"),
+    ("SES001", "php"), ("SES001", "py"), ("SES001", "rb"), ("SES001", "rs"), ("GQL002", "py"), ("HOST001", "py"), ("SES001", "js"), ("SES001", "go"), ("SES001", "cs"),
     ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
     ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSH001", "py"),
     ("SSH001", "rs"), ("SSH001", "cs"), ("SSH001", "go"), ("SSH001", "js"), ("SSH001", "php"), ("SSH001", "rb"),
@@ -26924,6 +26924,40 @@ class TestIssue1140Gql002(unittest.TestCase):
                     stream.write(source)
                 _, findings = scan(path)
                 hits = [f for f in findings if f["rule_id"] == "GQL002"]
+                self.assertEqual(len(hits), expected)
+                for hit in hits:
+                    self.assertEqual(hit["severity"], "medium")
+
+
+class TestIssue1183Host001(unittest.TestCase):
+    """Issue #1183: HOST001 -- Django ALLOWED_HOSTS = ['*'] disables
+    Host-header validation."""
+
+    def test_wildcard_fires_and_safe_forms_stay_silent(self):
+        cases = [
+            ("DEBUG = False\nALLOWED_HOSTS = ['*']\n", 1),
+            ('ALLOWED_HOSTS = ["*"]\n', 1),
+            ("ALLOWED_HOSTS += ['*']\n", 1),
+            ("ALLOWED_HOSTS = ['example.com', '*']\n", 1),
+            ("ALLOWED_HOSTS = [\n    'example.com',\n    '*',\n]\n", 1),
+            ("ALLOWED_HOSTS: list = ['*']\n", 1),
+            ("ALLOWED_HOSTS = ['example.com', 'www.example.com']\n", 0),
+            ("ALLOWED_HOSTS = ['.example.com', '*.example.com']\n", 0),
+            ("ALLOWED_HOSTS = []\n", 0),
+            ("# ALLOWED_HOSTS = ['*']\n", 0),
+            ('NOTE = "ALLOWED_HOSTS = [\'*\']"\n', 0),
+            ("ALLOWED_HOSTS = os.environ.get('HOSTS', '').split(',')\n", 0),
+            ("ALLOWED_HOSTS = ['*'] if DEBUG else ['example.com']\n", 0),
+            ("OTHER_HOSTS = ['*']\n", 0),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source), \
+                    tempfile.TemporaryDirectory() as directory:
+                path = os.path.join(directory, "settings.py")
+                with open(path, "w", encoding="utf-8") as stream:
+                    stream.write(source)
+                _, findings = scan(path)
+                hits = [f for f in findings if f["rule_id"] == "HOST001"]
                 self.assertEqual(len(hits), expected)
                 for hit in hits:
                     self.assertEqual(hit["severity"], "medium")

@@ -32296,6 +32296,44 @@ def rule_GQL002(ctx):
     return out
 
 
+def rule_HOST001(ctx):
+    """Django ALLOWED_HOSTS containing the '*' wildcard.
+
+    A literal '*' anywhere in ALLOWED_HOSTS disables Django's
+    Host-header validation entirely: any Host is accepted, enabling
+    password-reset poisoning (reset links built on an attacker
+    domain), cache poisoning and virtual-host confusion. Only a
+    bare ALLOWED_HOSTS assignment (or += append, optionally
+    annotated) whose list/tuple literal contains a '*' string
+    element fires -- explicit host lists, an empty list, a
+    subdomain wildcard such as '*.example.com', an env-driven
+    value and a DEBUG-gated conditional stay silent. Matching runs
+    over ctx.lines (comments and docstrings already blanked) with
+    _joined_assignment, so commented-out settings never fire and a
+    list wrapped across lines is still caught.
+    """
+    out = []
+    assign = re.compile(
+        r"^\s*ALLOWED_HOSTS\s*(?::[^=]+)?\+?=\s*[\[(]")
+    star = re.compile(r"['\"]\*['\"]")
+    for i, line in enumerate(ctx.lines, 1):
+        if "ALLOWED_HOSTS" not in line or not assign.match(line):
+            continue
+        text, _next = _joined_assignment(ctx.lines, i - 1, ctx.lang)
+        if star.search(text) and not re.search(r"\bDEBUG\b", text):
+            out.append(ctx.hit(
+                "HOST001", "medium",
+                "Django ALLOWED_HOSTS contains '*'", i,
+                "A '*' entry in ALLOWED_HOSTS disables Django's "
+                "Host-header validation: any Host header is "
+                "accepted, enabling password-reset poisoning, "
+                "cache poisoning and virtual-host confusion "
+                "(CWE-346).",
+                "List the real hostnames the deployment serves "
+                "in ALLOWED_HOSTS instead of '*'."))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Rule registry
 
@@ -32490,6 +32528,7 @@ RULES = [
     ("GHA002", ("yaml",), rule_GHA002),
     ("KUB017", ("yaml",), rule_KUB017),
     ("GQL002", ("py",), rule_GQL002),
+    ("HOST001", ("py",), rule_HOST001),
     ("KUB008", ("yaml",), rule_KUB008),
 
 ]
@@ -32635,6 +32674,8 @@ RULE_CWE = {
     # GraphQL GraphiQL IDE enabled in Python (CWE-200,
     # same family as the JS introspection rule #1081).
     "GQL002": "CWE-200",
+    # Django ALLOWED_HOSTS wildcard (CWE-346: origin validation).
+    "HOST001": "CWE-346",
 }
 
 

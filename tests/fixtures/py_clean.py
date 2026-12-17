@@ -469,3 +469,9 @@ debug_view = GraphQLView.as_view('graphql', schema=schema, graphiql=app.debug)
 django_view = GraphQLView.as_view(graphiql=settings.DEBUG)
 # GraphQLView.as_view('graphql', schema=schema, graphiql=True)
 GRAPHIQL_NOTE = "GraphQLView.as_view(graphiql=True) would ship the IDE"
+
+# --- Issue #1183: HOST001-safe ALLOWED_HOSTS shapes ---
+ALLOWED_HOSTS = ["example.com", "www.example.com", ".example.com"]
+ALLOWED_HOSTS = []
+# ALLOWED_HOSTS = ['*'] would disable Host-header validation: inert here.
+HOSTS_NOTE = "ALLOWED_HOSTS = ['*'] is the dangerous shape"
