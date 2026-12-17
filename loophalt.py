@@ -30492,6 +30492,55 @@ def rule_TF024(ctx):
     return out
 
 
+def rule_TF026(ctx):
+    """OpenSearch/Elasticsearch domain with encrypt_at_rest off."""
+    if ctx.lang != "tf":
+        return []
+    out = []
+    depth = 0
+    resource_base = None
+    encrypt_base = None
+    for i, line in _iac_lines(ctx):
+        # Drop string literals and trailing comments for the block
+        # structure and the assignment match, so quoted or
+        # commented-out text cannot open a block or fire the rule.
+        # The resource header is the one place the quoted type name
+        # is the signal, so it is matched on the raw line.
+        code = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
+        code = re.sub(r"'(?:\\.|[^'\\])+'", "''", code)
+        code = re.split(r"#|//", code, 1)[0]
+        if resource_base is None and re.search(
+                r'^\s*resource\s+"aws_(?:opensearch|elasticsearch)'
+                r'_domain"\s+"[^"]+"\s*\{', line):
+            resource_base = depth
+        if resource_base is not None and encrypt_base is None:
+            m = re.search(r"\bencrypt_at_rest\s*\{", code)
+            if m:
+                before = code[:m.start()]
+                encrypt_base = (depth + before.count("{")
+                                - before.count("}"))
+        if encrypt_base is not None and re.search(
+                r"\benabled\s*=\s*false\b", code):
+            out.append(ctx.hit(
+                "TF026", "medium",
+                "OpenSearch domain encryption at rest disabled", i,
+                "encrypt_at_rest { enabled = false } stores search "
+                "indices, snapshots and logs unencrypted at rest "
+                "\u2014 anyone with storage-layer access reads the "
+                "indexed data directly (CWE-311).",
+                "Enable encryption at rest with a KMS key "
+                "(encrypt_at_rest { enabled = true }); it can only "
+                "be set at domain creation, so recreate existing "
+                "unencrypted domains."))
+        depth += code.count("{") - code.count("}")
+        if encrypt_base is not None and depth <= encrypt_base:
+            encrypt_base = None
+        if resource_base is not None and depth <= resource_base:
+            resource_base = None
+            encrypt_base = None
+    return out
+
+
 def rule_TF006(ctx):
     """EKS cluster with a public API endpoint."""
     out = []
@@ -32455,6 +32504,7 @@ RULES = [
     ("TF021", ("tf",), rule_TF021),
     ("TF022", ("tf",), rule_TF022),
     ("TF024", ("tf",), rule_TF024),
+    ("TF026", ("tf",), rule_TF026),
     ("TF005", ("tf",), rule_TF005),
     ("TF006", ("tf",), rule_TF006),
     ("TF010", ("tf",), rule_TF010),
@@ -32543,7 +32593,7 @@ RULE_CWE = {
     # wildcard IAM (CWE-284), privileged containers (CWE-250),
     # unpinned images (CWE-829).
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
-    "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
+    "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF026": "CWE-311", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
     "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
     "TF006": "CWE-200",
