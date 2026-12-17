@@ -713,3 +713,17 @@ public class SesLateClearController : Controller
         return RedirectToAction("Home");
     }
 }
+
+// GQL003: HotChocolate introspection enabled unconditionally.
+public class GraphQlSetup
+{
+    public void Configure(WebApplicationBuilder builder)
+    {
+        builder.Services
+            .AddGraphQLServer()
+            .AddQueryType<Query>()
+            .AllowIntrospection();
+        builder.Services.AddGraphQLServer()
+            .ModifyRequestOptions(o => o.AllowIntrospection = true);
+    }
+}

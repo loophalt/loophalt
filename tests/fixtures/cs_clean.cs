@@ -674,3 +674,23 @@ public class SesSafeAccountController : Controller
         return "HttpContext.Session.SetString(\"user_id\", id)"; // SES001-safe: named only in a string
     }
 }
+
+// GQL003: introspection gated on the development environment,
+// a non-literal value, a comment and a string stay silent.
+public class GraphQlDevSetup
+{
+    public void Configure(WebApplicationBuilder builder)
+    {
+        if (builder.Environment.IsDevelopment())
+        {
+            builder.Services.AddGraphQLServer()
+                .AllowIntrospection();
+        }
+        builder.Services.AddGraphQLServer()
+            .ModifyRequestOptions(o =>
+                o.AllowIntrospection =
+                    builder.Environment.IsDevelopment());
+        // builder.Services.AddGraphQLServer().AllowIntrospection();
+        var note = ".AllowIntrospection()";
+    }
+}

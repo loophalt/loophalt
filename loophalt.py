@@ -32531,6 +32531,69 @@ def rule_GQL002(ctx):
     return out
 
 
+def rule_GQL003(ctx):
+    """C# HotChocolate GraphQL introspection enabled unconditionally.
+
+    The C# counterpart of the JS/Python introspection rules
+    (GQL002): .AllowIntrospection() on the HotChocolate server
+    builder, or ModifyRequestOptions(o => o.AllowIntrospection =
+    true), hands anyone the full schema in production. Only the
+    unconditional forms fire -- introspection inside an
+    if (...IsDevelopment()) block (or on the same line), under
+    #if DEBUG, assigned a non-literal value such as
+    env.IsDevelopment(), commented out, or named only in a string
+    stays silent. Matching runs over ctx.lines (comments already
+    blanked) with string literals stripped per line.
+    """
+    out = []
+    depth = 0
+    dev_base = None
+    debug_region = 0
+    pending_dev = False
+    for i, line in enumerate(ctx.lines, 1):
+        code = re.sub(r'\$?@"(?:[^"]|"")*"', '""', line)
+        code = re.sub(r'"(?:\\.|[^"\\])*"', '""', code)
+        code = re.sub(r"'(?:\\.|[^'\\])'", "''", code)
+        stripped = code.strip()
+        if re.match(r"#\s*if\b.*\bDEBUG\b", stripped):
+            debug_region += 1
+            continue
+        if re.match(r"#\s*endif\b", stripped):
+            debug_region = max(0, debug_region - 1)
+            continue
+        dev_if = bool(re.search(
+            r"\bif\s*\([^)]*\bIsDevelopment\s*\(\s*\)", code))
+        gated = (debug_region > 0 or dev_base is not None
+                 or dev_if or pending_dev)
+        if not gated and re.search(
+                r"\.AllowIntrospection\s*\(\s*\)"
+                r"|\bAllowIntrospection\s*=\s*true\b", code):
+            out.append(ctx.hit(
+                "GQL003", "medium",
+                "GraphQL introspection enabled unconditionally "
+                "(AllowIntrospection)", i,
+                "AllowIntrospection() / AllowIntrospection = true "
+                "ships HotChocolate schema introspection in "
+                "production code, handing attackers the full "
+                "schema (types, fields, mutations) to plan abuse "
+                "against the API (CWE-200).",
+                "Enable introspection only in development: gate "
+                "AllowIntrospection() on env.IsDevelopment() (or "
+                "#if DEBUG) and disable it in production builds."))
+        if pending_dev and ";" in code:
+            pending_dev = False
+        if dev_if and "{" not in code and ";" not in code:
+            # Single-statement form: the gated statement may wrap
+            # onto the following lines, up to its semicolon.
+            pending_dev = True
+        if dev_if and dev_base is None and "{" in code:
+            dev_base = depth + code[:code.index("{")].count("{") \
+                - code[:code.index("{")].count("}")
+        depth += code.count("{") - code.count("}")
+        if dev_base is not None and depth <= dev_base:
+            dev_base = None
+    return out
+
 # ---------------------------------------------------------------------------
 # Rule registry
 
@@ -32726,6 +32789,7 @@ RULES = [
     ("GHA002", ("yaml",), rule_GHA002),
     ("KUB017", ("yaml",), rule_KUB017),
     ("GQL002", ("py",), rule_GQL002),
+    ("GQL003", ("cs",), rule_GQL003),
     ("KUB008", ("yaml",), rule_KUB008),
     ("PROXY002", ("py",), rule_PROXY002),
 
@@ -32876,6 +32940,7 @@ RULE_CWE = {
     # GraphQL GraphiQL IDE enabled in Python (CWE-200,
     # same family as the JS introspection rule #1081).
     "GQL002": "CWE-200",
+    "GQL003": "CWE-200",
 }
 
 
