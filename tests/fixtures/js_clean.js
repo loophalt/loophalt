@@ -332,3 +332,11 @@ app.use(express.static('public'));
 app.use(express.static('public', { dotfiles: 'ignore' }));
 app.use(express.static('public', { dotfiles: 'deny' }));
 // app.use(express.static(__dirname, { dotfiles: 'allow' }));
+
+// --- Issue #1187: NEXT001 safe counterparts (must stay silent) ---
+const nextConfigNamed = { images: { remotePatterns: [{ protocol: 'https', hostname: 'images.example.com' }] } }; // NEXT001-safe: named hostname
+const nextConfigSub = { images: { remotePatterns: [{ hostname: '*.example.com' }, { hostname: '**.example.com' }] } }; // NEXT001-safe: subdomain wildcards scoped to a real domain
+const nextConfigPath = { images: { remotePatterns: [{ hostname: 'images.example.com', pathname: '**', port: '' }] } }; // NEXT001-safe: wildcard pathname, named hostname
+const nextConfigElsewhere = { server: { hostname: '**' }, images: { remotePatterns: [{ hostname: 'cdn.example.com' }] } }; // NEXT001-safe: wildcard hostname outside remotePatterns
+// const nextConfigCommented = { images: { remotePatterns: [{ hostname: '**' }] } }; // NEXT001-safe: commented out
+const nextNote = "remotePatterns: [{ hostname: '**' }]"; // NEXT001-safe: named in a string

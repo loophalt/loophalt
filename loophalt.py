@@ -32334,6 +32334,96 @@ def rule_WS002(ctx):
     return out
 
 
+def rule_NEXT001(ctx):
+    """Next.js images.remotePatterns with a wildcard hostname.
+
+    A remotePatterns entry whose hostname is '**' (or '*') lets the
+    built-in image optimizer (/_next/image?url=...) fetch and proxy
+    images from any host -- an SSRF/open-proxy surface, including
+    internal addresses the server can reach. Only a hostname inside
+    the remotePatterns array fires: a named hostname, a subdomain
+    wildcard scoped to a real domain ('*.example.com',
+    '**.example.com'), a wildcard pathname/port/protocol next to a
+    named hostname, a hostname '**' elsewhere in the config,
+    commented-out config (ctx.lines blanks comments) and the pattern
+    named only in a string stay silent. Quoted "remotePatterns" /
+    "hostname" keys still count, and a multi-line array fires on the
+    line the wildcard hostname sits on.
+    """
+    text = "\n".join(ctx.lines)
+    if "remotePatterns" not in text:
+        return []
+    # Replace each string literal with a same-length placeholder:
+    # the few values this rule cares about keep their text (so a
+    # quoted key or the '**' value itself still matches), every
+    # other string is blanked, so a config merely named inside a
+    # string -- one literal, whatever it contains -- cannot fire.
+    keep = {"**", "*", "remotePatterns", "hostname"}
+    chars = list(text)
+    i, n = 0, len(text)
+    while i < n:
+        if text[i] in "'\"`":
+            quote, j = text[i], i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == quote:
+                    j += 1
+                    break
+                if text[j] == "\n" and quote != "`":
+                    break
+                j += 1
+            value = text[i + 1:j - 1] if j > i + 1 and text[j - 1] == quote else ""
+            for k in range(i, min(j, n)):
+                if chars[k] != "\n":
+                    chars[k] = " "
+            if value in keep:
+                # Centre the value in the literal's span, padded with
+                # spaces, so offsets and line numbers never shift.
+                start = i + (j - i - len(value)) // 2
+                chars[start:start + len(value)] = list(value)
+            i = j
+        else:
+            i += 1
+    code = "".join(chars)
+
+    out, seen_lines = [], set()
+    for m in re.finditer(r"\bremotePatterns\b\s*[:=]\s*\[", code):
+        # The remotePatterns array, bracket-matched so a hostname in
+        # a following sibling key is never attributed to it.
+        depth, k = 0, m.end() - 1
+        while k < n:
+            if code[k] == "[":
+                depth += 1
+            elif code[k] == "]":
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        array = code[m.end():k]
+        for h in re.finditer(r"\bhostname\b\s*:\s*(\*\*|\*)(?![\w*.])",
+                             array):
+            lineno = code.count("\n", 0, m.end() + h.start()) + 1
+            if lineno in seen_lines:
+                continue
+            seen_lines.add(lineno)
+            out.append(ctx.hit(
+                "NEXT001", "high",
+                "Next.js remotePatterns wildcard hostname", lineno,
+                "images.remotePatterns allows a wildcard hostname "
+                "('**' or '*'), so the Next.js image optimizer "
+                "(/_next/image?url=...) will fetch and proxy images "
+                "from any host -- an SSRF / open-proxy surface "
+                "(including internal addresses the server can reach) "
+                "and a bandwidth-abuse vector.",
+                "List the exact image hostnames the site uses in "
+                "remotePatterns (e.g. hostname: 'images.example.com'); "
+                "scope any subdomain wildcard to a real domain "
+                "('*.example.com') instead of '**'."))
+    return out
+
+
 def rule_PPROF001(ctx):
     """Go net/http/pprof exposed."""
     pats = {"go": [
@@ -32674,6 +32764,7 @@ RULES = [
     ("LS001", ("js",), rule_LS001),
     ("MSG001", ("js",), rule_MSG001),
     ("WS002", ("js",), rule_WS002),
+    ("NEXT001", ("js",), rule_NEXT001),
     ("PPROF001", ("go",), rule_PPROF001),
     ("EXTRACT001", ("py", "js"), rule_EXTRACT001),
     ("TF001", ("tf",), rule_TF001),
@@ -32775,6 +32866,8 @@ RULE_CWE = {
     "XSS007": "CWE-79", "LS001": "CWE-922", "MSG001": "CWE-707",
     # Missing origin validation in WebSockets (CWE-1385).
     "WS002": "CWE-1385",
+    # SSRF through the Next.js image optimizer (CWE-918).
+    "NEXT001": "CWE-918",
     "PPROF001": "CWE-489", "EXTRACT001": "CWE-22",
     # IaC wave (2026-12-01): public ACL (CWE-732), open ingress and
     # host namespaces (CWE-200), unencrypted storage (CWE-311),
