@@ -606,6 +606,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-ws001"></a>WS001 | high | Go gorilla/websocket `CheckOrigin` unconditionally returns `true` — any website can open an authenticated WebSocket with the victim's cookies (cross-site WebSocket hijacking); an Origin allowlist and the same-origin default stay silent |
 | <a name="rule-gha001"></a>GHA001 | high | GitHub Actions: `pull_request_target` workflow checks out the pull request head (`ref: ${{ github.event.pull_request.head.sha }}` / `github.head_ref`), running untrusted PR code with a write token |
 | <a name="rule-gha002"></a>GHA002 | high | GitHub Actions: untrusted `${{ github.event.* }}` / `github.head_ref` interpolated directly into a `run:` script (script injection; pass via `env:` instead) |
+| <a name="rule-gha003"></a>GHA003 | high | GitHub Actions: `permissions: write-all` at workflow or job level hands the `GITHUB_TOKEN` write access to everything; scoped permissions (`contents: read`, `permissions: {}`) stay silent |
 | <a name="rule-kub017"></a>KUB017 | high | Kubernetes `seLinuxOptions` type `spc_t` / `unconfined_t` disables SELinux confinement |
 | <a name="rule-gql002"></a>GQL002 | medium | Python `GraphQLView` / `GraphQLView.as_view(...)` registered with `graphiql=True` ships the GraphiQL IDE and introspection; `graphiql=False`, an omitted flag and debug-gated values (`app.debug` / `settings.DEBUG`) stay silent |
 | <a name="rule-kub008"></a>KUB008 | high | Kubernetes: `hostPath` volume mounts a node directory into the pod |

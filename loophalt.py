@@ -31806,6 +31806,40 @@ def rule_GHA002(ctx):
     return out
 
 
+def rule_GHA003(ctx):
+    """Workflow or job permissions: write-all (over-privileged token)."""
+    if not _is_github_workflow(ctx):
+        return []
+    out = []
+    for number, path, value in _yaml_block_values(ctx):
+        # Only the workflow-level key and a job's own key set the
+        # token's permissions; a `permissions:` nested under env:,
+        # with: or a step is some other mapping, not this one.
+        if path != ("permissions",) and not (
+                len(path) == 3 and path[0] == "jobs"
+                and path[2] == "permissions"):
+            continue
+        scalar = re.sub(r"^(?:&[\w-]+|!!?\w+)\s+", "",
+                        value.strip()).strip("\"'")
+        if scalar != "write-all":
+            continue
+        out.append(ctx.hit(
+            "GHA003", "high",
+            "GitHub Actions permissions: write-all grants the "
+            "GITHUB_TOKEN write access to everything", number,
+            "permissions: write-all hands the workflow's "
+            "GITHUB_TOKEN write access to contents, packages, "
+            "deployments and more, far beyond what most jobs "
+            "need. Combined with any script injection or a "
+            "compromised action, that token is repository "
+            "takeover.",
+            "Declare least-privilege permissions instead: start "
+            "from permissions: {} (or contents: read) at the "
+            "workflow level and grant each job only the specific "
+            "scopes it needs."))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Wave 3 (competitor study §3 remainder): Brakeman's Rails XSS idiom,
 # Bearer-style browser-storage / postMessage checks, Gosec's pprof
@@ -32488,6 +32522,7 @@ RULES = [
     ("WS001", ("go",), rule_WS001),
     ("GHA001", ("yaml",), rule_GHA001),
     ("GHA002", ("yaml",), rule_GHA002),
+    ("GHA003", ("yaml",), rule_GHA003),
     ("KUB017", ("yaml",), rule_KUB017),
     ("GQL002", ("py",), rule_GQL002),
     ("KUB008", ("yaml",), rule_KUB008),
@@ -32556,6 +32591,8 @@ RULE_CWE = {
     # GitHub Actions (issue #931): untrusted PR code run with a write
     # token (CWE-829), script injection into run: (CWE-78).
     "GHA001": "CWE-829", "GHA002": "CWE-78",
+    # Over-privileged token permissions (CWE-732).
+    "GHA003": "CWE-732",
     "KUB017": "CWE-693",
     "KUB008": "CWE-200", "TF008": "CWE-311",
     # SQL injection (CWE-89).
