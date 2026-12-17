@@ -29514,14 +29514,14 @@ def rule_DOCK004(ctx):
     """Remote script piped straight into a shell."""
     pats = {"docker": [
         r"(?i)\b(?:curl|wget)\b[^|&;]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh)\b",
-        r"(?i)^\s*ADD\s+https?://",
     ]}
     out = regex_rule(
         ctx, "DOCK004", "high",
-        "Remote content fetched and executed / added unverified", pats,
-        "Piping a remote script into a shell (or ADD-ing a remote "
-        "file) executes whatever the server returns at build time — "
-        "no signature, no checksum, no review.",
+        "Remote script piped into a shell", pats,
+        "Piping a remote script into a shell executes whatever the "
+        "server returns at build time — no signature, no "
+        "checksum, no review. (Remote ADD without a checksum is "
+        "DOCK014.)",
         "Download the artifact, verify its published checksum or "
         "signature, and COPY the verified file into the image.")
     return out
@@ -29610,6 +29610,61 @@ def rule_DOCK013(ctx):
                 "(COPY app.py ., COPY src/ ./src/) and add a "
                 ".dockerignore excluding .env, .git and other "
                 "local-only files."))
+    return out
+
+
+def rule_DOCK014(ctx):
+    """Dockerfile ADD of a remote URL with no checksum verification."""
+    if ctx.lang != "docker":
+        return []
+    out = []
+    lines = ctx.lines
+    i = 0
+    while i < len(lines):
+        start = i
+        logical = lines[i]
+        # Join backslash continuations (comment/blank lines inside a
+        # continuation are dropped by Docker, so drop them here too).
+        while logical.rstrip().endswith("\\") and i + 1 < len(lines):
+            i += 1
+            nxt = lines[i].strip()
+            if not nxt or nxt.startswith("#"):
+                continue
+            logical = logical.rstrip()[:-1] + " " + nxt
+        i += 1
+        stripped = logical.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m = re.match(r"(?i)ADD\s+(.+)$", stripped)
+        if not m:
+            continue
+        rest = m.group(1).strip()
+        # A pinned checksum is the verified form: stay silent.
+        if re.search(r"(?i)(?:^|\s)--checksum(?:=|\s)", rest):
+            continue
+        # Drop flags (--chown=..., --chmod=..., --link, ...).
+        rest = re.sub(r"(?i)^(?:--\w+(?:=\S+)?\s+)+", "", rest)
+        if rest.startswith("["):
+            args = re.findall(r'"([^"]*)"', rest)
+        else:
+            args = rest.split("#", 1)[0].split()
+        sources = args[:-1] if len(args) >= 2 else []
+        if any(re.match(r"(?i)https?://", src.strip("\"'"))
+               for src in sources):
+            out.append(ctx.hit(
+                "DOCK014", "medium",
+                "Dockerfile ADD of a remote URL with no checksum "
+                "verification", start + 1,
+                "ADD-ing a remote URL downloads build content over "
+                "the network with no integrity check \u2014 whatever "
+                "the remote server (or a compromised mirror) serves "
+                "that day is baked into the image, with no signature, "
+                "checksum or review.",
+                "Pin the download with a checksum "
+                "(ADD --checksum=sha256:\u2026 https://\u2026), or "
+                "download, checksum-verify (sha256sum -c) and COPY "
+                "the verified artifact instead; vendoring the file "
+                "in the repo is safest."))
     return out
 
 
@@ -32733,6 +32788,7 @@ RULES = [
     ("DOCK004", ("docker",), rule_DOCK004),
     ("DOCK005", ("docker",), rule_DOCK005),
     ("DOCK013", ("docker",), rule_DOCK013),
+    ("DOCK014", ("docker",), rule_DOCK014),
     ("TMO001", ("go", "js", "py", "rs", "cs", "rb"), rule_TMO001),
     ("DOCK006", ("docker",), rule_DOCK006),
     ("DOCK007", ("docker",), rule_DOCK007),
@@ -32838,7 +32894,7 @@ RULE_CWE = {
     # baked-in secrets (CWE-798), cleartext fetch (CWE-319).
     "ASSERT001": "CWE-617", "CLEAR001": "CWE-319",
     "DOCK001": "CWE-250", "DOCK002": "CWE-829", "DOCK003": "CWE-798",
-    "DOCK004": "CWE-829", "DOCK005": "CWE-250", "DOCK013": "CWE-200", "DOCK006": "CWE-295", "DOCK007": "CWE-732", "DOCK008": "CWE-295", "DOCK011": "CWE-319",
+    "DOCK004": "CWE-829", "DOCK005": "CWE-250", "DOCK013": "CWE-200", "DOCK014": "CWE-829", "DOCK006": "CWE-295", "DOCK007": "CWE-732", "DOCK008": "CWE-295", "DOCK011": "CWE-319",
     # wave 3: Rails XSS (CWE-79), web-storage tokens (CWE-922),
     # postMessage origin (CWE-707), pprof exposure (CWE-489 family —
     # debug code in production), zip-slip extraction (CWE-22).
