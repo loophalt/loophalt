@@ -126,3 +126,24 @@ data:
     securityContext:
       runAsUser: 0
       runAsNonRoot: false
+
+# KUB024-safe (issue #1176): ssl-redirect on, the disabled form only
+# commented out, and named only inside a ConfigMap data: payload.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    # nginx.ingress.kubernetes.io/ssl-redirect: "false"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ingress-notes
+data:
+  note: "nginx.ingress.kubernetes.io/ssl-redirect: \"false\""
+  ingress.yaml: |
+    metadata:
+      annotations:
+        nginx.ingress.kubernetes.io/ssl-redirect: "false"

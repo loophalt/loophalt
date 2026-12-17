@@ -31117,7 +31117,8 @@ def _yaml_block_values(ctx):
                 yield flow[0], flow[1], " ".join(flow[2])
                 flow = None
             continue
-        match = re.match(r"\s*(?:-\s+)?(?P<key>[\w./-]+):\s*(?P<value>.*)$", line)
+        match = re.match(r"\s*(?:-\s+)?(?P<quote>[\"']?)(?P<key>[\w./-]+)"
+                         r"(?P=quote):\s*(?P<value>.*)$", line)
         item = re.match(r"\s*-\s+(.+)$", line) if match is None else None
         # YAML permits a sequence at the same indentation as its key.
         while parents and (indent < parents[-1][0] or
@@ -31130,13 +31131,14 @@ def _yaml_block_values(ctx):
             if quote is not None:
                 continue
             if re.fullmatch(r"[|>][1-9+-]*", value):
-                text_indent = match.start("key")
+                text_indent = match.start("key") - len(match.group("quote"))
             elif value.startswith("[") and not value.endswith("]"):
                 flow = (number, path, [value])
             elif value:
                 yield number, path, value
             else:
-                parents.append((match.start("key"), key))
+                parents.append((match.start("key")
+                                - len(match.group("quote")), key))
         elif item:
             value, quote = _yaml_scalar_text(item.group(1))
             if quote is not None:
@@ -31606,6 +31608,65 @@ def rule_KUB020(ctx):
                 "Security Standards restrict.",
                 "Use mountPropagation: HostToContainer (or None, the "
                 "default) so container mounts cannot reach the host."))
+    return out
+
+
+def rule_KUB024(ctx):
+    """Kubernetes Ingress ssl-redirect annotation disabled.
+
+    The NGINX ingress annotation
+    ``nginx.ingress.kubernetes.io/ssl-redirect: "false"`` turns off
+    the HTTP->HTTPS redirect, so the app is served over cleartext
+    HTTP even when a TLS certificate is configured. Judged on the
+    parsed block values (like KUB020), so commented-out lines, the
+    annotation named only inside a ConfigMap ``data:`` payload or
+    text block, and ``"true"`` stay silent; the quoted and unquoted
+    ``false`` forms, a quoted annotation key, and the flow form
+    (``annotations: {nginx.ingress.kubernetes.io/ssl-redirect:
+    "false"}``) all fire.
+    """
+    out = []
+    annotation = "nginx.ingress.kubernetes.io/ssl-redirect"
+    for number, path, value in _yaml_block_values(ctx):
+        # A ConfigMap data:/stringData:/binaryData: payload naming
+        # the annotation is text, not an Ingress.
+        if any(key in ("data", "stringData", "binaryData")
+               for key in path):
+            continue
+        fire = False
+        if path and path[-1] == annotation:
+            scalar = re.sub(r"^(?:&[\w-]+|!!?\w+)\s+", "",
+                            value.strip())
+            fire = scalar.strip("\"'").rstrip(",").lower() == "false"
+        elif "{" in value:
+            # Flow form. Blank quoted strings that name the pair as
+            # text (they contain a colon or a space); the quoted
+            # annotation key and a quoted "false" stay visible.
+            flow = re.sub(
+                r"\"(?:\\.|[^\"\\])*\"|'[^']*'",
+                lambda m: m.group(0)
+                if not any(c in m.group(0)[1:-1] for c in ": ")
+                else "''", value)
+            fire = bool(re.search(
+                r"(?:^|[{,]\s*)[\"']?"
+                + re.escape(annotation)
+                + r"[\"']?\s*:\s*[\"']?false[\"']?\s*(?=[,}])",
+                flow, re.IGNORECASE))
+        if fire:
+            out.append(ctx.hit(
+                "KUB024", "medium",
+                "Kubernetes Ingress ssl-redirect annotation is "
+                "\"false\" (app served over plain HTTP)", number,
+                "nginx.ingress.kubernetes.io/ssl-redirect: "
+                "\"false\" disables the HTTP-to-HTTPS redirect, "
+                "so credentials, cookies and content are served "
+                "over cleartext HTTP even when a TLS certificate "
+                "is configured, and anyone on the network path "
+                "can read or rewrite them.",
+                "Remove the annotation (the redirect is on by "
+                "default when TLS is configured) or set it to "
+                "\"true\" so plain HTTP requests are redirected "
+                "to HTTPS."))
     return out
 
 
@@ -32712,6 +32773,7 @@ RULES = [
     ("KUB018", ("yaml",), rule_KUB018),
     ("KUB019", ("yaml",), rule_KUB019),
     ("KUB020", ("yaml",), rule_KUB020),
+    ("KUB024", ("yaml",), rule_KUB024),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs", "go"), rule_XPATH001),
     ("SES001", ("php", "py", "rb", "rs", "js", "go", "cs"), rule_SES001),
     ("GQL001", ("js", "py"), rule_GQL001),
@@ -32783,7 +32845,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
-    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
+    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "KUB024": "CWE-319", "TF005": "CWE-200", "KUB005": "CWE-250",
     "TF006": "CWE-200",
     "KUB009": "CWE-522",
     "KUB011": "CWE-200", "KUB010": "CWE-250",
