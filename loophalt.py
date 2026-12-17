@@ -12942,6 +12942,104 @@ def rule_SSRF001(ctx):
     return out
 
 
+def _mask_js_strings(text):
+    """Blank JS string contents, keeping quotes and length.
+
+    Lets SSRF002 find config structure (keys, brackets) without a
+    string that merely names the setting counting as config, while
+    the original text still carries the string values themselves.
+    Template literals are blanked whole, interpolation included.
+    """
+    out = list(text)
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch in "'\"`":
+            j = i + 1
+            while j < len(text):
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == ch or (ch != "`" and text[j] == "\n"):
+                    break
+                j += 1
+            for k in range(i + 1, min(j, len(text))):
+                if out[k] != "\n":
+                    out[k] = " "
+            i = j + 1
+        else:
+            i += 1
+    return "".join(out)
+
+
+def rule_SSRF002(ctx):
+    """Next.js images.remotePatterns with a wildcard hostname.
+
+    ``hostname: '**'`` (or ``'*'``) lets the built-in image
+    optimizer (``/_next/image?url=...``) fetch and proxy images
+    from any host the server can reach -- an SSRF / open-proxy
+    surface. Named hostnames and scoped wildcards such as
+    ``*.example.com`` stay silent, as do commented-out config
+    (ctx.lines is already comment-blanked) and the setting named
+    only inside a string.
+    """
+    text = "\n".join(ctx.lines)
+    if "remotePatterns" not in text:
+        return []
+    masked = _mask_js_strings(text)
+    out = []
+    for key in re.finditer(r"\bremotePatterns\b", masked):
+        rest = masked[key.end():]
+        opener = re.match(r"\s*[:=]\s*\[", rest)
+        if not opener:
+            continue
+        start = key.end() + opener.end() - 1  # the '[' itself
+        depth = 0
+        end = None
+        for pos in range(start, len(masked)):
+            if masked[pos] == "[":
+                depth += 1
+            elif masked[pos] == "]":
+                depth -= 1
+                if depth == 0:
+                    end = pos
+                    break
+        if end is None:
+            continue
+        array = text[start:end + 1]
+        array_masked = masked[start:end + 1]
+        # hostname key, bare or quoted, with a literal '**' / '*'
+        # value. A match whose key sits inside a larger string is
+        # text, not config: in the masked view its characters are
+        # blanked, so require the key to be visible there (bare) or
+        # its opening quote to survive masking (quoted).
+        for m in re.finditer(
+                r"(?P<q>['\"`])?hostname(?P=q)?\s*:\s*"
+                r"(?P<vq>['\"`])(?P<host>\*\*?)(?P=vq)", array):
+            key_start = m.start()
+            if m.group("q"):
+                if array_masked[key_start] != m.group("q"):
+                    continue
+            elif not array_masked.startswith("hostname", key_start):
+                continue
+            line = text.count("\n", 0, start + key_start) + 1
+            out.append(ctx.hit(
+                "SSRF002", "high",
+                "Next.js images.remotePatterns wildcard hostname "
+                "('**') turns the image optimizer into an open proxy",
+                line,
+                "A remotePatterns hostname of '**' (or '*') allows "
+                "the Next.js image optimization endpoint "
+                "(/_next/image?url=...) to fetch and proxy images "
+                "from any host, including internal addresses the "
+                "server can reach -- an SSRF/open-proxy surface and "
+                "a bandwidth-abuse vector.",
+                "List the exact image hostnames the site uses in "
+                "remotePatterns (a scoped wildcard such as "
+                "*.example.com is fine); never '**' or '*'."))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # AUTH — missing authentication (heuristic)
 # ---------------------------------------------------------------------------
@@ -32596,6 +32694,7 @@ RULES = [
     ("LIB001", ("py", "php", "js", "rb"), rule_LIB001),
     ("EVAL009", ("php",), rule_EVAL009),
     ("SSRF001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_SSRF001),
+    ("SSRF002", ("js",), rule_SSRF002),
     ("AUTH001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_AUTH001),
     ("CORS001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_CORS001),
     ("JWT001", ("js", "py", "php", "go", "rs", "cs", "rb"), rule_JWT001),
@@ -32826,7 +32925,7 @@ RULE_CWE = {
     # Native library loaded from a user-controlled path (CWE-829:
     # inclusion of functionality from an untrusted control sphere).
     "LIB001": "CWE-829",
-    "SSRF001": "CWE-918",
+    "SSRF001": "CWE-918", "SSRF002": "CWE-918",
     "AUTH001": "CWE-306",
     "CORS001": "CWE-942", "CORS002": "CWE-942",
     # JWT signature handling (CWE-347).
