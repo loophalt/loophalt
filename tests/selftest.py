@@ -355,6 +355,7 @@ EXPECTED = {
     # file above the critical/high gate.
     "ruby_sinatra_csrf_vuln.rb": {"CSRF001", "SQLI005"},
     "deser_torch_vuln.py": {"DESER001"},
+    "nextjs_vuln.js": {"SSRF002"},
     "mktemp_vuln.py": {"PATH003"},
     # PATH001 also fires on the inline concatenation below: any dynamic
     # path argument to a file sink counts as user-influenced there.
@@ -429,7 +430,7 @@ CLEAN = ["kestrel_clean.cs", "py_concat_clean.py", "php_concat_clean.php",
          "rs_clean.rs", "Dockerfile_clean", "Dockerfile_root_switch_clean", "vue_clean.vue",
          "svelte_clean.svelte", "py_django_csrf_clean.py", "go_gorilla_csrf_clean.go", "py_django_proxy_clean.py",
          "ruby_sinatra_csrf_clean.rb",
-         "deser_torch_clean.py", "Dockerfile_dock008_clean",  "Dockerfile_dock008_clean", ]
+         "deser_torch_clean.py", "nextjs_clean.js", "Dockerfile_dock008_clean",  "Dockerfile_dock008_clean", ]
 
 # Rule x language firing matrix (issue #99). The EXPECTED lists above
 # are subset assertions: they cannot notice when a rule stops firing for
@@ -529,7 +530,7 @@ PINNED_MATRIX = {
     ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
     ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSH001", "py"),
     ("SSH001", "rs"), ("SSH001", "cs"), ("SSH001", "go"), ("SSH001", "js"), ("SSH001", "php"), ("SSH001", "rb"),
-    ("SSRF001", "go"), ("SSRF001", "js"), ("SSRF001", "php"), ("SSRF001", "py"),
+    ("SSRF001", "go"), ("SSRF001", "js"), ("SSRF002", "js"), ("SSRF001", "php"), ("SSRF001", "py"),
     ("SSRF001", "rb"), ("SSRF001", "cs"), ("SSRF001", "rs"), ("SSTI001", "cs"), ("SSTI001", "go"), ("SSTI001", "js"), ("SSTI001", "php"),
     ("SSTI001", "py"), ("SSTI001", "rb"), ("SSTI001", "rs"), ("TF001", "tf"), ("TF002", "tf"), ("TF003", "tf"), ("TF004", "tf"), ("TF007", "tf"), ("TF012", "tf"), ("TF011", "tf"), ("TF016", "tf"), ("TF020", "tf"), ("TF021", "tf"), ("TF022", "tf"), ("TF024", "tf"),
     ("TIMEOUT001", "go"), ("TIMEOUT001", "js"), ("TIMEOUT001", "php"), ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TIMEOUT001", "rs"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"), ("TF005", "tf"), ("TF006", "tf"), ("TF010", "tf"), ("TF009", "tf"), ("TF013", "tf"), ("TF014", "tf"), ("TF019", "tf"), ("TF017", "tf"), ("TF018", "tf"), ("TF015", "tf"), ("TF023", "tf"), ("TF008", "tf"),
@@ -2593,8 +2594,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 182, "SARIF should list all 182 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 182,
+        self.assertEqual(len(rules), 183, "SARIF should list all 183 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 183,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -2931,7 +2932,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 182)
+        self.assertEqual(len(rules), 183)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -3392,7 +3393,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("182 rules total", proc.stdout)
+        self.assertIn("183 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -3733,8 +3734,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 182,
-                         "--rules should list 182 rule IDs")
+        self.assertEqual(len(ids), 183,
+                         "--rules should list 183 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -27043,6 +27044,54 @@ class TestKubernetesHostUsers(unittest.TestCase):
                 self.assertEqual(len(hits), expected)
                 for hit in hits:
                     self.assertEqual(hit["severity"], "high")
+
+
+class TestIssue1187Ssrf002(unittest.TestCase):
+    """Issue #1187: SSRF002 — Next.js images.remotePatterns with
+    hostname '**' (or '*') turns the image optimizer into an open
+    proxy. Named hostnames, scoped wildcards, commented-out config
+    and the setting named only in a string stay silent."""
+
+    def test_wildcard_hostname_fires_and_safe_forms_stay_silent(self):
+        cases = [
+            ("module.exports = {\n  images: {\n"
+             "    remotePatterns: [{ protocol: 'https', "
+             "hostname: '**' }],\n  },\n};\n", 1),
+            ("const config = { images: { remotePatterns: "
+             "[{ hostname: '*' }] } };\n", 1),
+            ('const config = { images: { remotePatterns: '
+             '[{ hostname: "**" }] } };\n', 1),
+            ("const config = { images: { remotePatterns: [\n"
+             "  { protocol: 'https', hostname: 'images.example.com' },\n"
+             "  { protocol: 'https', hostname: '**' },\n] } };\n", 1),
+            ("const config = { images: { remotePatterns: "
+             "[{ 'hostname': '**' }] } };\n", 1),
+            ("const config = { images: { remotePatterns: "
+             "[{ hostname: `**` }] } };\n", 1),
+            ("const config = { images: { remotePatterns: "
+             "[{ hostname: 'images.example.com' }] } };\n", 0),
+            ("const config = { images: { remotePatterns: "
+             "[{ hostname: '*.example.com' }] } };\n", 0),
+            ("// remotePatterns: [{ hostname: '**' }]\n", 0),
+            ("/* remotePatterns: [{ hostname: '**' }] */\n", 0),
+            ('const note = "remotePatterns: [{ hostname: \'**\' }]";\n',
+             0),
+            ("const other = { hostname: '**' };\n", 0),
+            ("const config = { images: { remotePatterns: "
+             "[{ hostname: process.env.IMAGE_HOST }] } };\n", 0),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source), \
+                    tempfile.TemporaryDirectory() as directory:
+                path = os.path.join(directory, "next.config.js")
+                with open(path, "w", encoding="utf-8") as stream:
+                    stream.write(source)
+                _, findings = scan(path)
+                hits = [f for f in findings if f["rule_id"] == "SSRF002"]
+                self.assertEqual(len(hits), expected)
+                for hit in hits:
+                    self.assertEqual(hit["severity"], "high")
+                    self.assertEqual(hit["cwe"], "CWE-918")
 
 
 class TestIssue1140Gql002(unittest.TestCase):

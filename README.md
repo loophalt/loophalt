@@ -18,7 +18,7 @@ This project is tested with BrowserStack.
 **Loophalt** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
 crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#
-and Dockerfiles, plus Terraform and Kubernetes manifests**. 182 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
+and Dockerfiles, plus Terraform and Kubernetes manifests**. 183 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
 
@@ -480,6 +480,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-lib001"></a>LIB001 | high | Python `ctypes.CDLL` / `CDLL.LoadLibrary`, PHP `dl()`, JS `ffi.Library` (ffi-napi) / `koffi.load` / `process.dlopen` and Ruby `Fiddle.dlopen` / `Fiddle::Handle.new` on a user-controlled library path — loading a native library from a path the user controls runs arbitrary code |
 | <a name="rule-eval009"></a>EVAL009 | critical | PHP `create_function()` with user-controlled code (eval in disguise) |
 | <a name="rule-ssrf001"></a>SSRF001 | high | HTTP request URL built from user input |
+| <a name="rule-ssrf002"></a>SSRF002 | high | Next.js `images.remotePatterns` wildcard hostname (`'**'` / `'*'`) turns the image optimizer into an open proxy |
 | <a name="rule-auth001"></a>AUTH001 | medium | Sensitive route without visible auth — Express, Flask, Go (gin/chi/mux), Laravel `Route::` and Symfony `#[Route]`, Rails controllers, Rust axum / actix-web (heuristic) |
 | <a name="rule-cors001"></a>CORS001 | medium | Wildcard CORS (`Access-Control-Allow-Origin: *`) |
 | <a name="rule-jwt001"></a>JWT001 | high | JWT decoded without verification (`jwt.decode`; Go `ParseUnverified` / nil key function; Rust `dangerous_insecure_decode` / `Validation::new(Algorithm::None)`; C# `JwtSecurityToken` / `ReadJwtToken`) |
@@ -1002,7 +1003,7 @@ loophalt/
 ├── README.md
 └── tests/
     ├── selftest.py        # python3 tests/selftest.py
-    └── fixtures/          # 92 fixtures (43 vulnerable + 41 clean + 8 other)
+    └── fixtures/          # 94 fixtures (44 vulnerable + 42 clean + 8 other)
 ```
 
 ## Contributing
