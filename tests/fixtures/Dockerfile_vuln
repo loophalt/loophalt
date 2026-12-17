@@ -24,3 +24,4 @@ ENV PROVIDER_TOKEN=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789
 COPY . . # DOCK013
 # DOCK003: the secret is a later assignment on a multi-assignment ENV line
 ENV APP_ENV=prod SESSION_SECRET=correcthorsebatterystaple
+ADD https://example.com/releases/app-1.2.3.tar.gz /opt/app.tar.gz # DOCK014

@@ -21,3 +21,6 @@ COPY --from=build . .
 ENV APP_ENV=prod LOG_LEVEL=debug
 ENV API_KEY=
 ARG BUILD_TOKEN
+ADD --checksum=sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 https://example.com/releases/app-1.2.3.tar.gz /opt/app.tar.gz
+ADD app.tar.gz /opt/app.tar.gz
+# ADD https://example.com/releases/app-1.2.3.tar.gz /opt/app.tar.gz
