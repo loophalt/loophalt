@@ -28,3 +28,8 @@ RUN chmod u+s /usr/local/bin/helper
 RUN chmod g+s /usr/local/bin/tool
 RUN chmod 4755 /usr/local/bin/suid_app
 RUN apt-get update && chmod 2755 /usr/local/bin/sgid_app
+
+# DOCK003 (issue #1134): secret-named ARG with no default — the
+# --build-arg value is recorded in the image history
+ARG NPM_TOKEN
+ARG DB_PASSWORD
