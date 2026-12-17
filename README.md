@@ -18,7 +18,7 @@ This project is tested with BrowserStack.
 **Loophalt** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
 crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#
-and Dockerfiles, plus Terraform and Kubernetes manifests**. 182 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
+and Dockerfiles, plus Terraform and Kubernetes manifests**. 183 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
 
@@ -579,6 +579,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-tf010"></a>TF010 | medium | Terraform: KMS key rotation disabled (`enable_key_rotation = false`) |
 | <a name="rule-tf013"></a>TF013 | medium | Terraform: CloudTrail logging disabled (`enable_logging = false` on `aws_cloudtrail`) |
 | <a name="rule-tf019"></a>TF019 | high | Terraform: Azure storage account allows public blob access (`allow_nested_items_to_be_public = true`) |
+| <a name="rule-tf027"></a>TF027 | medium | Terraform: Azure storage account allows cleartext HTTP (`https_traffic_only_enabled = false`) |
 | <a name="rule-tf017"></a>TF017 | medium | Terraform: ElastiCache encryption disabled (`transit_encryption_enabled`/`at_rest_encryption_enabled` set to `false`) |
 | <a name="rule-tf018"></a>TF018 | high | Terraform: GCP `google_compute_firewall` allow rule with `source_ranges` open to `0.0.0.0/0`/`::/0` |
 | <a name="rule-tf023"></a>TF023 | medium | Terraform: ElastiCache replication group with at-rest encryption disabled (`at_rest_encryption_enabled = false`) |
