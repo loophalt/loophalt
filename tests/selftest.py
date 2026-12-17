@@ -411,7 +411,7 @@ EXPECTED = {
     "php_csrf_vuln.php": {"CSRF002", "SQLI004", "HDR001"},
     "mktemp_vuln.cs": {"PATH003"},
     "Dockerfile_dock008_vuln": {"DOCK008"},
-    ".github/workflows/gha_vuln.yml": {"GHA001", "GHA002"},
+    ".github/workflows/gha_vuln.yml": {"GHA001", "GHA002", "GHA005"},
 }
 
 # Same rules must fire for the alternate extensions as for their .php counterpart.
@@ -500,7 +500,7 @@ PINNED_MATRIX = {
      ("JWT001", "rb"), ("JWT001", "rs"), ("HDR001", "rb"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
-    ("KUB004", "yaml"), ("KUB007", "yaml"), ("KUB006", "yaml"), ("KUB016", "yaml"), ("KUB018", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"), ("KUB019", "yaml"), ("KUB020", "yaml"), ("KUB005", "yaml"), ("KUB009", "yaml"), ("KUB011", "yaml"), ("KUB010", "yaml"), ("KUB012", "yaml"), ("KUB015", "yaml"), ("KUB013", "yaml"), ("KUB014", "yaml"), ("GHA001", "yaml"), ("GHA002", "yaml"), ("KUB017", "yaml"), ("KUB008", "yaml"),
+    ("KUB004", "yaml"), ("KUB007", "yaml"), ("KUB006", "yaml"), ("KUB016", "yaml"), ("KUB018", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"), ("KUB019", "yaml"), ("KUB020", "yaml"), ("KUB005", "yaml"), ("KUB009", "yaml"), ("KUB011", "yaml"), ("KUB010", "yaml"), ("KUB012", "yaml"), ("KUB015", "yaml"), ("KUB013", "yaml"), ("KUB014", "yaml"), ("GHA001", "yaml"), ("GHA002", "yaml"), ("GHA005", "yaml"), ("KUB017", "yaml"), ("KUB008", "yaml"),
     ("LDAP001", "rb"), ("LDAP001", "cs"), ("LDAP001", "rs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LOG001", "cs"), ("LOG001", "rs"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
     ("LOG002", "py"), ("LOG002", "rb"), ("LOG002", "cs"), ("LOG002", "rs"), ("LS001", "js"), ("MASS001", "go"), ("MASS001", "php"), ("MASS001", "py"), ("MASS001", "rb"), ("MASS001", "rs"), ("MASS001", "js"), ("MSG001", "js"), ("MASS001", "cs"), ("WS002", "js"),
@@ -2593,8 +2593,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 183, "SARIF should list all 183 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 183,
+        self.assertEqual(len(rules), 184, "SARIF should list all 184 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 184,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -2931,7 +2931,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 183)
+        self.assertEqual(len(rules), 184)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -3392,7 +3392,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("183 rules total", proc.stdout)
+        self.assertIn("184 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -3733,8 +3733,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 183,
-                         "--rules should list 183 rule IDs")
+        self.assertEqual(len(ids), 184,
+                         "--rules should list 184 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -26473,6 +26473,63 @@ class TestIssue931GithubActions(unittest.TestCase):
             self.assertEqual(
                 {f["severity"] for f in findings
                  if f["rule_id"] == rule}, {"high"})
+
+
+
+class TestGha005(unittest.TestCase):
+    """Issue #1182: GHA005 — curl/wget output piped into a shell in
+    a run: step (inline or block scalar) fires, while downloading
+    to a file and verifying a checksum first, the pattern named
+    inside an echo string, and commented-out lines stay silent."""
+
+    def _gha5(self, src, rel=".github/workflows/ci.yml"):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            _code, findings = scan(path)
+        return [f["rule_id"] for f in findings
+                if f["rule_id"] == "GHA005"]
+
+    def test_issue1182_gha005(self):
+        base = ("on: push\njobs:\n  build:\n"
+                "    runs-on: ubuntu-latest\n    steps:\n")
+        self.assertEqual(len(self._gha5(
+            base + "      - run: curl -fsSL "
+            "https://example.com/install.sh | bash\n")), 1)
+        self.assertEqual(len(self._gha5(
+            base + "      - run: wget -qO- "
+            "https://example.com/install.sh | sh\n")), 1)
+        self.assertEqual(len(self._gha5(
+            base + "      - run: |\n"
+            "          curl -fsSL https://example.com/install.sh"
+            " | sudo bash -s -- --yes\n")), 1)
+        # Download to a file and verify a checksum first: silent.
+        self.assertEqual(len(self._gha5(
+            base + "      - run: |\n"
+            "          curl -fsSL -o install.sh "
+            "https://example.com/install.sh\n"
+            "          echo \"abc123  install.sh\""
+            " | sha256sum -c -\n"
+            "          bash install.sh\n")), 0)
+        # The pattern named inside an echo string: silent.
+        self.assertEqual(len(self._gha5(
+            base + "      - run: echo \"curl "
+            "https://example.com/install.sh | bash\"\n")), 0)
+        # Commented-out lines, YAML and shell: silent.
+        self.assertEqual(len(self._gha5(
+            base + "      # - run: curl "
+            "https://example.com/install.sh | bash\n")), 0)
+        self.assertEqual(len(self._gha5(
+            base + "      - run: |\n"
+            "          # curl https://example.com/install.sh"
+            " | bash\n          echo ok\n")), 0)
+        # Outside .github/workflows it is generic YAML: silent.
+        self.assertEqual(len(self._gha5(
+            base + "      - run: curl "
+            "https://example.com/install.sh | bash\n",
+            rel="pod.yaml")), 0)
 
 
 class TestKubernetesSeccomp(unittest.TestCase):

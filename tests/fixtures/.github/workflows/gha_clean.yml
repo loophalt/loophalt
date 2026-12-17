@@ -18,3 +18,12 @@ jobs:
           TITLE: ${{ github.event.issue.title }}
           BRANCH: ${{ github.head_ref }}
         run: echo "$TITLE $BRANCH"
+      # GHA005: download to a file, verify the checksum, then run
+      # it — and the pattern named in an echo string / a comment.
+      - name: verified installer
+        run: |
+          curl -fsSL -o install.sh https://example.com/install.sh
+          echo "abc123  install.sh" | sha256sum -c -
+          bash install.sh
+      - run: echo "curl https://example.com/install.sh | bash"
+      # - run: curl https://example.com/install.sh | bash
