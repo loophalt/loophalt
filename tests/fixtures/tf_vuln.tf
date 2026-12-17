@@ -263,3 +263,17 @@ resource "aws_instance" "web" {
     encrypted   = false
   }
 }
+
+resource "aws_opensearch_domain" "search" {
+  domain_name = "search"
+  encrypt_at_rest {
+    enabled = false
+  }
+}
+
+resource "aws_elasticsearch_domain" "legacy" {
+  domain_name = "legacy"
+  encrypt_at_rest {
+    enabled = false
+  }
+}
