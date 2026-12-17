@@ -579,6 +579,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-tf010"></a>TF010 | medium | Terraform: KMS key rotation disabled (`enable_key_rotation = false`) |
 | <a name="rule-tf013"></a>TF013 | medium | Terraform: CloudTrail logging disabled (`enable_logging = false` on `aws_cloudtrail`) |
 | <a name="rule-tf019"></a>TF019 | high | Terraform: Azure storage account allows public blob access (`allow_nested_items_to_be_public = true`) |
+| <a name="rule-tf027"></a>TF027 | medium | Terraform: Azure storage account allows cleartext HTTP (`https_traffic_only_enabled = false` on `azurerm_storage_account`) |
 | <a name="rule-tf017"></a>TF017 | medium | Terraform: ElastiCache encryption disabled (`transit_encryption_enabled`/`at_rest_encryption_enabled` set to `false`) |
 | <a name="rule-tf018"></a>TF018 | high | Terraform: GCP `google_compute_firewall` allow rule with `source_ranges` open to `0.0.0.0/0`/`::/0` |
 | <a name="rule-tf023"></a>TF023 | medium | Terraform: ElastiCache replication group with at-rest encryption disabled (`at_rest_encryption_enabled = false`) |

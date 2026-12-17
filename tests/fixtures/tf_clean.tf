@@ -221,13 +221,18 @@ resource "azurerm_storage_account" "safe" {
   name                            = "safestore"
   allow_nested_items_to_be_public = false
   allow_blob_public_access        = false
+  https_traffic_only_enabled      = true
+  enable_https_traffic_only       = true
+  min_tls_version                 = "TLS1_2"
   # allow_nested_items_to_be_public = true
+  # https_traffic_only_enabled = false
   description                     = "allow_nested_items_to_be_public = true"
 }
 
 resource "azurerm_storage_container" "c" {
   name                            = "c"
   allow_nested_items_to_be_public = true
+  https_traffic_only_enabled      = false
 }
 
 resource "aws_elasticache_replication_group" "safe" {

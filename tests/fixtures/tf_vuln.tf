@@ -193,11 +193,13 @@ resource "aws_cloudtrail" "main" {
 resource "azurerm_storage_account" "app" {
   name                            = "appstore"
   allow_nested_items_to_be_public = true
+  https_traffic_only_enabled      = false
 }
 
 resource "azurerm_storage_account" "legacy" {
-  name                     = "legacystore"
-  allow_blob_public_access = true
+  name                      = "legacystore"
+  allow_blob_public_access  = true
+  enable_https_traffic_only = false
 }
 
 resource "aws_elasticache_replication_group" "app" {
