@@ -28,3 +28,6 @@ ENV APP_ENV=prod SESSION_SECRET=correcthorsebatterystaple
 # --build-arg value is recorded in the image history
 ARG NPM_TOKEN
 ARG DB_PASSWORD
+EXPOSE 2375 # DOCK010
+EXPOSE 22/tcp # DOCK010
+EXPOSE 8080 3389 # DOCK010
