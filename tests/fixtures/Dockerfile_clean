@@ -25,3 +25,6 @@ COPY --from=build . .
 # COPY . .
 ENV APP_ENV=prod LOG_LEVEL=debug
 ENV API_KEY=
+EXPOSE 8000 8080/tcp
+# EXPOSE 2375
+LABEL note="EXPOSE 22"
