@@ -394,7 +394,7 @@ EXPECTED = {
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "EVAL007", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "CRY003", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
                      "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "CRY007", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005", "HDR002", "CRY008", "CRY009", "CRY010", "CRY011", "SES001", "XXE001", "JWT001", "CRY005", "SSH001", "LIB001", "DOS001", "TMO001", "WS001"},
-    "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001", "XSS005"},    "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
+    "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001", "XSS005"},    "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "XSS009", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001", "ASSERT001", "DISP001", "XSS005", "DOS001", "SSH001", "CORS002", "SSTI001", "SEC007", "ERR001", "CRY008", "CRY009", "CRY010", "CRY011", "REDOS001", "CSRF001", "REDOS002", "HDR002", "REDOS003", "EVAL001", "COOKIE001", "CORS001", "MASS001", "CSRF002", "PATH001", "SES001"},
     "cs_razor_vuln.cshtml": {"XSS005"},
@@ -541,7 +541,7 @@ PINNED_MATRIX = {
     ("UPL001", "php"), ("UPL001", "py"), ("UPL001", "rb"), ("XPATH001", "js"), ("XPATH001", "php"), ("UPL001", "rs"), ("TMO001", "cs"), ("TMO001", "rb"),
     ("XPATH001", "py"), ("XPATH001", "rb"), ("XSS001", "js"), ("XSS002", "js"), ("XSS003", "js"),
     ("XSS004", "php"), ("XSS005", "cs"), ("XSS005", "go"), ("XSS005", "js"), ("XSS005", "php"), ("XSS005", "py"), ("XSS005", "rb"), ("XSS005", "rs"), ("XSS006", "py"),
-    ("XSS007", "rb"), ("XSS008", "cs"), ("XXE001", "php"), ("XXE001", "py"), ("XXE001", "rb"), ("XXE002", "js"), ("WS001", "go"), ("WS001", "rb"),
+    ("XSS007", "rb"), ("XSS008", "cs"), ("XSS009", "cs"), ("XXE001", "php"), ("XXE001", "py"), ("XXE001", "rb"), ("XXE002", "js"), ("WS001", "go"), ("WS001", "rb"),
     ("ZIP001", "go"), ("ZIP001", "js"), ("ZIP001", "php"), ("ZIP001", "py"),
     ("ZIP001", "rb"), ("ZIP001", "cs"),
     ("JWT002", "rs"),
@@ -606,6 +606,32 @@ class TestFixtures(unittest.TestCase):
             "  { dotfiles: 'allow' })", ".ts")
         self.assertEqual([f["line"] for f in hits if f["rule_id"] == "SEC008"],
                          [1, 2])
+
+    def test_xss009_validate_input_false(self):
+        """Issue #1186: [ValidateInput(false)] fires; true/comment/string stay silent."""
+        cases = [
+            ("[ValidateInput(false)]\npublic ActionResult Save(string c) { return View(); }", 1),
+            ("[ValidateInputAttribute(false)]\npublic class C : Controller {}", 1),
+            ("[System.Web.Mvc.ValidateInput(false)]\npublic class C : Controller {}", 1),
+            ("[HttpPost, ValidateInput(false)]\npublic ActionResult Save() { return View(); }", 1),
+            ("[ValidateInput(false), HttpPost]\npublic ActionResult Save() { return View(); }", 1),
+            ("[ValidateInput(enableValidation: false)]\npublic ActionResult Save() { return View(); }", 1),
+            ("[ValidateInput(\n    false)]\npublic ActionResult Save() { return View(); }", 1),
+            ("[ValidateInput(true)]\npublic ActionResult Save() { return View(); }", 0),
+            ("// [ValidateInput(false)]\npublic ActionResult Save() { return View(); }", 0),
+            ("/* [ValidateInput(false)] */\npublic ActionResult Save() { return View(); }", 0),
+            ('var note = "[ValidateInput(false)]";', 0),
+            ("ValidateInput(false);", 0),
+            ("[MyValidateInput(false)]\npublic ActionResult Save() { return View(); }", 0),
+        ]
+        for src, expected in cases:
+            with self.subTest(src=src):
+                hits = [f for f in self._scan_source(src, ".cs")
+                        if f["rule_id"] == "XSS009"]
+                self.assertEqual(len(hits), expected)
+                if hits:
+                    self.assertEqual(hits[0]["line"], 1)
+                    self.assertIn("allowlist", hits[0]["fix"])
 
     @staticmethod
     def _scan_source(code, suffix):
@@ -2652,8 +2678,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 183, "SARIF should list all 183 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 183,
+        self.assertEqual(len(rules), 184, "SARIF should list all 184 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 184,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -2993,7 +3019,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 183)
+        self.assertEqual(len(rules), 184)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -3454,7 +3480,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("183 rules total", proc.stdout)
+        self.assertIn("184 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -3795,8 +3821,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 183,
-                         "--rules should list 183 rule IDs")
+        self.assertEqual(len(ids), 184,
+                         "--rules should list 184 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(

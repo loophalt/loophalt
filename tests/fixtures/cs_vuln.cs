@@ -713,3 +713,19 @@ public class SesLateClearController : Controller
         return RedirectToAction("Home");
     }
 }
+
+// --- Issue #1186: XSS009 [ValidateInput(false)] disables request validation ---
+public class ValidateInputController : Controller
+{
+    [ValidateInput(false)] // XSS009
+    public ActionResult Save(string comment)
+    {
+        return View();
+    }
+
+    [HttpPost, ValidateInput(false)] // XSS009 (combined attribute list)
+    public ActionResult SaveCombined(string comment)
+    {
+        return View();
+    }
+}

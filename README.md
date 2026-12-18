@@ -20,7 +20,7 @@ This project is tested with BrowserStack.
 **Loophalt** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
 crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#
-and Dockerfiles, plus Terraform and Kubernetes manifests**. 183 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
+and Dockerfiles, plus Terraform and Kubernetes manifests**. 184 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
 
@@ -556,6 +556,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-dock011"></a>DOCK011 | high | Dockerfile fetches code/packages over cleartext `http://` (git clone, pip index, npm registry) |
 | <a name="rule-xss007"></a>XSS007 | high | Rails `html_safe` / `raw()` bypassing output escaping |
 | <a name="rule-xss008"></a>XSS008 | high | C# `Response.Write` / `WriteAsync` of unencoded user input (`HtmlEncode` stays clean) |
+| <a name="rule-xss009"></a>XSS009 | high | ASP.NET `[ValidateInput(false)]` disables request validation on a controller/action (`[ValidateInput(true)]` stays clean) |
 | <a name="rule-ls001"></a>LS001 | medium | Token or secret stored in `localStorage`/`sessionStorage` |
 | <a name="rule-msg001"></a>MSG001 | medium | `postMessage` with wildcard (`*`) target origin |
 | <a name="rule-ws002"></a>WS002 | high | ws `WebSocketServer` with `verifyClient` that unconditionally accepts every origin (`() => true` / `cb(true)`) — cross-site WebSocket hijacking |

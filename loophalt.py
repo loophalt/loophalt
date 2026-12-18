@@ -32239,6 +32239,52 @@ def rule_XSS008(ctx):
     return out
 
 
+# ASP.NET [ValidateInput(false)] (issue #1186): the attribute itself is
+# the opt-out, whether it sits alone, combined with other attributes
+# (`[HttpPost, ValidateInput(false)]`), fully qualified
+# (`[System.Web.Mvc.ValidateInput(false)]`), spelled with the Attribute
+# suffix, or using the named argument (`enableValidation: false`).
+# Requiring the enclosing `[...]` keeps a bare method call or a mention
+# of the name silent, and [ValidateInput(true)] never matches. The
+# filler between `[` and the attribute name may not cross a statement
+# boundary (`;`, `{`, `}`), so an attribute list split over several
+# lines still matches but unrelated code cannot be stitched together.
+_XSS009_VALIDATE_INPUT = re.compile(
+    r"\[\s*(?:[^\];{}]*,\s*|\w+\s*:\s*)?"
+    r"(?:[\w.]+\.)?ValidateInput(?:Attribute)?"
+    r"\s*\(\s*(?:enableValidation\s*:\s*)?false\s*\)"
+    r"\s*(?:,[^\];{}]*)?\]")
+
+
+def rule_XSS009(ctx):
+    """ASP.NET [ValidateInput(false)] disables request validation."""
+    out = []
+    # ctx.lines already has comments blanked; blank string/char
+    # literals too so the attribute named in a string stays silent
+    # (the _csrf002_cs precedent), then scan the joined text so an
+    # attribute list split over several lines still matches.
+    stripped = []
+    for line in ctx.lines:
+        code = re.sub(r'"[^"\\]*(?:\\.[^"\\]*)*"', '""', line)
+        code = re.sub(r"'(?:\\.|[^'\\])'", "''", code)
+        stripped.append(code)
+    text = "\n".join(stripped)
+    for m in _XSS009_VALIDATE_INPUT.finditer(text):
+        lineno = text.count("\n", 0, m.start()) + 1
+        out.append(ctx.hit(
+            "XSS009", "high",
+            "ASP.NET request validation disabled ([ValidateInput(false)])",
+            lineno,
+            "[ValidateInput(false)] turns off ASP.NET request "
+            "validation, removing the framework's built-in rejection "
+            "of HTML/script payloads in form and query data \u2014 a "
+            "classic XSS enabler when the value is later rendered.",
+            "Keep request validation on and encode on output; if "
+            "rich HTML input is truly required, sanitize it with an "
+            "allowlist sanitizer."))
+    return out
+
+
 def rule_LS001(ctx):
     """Tokens/secrets stored in localStorage/sessionStorage."""
     pats = {"js": [
@@ -32813,6 +32859,7 @@ RULES = [
     ("DOCK011", ("docker",), rule_DOCK011),
     ("XSS007", ("rb",), rule_XSS007),
     ("XSS008", ("cs",), rule_XSS008),
+    ("XSS009", ("cs",), rule_XSS009),
     ("LS001", ("js",), rule_LS001),
     ("MSG001", ("js",), rule_MSG001),
     ("WS002", ("js",), rule_WS002),
@@ -32945,7 +32992,7 @@ RULE_CWE = {
     # Cross-site scripting (CWE-79).
     "XSS001": "CWE-79", "XSS002": "CWE-79", "XSS003": "CWE-79",
     "XSS004": "CWE-79", "XSS005": "CWE-79", "XSS006": "CWE-79",
-    "XSS008": "CWE-79",
+    "XSS008": "CWE-79", "XSS009": "CWE-79",
     # OS command injection (CWE-78).
     "CMD001": "CWE-78", "CMD002": "CWE-78", "CMD003": "CWE-78",
     "CMD004": "CWE-78", "CMD005": "CWE-78", "CMD006": "CWE-78", "CMD007": "CWE-78",

@@ -674,3 +674,19 @@ public class SesSafeAccountController : Controller
         return "HttpContext.Session.SetString(\"user_id\", id)"; // SES001-safe: named only in a string
     }
 }
+
+// --- Issue #1186: XSS009-safe shapes (must stay silent) ---
+public class ValidateInputSafeController : Controller
+{
+    [ValidateInput(true)]
+    public ActionResult Save(string comment)
+    {
+        return View();
+    }
+
+    // [ValidateInput(false)] // XSS009-safe: commented out
+    public string Example()
+    {
+        return "[ValidateInput(false)]"; // XSS009-safe: named only in a string
+    }
+}
