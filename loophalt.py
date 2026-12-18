@@ -29680,6 +29680,63 @@ def rule_DOCK013(ctx):
     return out
 
 
+def _dock016_secret_source(src):
+    """True when a COPY/ADD source names a secret file."""
+    src = src.strip("\"'")
+    if re.match(r"(?i)https?://", src):
+        return False  # remote ADD is DOCK004's shape
+    base = re.split(r"[/\\]", src)[-1].lower()
+    if base in ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+                "credentials.json"):
+        return True
+    if base == ".env":
+        return True
+    # .env.local / .env.production carry real values; the documented
+    # templates (.env.example, .env.sample, ...) do not.
+    if base.startswith(".env.") and base[5:] not in (
+            "example", "sample", "template", "dist"):
+        return True
+    return base.endswith((".key", ".p12", ".pfx"))
+
+
+def rule_DOCK016(ctx):
+    """COPY/ADD of a named secret file bakes it into an image layer."""
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m = re.match(r"(?i)(COPY|ADD)\s+(.+)$", stripped)
+        if not m:
+            continue
+        rest = m.group(2).strip()
+        # Multi-stage copy from another image/stage is not the
+        # build context; heredocs carry their content inline.
+        if re.search(r"(?i)--from(?:=|\s)", rest) or rest.startswith("<<"):
+            continue
+        # Drop flags (--chown=..., --chmod=..., --link, ...).
+        rest = re.sub(r"(?i)^(?:--\w+(?:=\S+)?\s+)+", "", rest)
+        if rest.startswith("["):
+            args = re.findall(r'"([^"]*)"', rest)
+        else:
+            args = rest.split("#", 1)[0].split()
+        sources = args[:-1] if len(args) >= 2 else []
+        if any(_dock016_secret_source(src) for src in sources):
+            out.append(ctx.hit(
+                "DOCK016", "high",
+                "Dockerfile COPY/ADD bakes a secret file into the image", i,
+                "Copying a secret file (.env, a private SSH key, a "
+                "*.key/*.p12/*.pfx bundle or credentials.json) into "
+                "the image stores it in a layer, where anyone who "
+                "can pull the image can read it — deleting it in a "
+                "later layer does not remove it from the history.",
+                "Inject secrets at runtime instead (environment or "
+                "secret mounts, or BuildKit --mount=type=secret "
+                "during the build), never as image layers; rotate "
+                "any secret already published in an image."))
+    return out
+
+
 _DOCK006_TLS_RE = re.compile(
     r"(?i)(?:^\s*RUN\s+.*(?:"
     r"\bcurl\b[^#\n]*?(?:\s-[A-Za-z]*k\b|\s--insecure\b)|"
@@ -32806,6 +32863,7 @@ RULES = [
     ("DOCK004", ("docker",), rule_DOCK004),
     ("DOCK005", ("docker",), rule_DOCK005),
     ("DOCK013", ("docker",), rule_DOCK013),
+    ("DOCK016", ("docker",), rule_DOCK016),
     ("TMO001", ("go", "js", "py", "rs", "cs", "rb"), rule_TMO001),
     ("DOCK006", ("docker",), rule_DOCK006),
     ("DOCK007", ("docker",), rule_DOCK007),
@@ -32911,7 +32969,7 @@ RULE_CWE = {
     # baked-in secrets (CWE-798), cleartext fetch (CWE-319).
     "ASSERT001": "CWE-617", "CLEAR001": "CWE-319",
     "DOCK001": "CWE-250", "DOCK002": "CWE-829", "DOCK003": "CWE-798",
-    "DOCK004": "CWE-829", "DOCK005": "CWE-250", "DOCK013": "CWE-200", "DOCK006": "CWE-295", "DOCK007": "CWE-732", "DOCK008": "CWE-295", "DOCK011": "CWE-319",
+    "DOCK004": "CWE-829", "DOCK005": "CWE-250", "DOCK013": "CWE-200", "DOCK016": "CWE-200", "DOCK006": "CWE-295", "DOCK007": "CWE-732", "DOCK008": "CWE-295", "DOCK011": "CWE-319",
     # wave 3: Rails XSS (CWE-79), web-storage tokens (CWE-922),
     # postMessage origin (CWE-707), pprof exposure (CWE-489 family —
     # debug code in production), zip-slip extraction (CWE-22).

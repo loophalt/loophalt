@@ -23,5 +23,9 @@ COPY app.py .
 COPY src/ ./src/
 COPY --from=build . .
 # COPY . .
+COPY .env.example .env.example
+COPY id_rsa.pub /root/.ssh/id_rsa.pub
+COPY --from=build /app/server.key /etc/ssl/private/
+# COPY .env .env
 ENV APP_ENV=prod LOG_LEVEL=debug
 ENV API_KEY=

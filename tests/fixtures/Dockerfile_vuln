@@ -22,6 +22,10 @@ RUN pip install --index-url http://pypi.example.com/simple flask # DOCK011
 RUN npm config set registry http://registry.example.com/ # DOCK011
 ENV PROVIDER_TOKEN=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789
 COPY . . # DOCK013
+COPY .env .env # DOCK016
+COPY id_rsa /root/.ssh/id_rsa # DOCK016
+ADD config/server.key /etc/ssl/private/ # DOCK016
+COPY credentials.json . # DOCK016
 # DOCK003: the secret is a later assignment on a multi-assignment ENV line
 ENV APP_ENV=prod SESSION_SECRET=correcthorsebatterystaple
 # DOCK003 (issue #1134): secret-named ARG with no default — the
