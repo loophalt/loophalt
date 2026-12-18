@@ -31751,6 +31751,82 @@ def rule_KUB020(ctx):
     return out
 
 
+def rule_KUB021(ctx):
+    """Kubernetes RBAC Role/ClusterRole with a wildcard entry.
+
+    A "*" in verbs, resources or apiGroups under a Role/ClusterRole
+    rules: block (block and flow forms) is effectively
+    cluster-admin for whatever service account it binds to. Named
+    verbs/resources, a "*" inside a ConfigMap data: payload, and
+    commented-out lines stay silent; a document whose kind is
+    neither Role nor ClusterRole is not an RBAC rule and is
+    skipped (a fragment with no kind at all still counts).
+    """
+    entries = list(_yaml_block_values(ctx))
+    # Document segments split on --- lines, so a ClusterRole and a
+    # ConfigMap in one file are judged by their own kind.
+    starts = [1] + [i + 1 for i, line in enumerate(ctx.lines, 1)
+                    if line.strip() == "---"]
+
+    def segment(number):
+        seg = 0
+        for idx, start in enumerate(starts):
+            if number >= start:
+                seg = idx
+        return seg
+
+    kinds = {}
+    for number, path, value in entries:
+        if path == ("kind",):
+            kinds[segment(number)] = value.strip("\"'")
+    keys = ("verbs", "resources", "apiGroups")
+
+    def wildcard(value):
+        value = value.strip().rstrip(",")
+        if value.startswith("[") and value.endswith("]"):
+            items = value[1:-1].split(",")
+        else:
+            items = [value]
+        return any(item.strip().strip("\"'") == "*" for item in items)
+
+    out = []
+
+    def hit(number, key):
+        out.append(ctx.hit(
+            "KUB021", "high",
+            "Kubernetes RBAC wildcard (\"*\") in "
+            "Role/ClusterRole rules",
+            number,
+            "A \"*\" entry in verbs, resources or apiGroups "
+            "grants all of them to whatever service account the "
+            "Role/ClusterRole "
+            "binds to — effectively cluster-admin, so one "
+            "compromised pod token then owns the cluster.",
+            "List the exact verbs/resources/apiGroups the workload "
+            "needs and prefer a namespaced Role over a "
+            "ClusterRole."))
+
+    for number, path, value in entries:
+        if any(k in ("data", "stringData", "binaryData")
+               for k in path):
+            continue
+        kind = kinds.get(segment(number))
+        if kind is not None and kind not in ("Role", "ClusterRole"):
+            continue
+        if len(path) >= 2 and path[-2] == "rules" and path[-1] in keys:
+            # Block form: verbs: ["*"], verbs: "*", or a block
+            # sequence item under verbs: (path ends at the key).
+            if wildcard(value):
+                hit(number, path[-1])
+        elif path and path[-1] == "rules" and "{" in value:
+            # Flow form: rules: [{apiGroups: ["*"], verbs: ["*"]}].
+            for match in re.finditer(
+                    r"\b(verbs|resources|apiGroups)\s*:\s*\[([^\]]*)\]",
+                    value):
+                if wildcard("[" + match.group(2) + "]"):
+                    hit(number, match.group(1))
+    return out
+
 def rule_KUB005(ctx):
     """Container runs as root (runAsUser: 0 / runAsNonRoot: false).
 
@@ -32855,6 +32931,7 @@ RULES = [
     ("KUB018", ("yaml",), rule_KUB018),
     ("KUB019", ("yaml",), rule_KUB019),
     ("KUB020", ("yaml",), rule_KUB020),
+    ("KUB021", ("yaml",), rule_KUB021),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs", "go"), rule_XPATH001),
     ("SES001", ("php", "py", "rb", "rs", "js", "go", "cs"), rule_SES001),
     ("GQL001", ("js", "py"), rule_GQL001),
@@ -32926,7 +33003,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF025": "CWE-250", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
-    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
+    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "KUB021": "CWE-284", "TF005": "CWE-200", "KUB005": "CWE-250",
     "TF006": "CWE-200",
     "KUB009": "CWE-522",
     "KUB011": "CWE-200", "KUB010": "CWE-250",

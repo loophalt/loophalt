@@ -126,3 +126,29 @@ data:
     securityContext:
       runAsUser: 0
       runAsNonRoot: false
+
+# KUB021-safe: named verbs/resources/apiGroups, the wildcard only
+# inside a ConfigMap data: payload, and commented-out lines.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: app-reader
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+#  - apiGroups: ["*"]
+#    resources: ["*"]
+#    verbs: ["*"]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rbac-example
+data:
+  role.yaml: |
+    kind: ClusterRole
+    rules:
+      - apiGroups: ["*"]
+        resources: ["*"]
+        verbs: ["*"]
