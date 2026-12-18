@@ -1,5 +1,5 @@
-# Vulnerable GitHub Actions fixture (issue #931) — GHA001 and
-# GHA002 must each fire. It lives under a real .github/workflows
+# Vulnerable GitHub Actions fixture (issues #931, #1182) —
+# GHA001, GHA002 and GHA005 must each fire. It lives under a real .github/workflows
 # path because that is what makes a YAML file a workflow.
 name: ci
 on: pull_request_target
@@ -14,3 +14,7 @@ jobs:
       - name: branch name in a block script
         run: |
           echo "${{ github.head_ref }}" # GHA002
+      - run: curl -fsSL https://example.com/install.sh | bash # GHA005
+      - name: wget piped to a shell in a block script
+        run: |
+          wget -qO- https://example.com/install.sh | sh # GHA005

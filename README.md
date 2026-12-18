@@ -20,7 +20,7 @@ This project is tested with BrowserStack.
 **Loophalt** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
 crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#
-and Dockerfiles, plus Terraform and Kubernetes manifests**. 183 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
+and Dockerfiles, plus Terraform and Kubernetes manifests**. 184 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
 
@@ -610,6 +610,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-ws001"></a>WS001 | high | Go gorilla/websocket `CheckOrigin` unconditionally returns `true`, or Rails ActionCable `disable_request_forgery_protection = true` — any website can open an authenticated WebSocket with the victim's cookies (cross-site WebSocket hijacking); an Origin allowlist and the same-origin default stay silent |
 | <a name="rule-gha001"></a>GHA001 | high | GitHub Actions: `pull_request_target` workflow checks out the pull request head (`ref: ${{ github.event.pull_request.head.sha }}` / `github.head_ref`), running untrusted PR code with a write token |
 | <a name="rule-gha002"></a>GHA002 | high | GitHub Actions: untrusted `${{ github.event.* }}` / `github.head_ref` interpolated directly into a `run:` script (script injection; pass via `env:` instead) |
+| <a name="rule-gha005"></a>GHA005 | high | GitHub Actions: `run:` step pipes a remote script into a shell (`curl … \| bash` / `wget … \| sh`), executing unverified remote code with the workflow token and secrets |
 | <a name="rule-kub017"></a>KUB017 | high | Kubernetes `seLinuxOptions` type `spc_t` / `unconfined_t` disables SELinux confinement |
 | <a name="rule-gql002"></a>GQL002 | medium | Python `GraphQLView` / `GraphQLView.as_view(...)` registered with `graphiql=True` ships the GraphiQL IDE and introspection; `graphiql=False`, an omitted flag and debug-gated values (`app.debug` / `settings.DEBUG`) stay silent |
 | <a name="rule-kub008"></a>KUB008 | high | Kubernetes: `hostPath` volume mounts a node directory into the pod |

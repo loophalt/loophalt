@@ -32078,6 +32078,90 @@ def rule_GHA002(ctx):
     return out
 
 
+_GHA_PIPE_SHELL = re.compile(
+    r"(?:^|[;&(]\s*|\bthen\s+|\bdo\s+)(?:sudo\s+)?"
+    r"(?:curl|wget)\b.*\|\s*(?:sudo\s+)?"
+    r"(?:/usr/bin/|/bin/)?(?:sh|bash|zsh)\b")
+
+
+def _gha_remote_pipe_shell(text):
+    """True if a run: script pipes curl/wget output into a shell.
+
+    Quoted strings are blanked first, so the pattern named inside an
+    echo string stays silent while a quoted URL still counts. The
+    script is judged per command segment (split on ;, && and ||), so
+    downloading to a file in one command and piping something else
+    into a shell in the next does not fire; a shell comment line is
+    not a command.
+    """
+    script = text.strip()
+    if not script or script.startswith("#"):
+        return False
+    script = re.sub(r"\"(?:\\.|[^\"\\])*\"|'[^']*'", "''", script)
+    # A trailing shell comment names the pattern, it does not run it.
+    script = re.split(r"\s#", script, maxsplit=1)[0]
+    return any(_GHA_PIPE_SHELL.search(segment)
+               for segment in re.split(r";|&&|\|\|", script))
+
+
+def rule_GHA005(ctx):
+    """curl/wget output piped into a shell in a run: step."""
+    if not _is_github_workflow(ctx):
+        return []
+    out = []
+    block_indent = None       # block scalar that is not a run: script
+    run_indent = None         # inside a run: | block script
+    for i, line in enumerate(ctx.lines, 1):
+        stripped = line.strip()
+        if run_indent is not None:
+            if not stripped or _gha_indent(line) > run_indent:
+                if _gha_remote_pipe_shell(line):
+                    out.append(ctx.hit(
+                        "GHA005", "high",
+                        "GitHub Actions run: step pipes a remote "
+                        "script into a shell (curl | bash)", i,
+                        "Piping curl/wget output straight into a "
+                        "shell executes unverified remote code with "
+                        "the workflow's token and secrets available "
+                        "-- whoever controls (or compromises) that "
+                        "URL controls the job, and nothing is pinned "
+                        "or checksummed.",
+                        "Vendor the installer, or download it to a "
+                        "file, pin its version and verify its "
+                        "checksum before executing it."))
+                continue
+            run_indent = None
+        if block_indent is not None:
+            if not stripped or _gha_indent(line) > block_indent:
+                continue
+            block_indent = None
+        if not stripped or stripped.startswith("#"):
+            continue
+        run = re.match(r"(\s*)(-\s+)?run\s*:\s*(.*)$", line)
+        if run:
+            key_indent = _gha_indent(line) + len(run.group(2) or "")
+            value, _q = _yaml_scalar_text(run.group(3))
+            if _GHA_BLOCK_SCALAR.match(value):
+                run_indent = key_indent
+            elif _gha_remote_pipe_shell(value):
+                out.append(ctx.hit(
+                    "GHA005", "high",
+                    "GitHub Actions run: step pipes a remote "
+                    "script into a shell (curl | bash)", i,
+                    "Piping curl/wget output straight into a "
+                    "shell executes unverified remote code with "
+                    "the workflow's token and secrets available "
+                    "-- whoever controls (or compromises) that "
+                    "URL controls the job, and nothing is pinned "
+                    "or checksummed.",
+                    "Vendor the installer, or download it to a "
+                    "file, pin its version and verify its "
+                    "checksum before executing it."))
+            continue
+        block_indent = _gha_block_key(line)
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Wave 3 (competitor study §3 remainder): Brakeman's Rails XSS idiom,
 # Bearer-style browser-storage / postMessage checks, Gosec's pprof
@@ -32867,6 +32951,7 @@ RULES = [
     ("WS001", ("go", "rb"), rule_WS001),
     ("GHA001", ("yaml",), rule_GHA001),
     ("GHA002", ("yaml",), rule_GHA002),
+    ("GHA005", ("yaml",), rule_GHA005),
     ("KUB017", ("yaml",), rule_KUB017),
     ("GQL002", ("py",), rule_GQL002),
     ("KUB008", ("yaml",), rule_KUB008),
@@ -32936,7 +33021,7 @@ RULE_CWE = {
     "KUB014": "CWE-693",
     # GitHub Actions (issue #931): untrusted PR code run with a write
     # token (CWE-829), script injection into run: (CWE-78).
-    "GHA001": "CWE-829", "GHA002": "CWE-78",
+    "GHA001": "CWE-829", "GHA002": "CWE-78", "GHA005": "CWE-829",
     "KUB017": "CWE-693",
     "KUB008": "CWE-200", "TF008": "CWE-311",
     # SQL injection (CWE-89).

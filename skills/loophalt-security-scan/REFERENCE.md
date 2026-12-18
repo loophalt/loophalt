@@ -206,6 +206,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | WS001 | CWE-346 | go,rb |
 | GHA001 | CWE-829 | yaml |
 | GHA002 | CWE-78 | yaml |
+| GHA005 | CWE-829 | yaml |
 | KUB017 | CWE-693 | yaml |
 | GQL002 | CWE-200 | py |
 | KUB008 | CWE-200 | yaml |
