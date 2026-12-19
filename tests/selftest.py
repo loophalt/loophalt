@@ -408,7 +408,7 @@ EXPECTED = {
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "DOCK006", "DOCK007", "DOCK011"},
     "vue_vuln.vue": {"EVAL001"},
     "svelte_vuln.svelte": {"EVAL001"},
-    "php_csrf_vuln.php": {"CSRF002", "SQLI004", "HDR001"},
+    "php_csrf_vuln.php": {"CSRF002", "SQLI004", "HDR001"}, + "`n    `"express_proxy_vuln.js`": {"PROXY001"},
     "mktemp_vuln.cs": {"PATH003"},
     "Dockerfile_dock008_vuln": {"DOCK008"},
     ".github/workflows/gha_vuln.yml": {"GHA001", "GHA002"},
@@ -28497,3 +28497,4 @@ class TestProto001ConstructorPrototypeWrite(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+

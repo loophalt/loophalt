@@ -32629,12 +32629,33 @@ _PROXY002_SETTINGS_MARKERS = (
 _PROXY002_MARKER_RE = re.compile(
     r"(?:^|;)\s*(?:" + "|".join(_PROXY002_SETTINGS_MARKERS) +
     r")\s*(?::[^=;]+)?=(?!=)")
+_PROXY001_PAT = re.compile(r"app\.set\(['"]trust\s+proxy['"]")
+
 _PROXY002_HOST_RE = re.compile(
     r"(?:^|;)\s*USE_X_FORWARDED_HOST\s*(?::[^=;]+)?=(?!=)"
     r"\s*\(?\s*True\b")
 _PROXY002_SSL_RE = re.compile(
     r"(?:^|;)\s*SECURE_PROXY_SSL_HEADER\s*(?::[^=;]+)?=(?!=)"
     r"\s*[\(\[]\s*(?:,|[^\s\)\]]|$)")
+
+
+def rule_PROXY001(ctx):
+    """Express app.set('trust proxy', true) vulnerability."""
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        if _PROXY001_PAT.search(line):
+            out.append(ctx.hit(
+                "PROXY001", "high",
+                "Express app.set('trust proxy', true) vulnerability", i,
+                "Setting 'trust proxy' to true makes Express trust the "
+                "X-Forwarded-For header from any client, allowing "
+                "attackers to spoof their IP address. This can bypass "
+                "rate limiting, authentication checks, and IP-based "
+                "access controls.",
+                "Either disable 'trust proxy' or set it to a trusted IP "
+                "address or subnet (e.g., '127.0.0.1' or an array of "
+                "trusted proxy IPs) instead of true."))
+    return out
 
 
 def rule_PROXY002(ctx):
@@ -32924,6 +32945,7 @@ RULES = [
     ("KUB017", ("yaml",), rule_KUB017),
     ("GQL002", ("py",), rule_GQL002),
     ("KUB008", ("yaml",), rule_KUB008),
+    ("PROXY001", ("js",), rule_PROXY001),
     ("PROXY002", ("py",), rule_PROXY002),
 
 ]
