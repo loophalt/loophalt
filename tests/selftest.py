@@ -377,7 +377,7 @@ EXPECTED = {
                      "RAND004", "JWT001", "JWT002", "NOSQL001", "ERR001", "CORS001", "DBG001",
                      "CRY003", "CRY004", "SEC003", "SEC004", "PATH002", "XPATH001", "CRY006",
                      "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001", "SES001", "XSS005", "LIB001", "CRY008", "CRY009", "CRY010", "CRY011", "SEC007", "TIMEOUT001", "MASS001", "SSH001", "BIND001"},
-    "blade_vuln.blade.php": {"XSS005"},
+        "php_phpinfo_vuln.php": {"DBG001"},`n    "blade_vuln.blade.php": {"XSS005"},
     "mail_php.php": {"CRLF002"},
     "hdr002_vuln.php": {"HDR002", "SEC002"},
     "hdr001_vuln.rb": {"HDR001", "SEC002"},
@@ -28497,3 +28497,4 @@ class TestProto001ConstructorPrototypeWrite(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+

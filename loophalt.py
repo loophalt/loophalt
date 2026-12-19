@@ -14639,7 +14639,7 @@ _DBG001_PATS = {
             # Bare/global call only: a method ($x->phpinfo()), static
             # (Foo::phpinfo()) or longer identifier stays silent, and
             # comments/strings are blanked before regex_rule matches.
-            re.compile(r"(?i)(?<![\w$>:-])\\?phpinfo\s*\(")],          
+            re.compile(r"(?i)(?<![\w$>:-])(?:\\)?phpinfo\s*\(|PHPINFO\s*\(")],          
 }
 
 
@@ -36758,4 +36758,5 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
 
