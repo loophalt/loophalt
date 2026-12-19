@@ -411,6 +411,7 @@ EXPECTED = {
     "php_csrf_vuln.php": {"CSRF002", "SQLI004", "HDR001"},
     "mktemp_vuln.cs": {"PATH003"},
     "Dockerfile_dock008_vuln": {"DOCK008"},
+    "Dockerfile_dock015_vuln": {"DOCK015"},
     ".github/workflows/gha_vuln.yml": {"GHA001", "GHA002"},
 }
 
@@ -429,7 +430,7 @@ CLEAN = ["kestrel_clean.cs", "py_concat_clean.py", "php_concat_clean.php",
          "rs_clean.rs", "Dockerfile_clean", "Dockerfile_root_switch_clean", "vue_clean.vue",
          "svelte_clean.svelte", "py_django_csrf_clean.py", "go_gorilla_csrf_clean.go", "py_django_proxy_clean.py",
          "ruby_sinatra_csrf_clean.rb",
-         "deser_torch_clean.py", "Dockerfile_dock008_clean",  "Dockerfile_dock008_clean", ]
+         "deser_torch_clean.py", "Dockerfile_dock008_clean", "Dockerfile_dock015_clean", ]
 
 # Rule x language firing matrix (issue #99). The EXPECTED lists above
 # are subset assertions: they cannot notice when a rule stops firing for
@@ -487,7 +488,7 @@ PINNED_MATRIX = {
     ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF001", "cs"), ("CSRF001", "rb"), ("CSRF002", "rb"), ("CSRF002", "py"), ("CSRF002", "go"), ("DBG001", "go"), ("DBG001", "js"),    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DBG001", "rs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"), ("DESER001", "cs"), ("CSRF002", "cs"), ("CSRF002", "php"), ("CSRF002", "js"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
     ("DISP001", "cs"), ("DISP001", "go"), ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DISP001", "rs"), ("DOCK001", "docker"), ("DOCK002", "docker"),
-    ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOCK013", "docker"), ("DOS001", "go"), ("DOS001", "py"), ("DOS001", "cs"), ("DOS001", "js"), ("PLG001", "go"), ("LIB002", "rs"), ("DESER005", "rs"), ("DOS001", "php"), ("DOCK006", "docker"), ("DOCK007", "docker"), ("DOS001", "rb"), ("DISP001", "js"), ("DOCK008", "docker"), ("DOCK011", "docker"), ("DOS001", "rs"),
+    ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOCK013", "docker"), ("DOS001", "go"), ("DOS001", "py"), ("DOS001", "cs"), ("DOS001", "js"), ("PLG001", "go"), ("LIB002", "rs"), ("DESER005", "rs"), ("DOS001", "php"), ("DOCK006", "docker"), ("DOCK007", "docker"), ("DOS001", "rb"), ("DISP001", "js"), ("DOCK008", "docker"), ("DOCK011", "docker"), ("DOCK015", "docker"), ("DOS001", "rs"),
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("ERR001", "cs"), ("ERR001", "rs"),
     ("EVAL001", "cs"), ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"), ("EVAL001", "rs"),
@@ -2652,8 +2653,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 183, "SARIF should list all 183 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 183,
+        self.assertEqual(len(rules), 184, "SARIF should list all 184 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 184,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -2993,7 +2994,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 183)
+        self.assertEqual(len(rules), 184)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -3454,7 +3455,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("183 rules total", proc.stdout)
+        self.assertIn("184 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -3795,8 +3796,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 183,
-                         "--rules should list 183 rule IDs")
+        self.assertEqual(len(ids), 184,
+                         "--rules should list 184 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -25622,6 +25623,72 @@ class TestDock011CleartextFetch(unittest.TestCase):
         self.assertEqual(
             {f["severity"] for f in findings
              if f["rule_id"] == "DOCK011"}, {"high"})
+
+
+class TestDock015UnsignedPackages(unittest.TestCase):
+    """Issue #1178: DOCK015 — Dockerfile OS package installs with signature
+    verification disabled (apk --allow-untrusted, yum/dnf/microdnf
+    --nogpgcheck, apt/apt-get --allow-unauthenticated, and
+    Acquire::AllowInsecureRepositories=true) fire, while signed installs,
+    comments, LABELs, and echo strings stay silent."""
+
+    def _dock015_hits(self, src):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "Dockerfile")
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write(src)
+            _, findings = scan(path)
+        return [f for f in findings if f["rule_id"] == "DOCK015"]
+
+    def test_unsigned_package_install_forms_fire(self):
+        src = (
+            "FROM alpine:3.20\n"                                                # 1
+            "USER app\n"                                                        # 2
+            "RUN apk add --allow-untrusted curl\n"                              # 3
+            "RUN apk --no-cache add --allow-untrusted curl\n"                   # 4
+            "RUN yum install -y --nogpgcheck curl\n"                            # 5
+            "RUN dnf install -y --nogpgcheck curl\n"                            # 6
+            "RUN microdnf install -y --nogpgcheck curl\n"                       # 7
+            "RUN apt-get install -y --allow-unauthenticated curl\n"             # 8
+            "RUN apt install -y --allow-unauthenticated curl\n"                 # 9
+            "RUN apt-get -o Acquire::AllowInsecureRepositories=true update\n"   # 10
+            'RUN apt-get -o "Acquire::AllowInsecureRepositories=true" update\n' # 11
+            "RUN apk update && apk add --allow-untrusted curl\n"                # 12
+            "RUN apt-get update && \\\n"                                        # 13
+            "    apt-get install -y --allow-unauthenticated curl\n"             # 14
+        )
+        hits = self._dock015_hits(src)
+        self.assertEqual([h["line"] for h in hits], list(range(3, 14)))
+        self.assertEqual({h["severity"] for h in hits}, {"high"})
+        self.assertTrue(all("signing key" in h["fix"] for h in hits))
+
+    def test_signed_installs_comments_and_strings_stay_silent(self):
+        src = (
+            "FROM alpine:3.20\n"
+            "USER app\n"
+            "RUN apk add --no-cache curl\n"
+            "RUN yum install -y curl\n"
+            "RUN dnf install -y curl\n"
+            "RUN microdnf install -y curl\n"
+            "RUN apt-get update && apt-get install -y curl\n"
+            "RUN apt-get -o Acquire::AllowInsecureRepositories=false update\n"
+            "# RUN apk add --allow-untrusted curl\n"
+            'LABEL note="apk add --allow-untrusted curl"\n'
+            "ENV FLAG=--allow-unauthenticated\n"
+            'RUN echo "apk add --allow-untrusted curl"\n'
+            "RUN echo apk add --allow-untrusted curl\n"
+            "RUN echo 'Acquire::AllowInsecureRepositories=true'\n"
+            "RUN echo ok # yum install --nogpgcheck curl\n"
+        )
+        self.assertEqual(self._dock015_hits(src), [])
+
+    def test_dock015_fixtures(self):
+        _code, vuln_findings = scan(os.path.join(FIX, "Dockerfile_dock015_vuln"))
+        vuln_hits = [f for f in vuln_findings if f["rule_id"] == "DOCK015"]
+        self.assertEqual([f["line"] for f in vuln_hits], list(range(4, 11)))
+        _code, clean_findings = scan(os.path.join(FIX, "Dockerfile_dock015_clean"))
+        self.assertEqual(
+            [f for f in clean_findings if f["rule_id"] == "DOCK015"], [])
 
 
 class TestTf007(unittest.TestCase):

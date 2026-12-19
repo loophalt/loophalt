@@ -1,0 +1,10 @@
+# Fixture: package installs with signature verification disabled (DOCK015).
+FROM alpine:3.20@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+USER app
+RUN apk add --allow-untrusted curl
+RUN yum install -y --nogpgcheck curl
+RUN dnf install -y --nogpgcheck curl
+RUN microdnf install -y --nogpgcheck curl
+RUN apt-get install -y --allow-unauthenticated curl
+RUN apt install -y --allow-unauthenticated curl
+RUN apt-get -o Acquire::AllowInsecureRepositories=true update

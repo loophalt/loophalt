@@ -1,0 +1,13 @@
+# Fixture: clean Dockerfile OS package installs (DOCK015 stays silent).
+FROM alpine:3.20@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+USER app
+RUN apk add --no-cache curl
+RUN yum install -y curl
+RUN dnf install -y curl
+RUN microdnf install -y curl
+RUN apt-get update && apt-get install -y curl
+RUN apt-get -o Acquire::AllowInsecureRepositories=false update
+# RUN apk add --allow-untrusted curl
+LABEL note="apt-get install -y --allow-unauthenticated curl"
+RUN echo "apk add --allow-untrusted curl"
+RUN echo 'apt-get -o Acquire::AllowInsecureRepositories=true update'
