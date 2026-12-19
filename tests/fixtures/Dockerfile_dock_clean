@@ -1,0 +1,13 @@
+FROM ubuntu:20.04
+
+# Safe: chmod with restrictive perms
+RUN chmod 755 /tmp
+
+# Safe: Safe port
+EXPOSE 8080
+
+# Safe: HTTPS URL
+RUN pip install https://safe.package.com/lib.tar.gz
+
+# Safe: Production mode
+ENV PRODUCTION=true

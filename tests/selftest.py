@@ -410,7 +410,7 @@ EXPECTED = {
     "svelte_vuln.svelte": {"EVAL001"},
     "php_csrf_vuln.php": {"CSRF002", "SQLI004", "HDR001"},
     "mktemp_vuln.cs": {"PATH003"},
-    "Dockerfile_dock008_vuln": {"DOCK008"},
+    "Dockerfile_dock008_vuln": {"DOCK008"}, + "`n    `"Dockerfile_dock_vuln`": {"DOCK009", "DOCK010", "DOCK011", "DOCK012"},
     ".github/workflows/gha_vuln.yml": {"GHA001", "GHA002"},
 }
 
@@ -28497,3 +28497,4 @@ class TestProto001ConstructorPrototypeWrite(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+

@@ -1,0 +1,13 @@
+FROM ubuntu:20.04
+
+# DOCK009: chmod with 777
+RUN chmod 777 /tmp
+
+# DOCK010: Dangerous port
+EXPOSE 2375
+
+# DOCK011: HTTP URL (not HTTPS)
+RUN pip install http://unsafe.package.com/lib.tar.gz
+
+# DOCK012: Debug mode
+ENV DEBUG=true

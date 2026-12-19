@@ -29808,6 +29808,13 @@ def _docker_code_line(line):
     return "".join(out)
 
 
+
+_DOCK009_PAT = re.compile(r"(?i)RUN\s+.*chmod.*(?:[24])777")
+
+_DOCK010_PAT = re.compile(r"(?i)EXPOSE\s+(?:2375|22|3389)")
+
+_DOCK012_PAT = re.compile(r"(?i)ENV.*(?:DEBUG|DEV_MODE|PRODUCTION=false)")
+
 _DOCK008_PATS = [re.compile(p) for p in (
     r"(?i)--trusted-host\b",
     r"(?i)\bstrict-ssl\s*[=\s]\s*false\b",
@@ -29836,6 +29843,55 @@ def rule_DOCK008(ctx):
                 "URLs."))
     return out
 
+
+
+def rule_DOCK009(ctx):
+    """Dockerfile RUN chmod with setuid/setgid bits in permission mode."""
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        code = _docker_code_line(line)
+        if _DOCK009_PAT.search(code):
+            out.append(ctx.hit(
+                "DOCK009", "high",
+                "Dockerfile RUN chmod with setuid/setgid bits (04/02777)", i,
+                "Setting setuid or setgid bits (04000 or 02000) in chmod "
+                "commands can lead to privilege escalation if the executable "
+                "is later compromised.",
+                "Use restrictive permissions without setuid/setgid bits; "
+                "prefer 755 or 644 depending on whether execution is needed."))
+    return out
+
+
+def rule_DOCK010(ctx):
+    """Dockerfile EXPOSE dangerous ports (2375, 22, 3389)."""
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        if _DOCK010_PAT.search(line):
+            out.append(ctx.hit(
+                "DOCK010", "high",
+                "Dockerfile EXPOSE dangerous ports (2375, 22, 3389)", i,
+                "Exposing dangerous ports like 2375 (Docker daemon), "
+                "22 (SSH), or 3389 (RDP) can enable remote attacks against "
+                "the container or host infrastructure.",
+                "Only EXPOSE ports needed for the application; do not expose "
+                "infrastructure management ports like 2375, 22, or 3389."))
+    return out
+
+
+def rule_DOCK012(ctx):
+    """Dockerfile ENV DEBUG or PRODUCTION=false variables."""
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        if _DOCK012_PAT.search(line):
+            out.append(ctx.hit(
+                "DOCK012", "medium",
+                "Dockerfile ENV DEBUG or PRODUCTION=false variables", i,
+                "Debug mode or development environment flags in Dockerfile "
+                "ENV variables may be baked into production images, exposing "
+                "debugging endpoints and verbose error messages.",
+                "Remove debug flags from Dockerfile; use --build-arg to pass "
+                "environment settings at build time, or set them at runtime."))
+    return out
 
 def rule_DOCK011(ctx):
     """Code or packages fetched over cleartext http:// in a RUN step:
@@ -32864,6 +32920,9 @@ RULES = [
     ("DOCK006", ("docker",), rule_DOCK006),
     ("DOCK007", ("docker",), rule_DOCK007),
     ("DOCK008", ("docker",), rule_DOCK008),
+    ("DOCK009", ("docker",), rule_DOCK009),
+    ("DOCK010", ("docker",), rule_DOCK010),
+    ("DOCK012", ("docker",), rule_DOCK012),
     ("DOCK011", ("docker",), rule_DOCK011),
     ("XSS007", ("rb",), rule_XSS007),
     ("XSS008", ("cs",), rule_XSS008),
