@@ -21963,6 +21963,29 @@ def _tmo001_rb(ctx):
         "default is 60), sized to the slowest legitimate request.")]
 
 
+def _tmo001_php(ctx):
+    """PHP set_time_limit(0) or ini_set max_execution_time bypass."""
+    code = [_blank_strings_keep_interp(line, "php") for line in ctx.lines]
+    out = []
+    for i, line in enumerate(code, 1):
+        if _TMO001_PHP_PAT1.search(line) or _TMO001_PHP_PAT2.search(line):
+            out.append(ctx.hit(
+                "TMO001", "medium",
+                "PHP timeout disabled (DoS)", i,
+                "set_time_limit(0) or ini_set('max_execution_time', 0) "
+                "disables PHP script execution timeouts entirely, allowing "
+                "long-running or infinite loops to freeze the server "
+                "process and exhaust resources.",
+                "Set a finite timeout instead (e.g., set_time_limit(30) "
+                "or ini_set('max_execution_time', '30')), sized to the "
+                "slowest legitimate request."))
+    return out
+
+
+_TMO001_PHP_PAT1 = re.compile(r"(?i)set_time_limit\s*\(\s*0\s*\)")
+_TMO001_PHP_PAT2 = re.compile(r"(?i)ini_set\s*\(['"]max_execution_time['"]\s*,\s*['"]?0")
+
+
 def rule_TMO001(ctx):
     """HTTP server started with no timeouts (Slowloris) — Go
     http.ListenAndServe / http.Server, Node http.Server, gunicorn
@@ -32860,7 +32883,7 @@ RULES = [
     ("DOCK004", ("docker",), rule_DOCK004),
     ("DOCK005", ("docker",), rule_DOCK005),
     ("DOCK013", ("docker",), rule_DOCK013),
-    ("TMO001", ("go", "js", "py", "rs", "cs", "rb"), rule_TMO001),
+    ("TMO001", ("go", "js", "py", "php", "rs", "cs", "rb"), rule_TMO001),
     ("DOCK006", ("docker",), rule_DOCK006),
     ("DOCK007", ("docker",), rule_DOCK007),
     ("DOCK008", ("docker",), rule_DOCK008),
