@@ -32132,6 +32132,63 @@ def rule_GHA002(ctx):
     return out
 
 
+_GHA_COMMIT_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$")
+_GHA_VERSION_TAG_RE = re.compile(
+    r"^(?:releases?/)?v?\d+(?:\.\d+)*(?:[-+._][A-Za-z0-9.-]+)?$")
+
+
+def _gha_is_branch_ref(value):
+    """True when a GitHub Actions uses: target is pinned to a mutable branch."""
+    val = value.strip().strip("\"'").strip()
+    if not val or val.startswith(("./", "../", "docker://")):
+        return False
+    if "@" not in val:
+        return False
+    action, ref = val.rsplit("@", 1)
+    action = action.strip()
+    ref = ref.strip()
+    if not action or not ref or "/" not in action or action.startswith(("/", ".")):
+        return False
+    if "${{" in ref:
+        return False
+    if _GHA_COMMIT_SHA_RE.match(ref) or _GHA_VERSION_TAG_RE.match(ref):
+        return False
+    return True
+
+
+def rule_GHA004(ctx):
+    """GitHub Actions uses: pinned to a mutable branch instead of a tag or SHA."""
+    if not _is_github_workflow(ctx):
+        return []
+    out = []
+    block_indent = None
+    for i, line in enumerate(ctx.lines, 1):
+        stripped = line.strip()
+        if block_indent is not None:
+            if not stripped or _gha_indent(line) > block_indent:
+                continue
+            block_indent = None
+        if not stripped or stripped.startswith("#"):
+            continue
+        uses = re.match(r"(\s*)(-\s+)?uses\s*:\s*(.*)$", line)
+        if uses:
+            value, _q = _yaml_scalar_text(uses.group(3))
+            if _gha_is_branch_ref(value):
+                out.append(ctx.hit(
+                    "GHA004", "high",
+                    "GitHub Actions uses: pinned to a mutable branch", i,
+                    "An action referenced by branch name (such as @main or "
+                    "@master) executes whatever code lands on that branch at "
+                    "run time, with the workflow's token and secrets in reach. "
+                    "A compromised or force-pushed upstream branch silently "
+                    "becomes code execution in CI.",
+                    "Pin actions to a release tag or, best, a full commit "
+                    "SHA, and let Dependabot bump them."))
+            continue
+        block_indent = _gha_block_key(line)
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Wave 3 (competitor study §3 remainder): Brakeman's Rails XSS idiom,
 # Bearer-style browser-storage / postMessage checks, Gosec's pprof
@@ -32921,6 +32978,7 @@ RULES = [
     ("WS001", ("go", "rb"), rule_WS001),
     ("GHA001", ("yaml",), rule_GHA001),
     ("GHA002", ("yaml",), rule_GHA002),
+    ("GHA004", ("yaml",), rule_GHA004),
     ("KUB017", ("yaml",), rule_KUB017),
     ("GQL002", ("py",), rule_GQL002),
     ("KUB008", ("yaml",), rule_KUB008),
@@ -32990,7 +33048,7 @@ RULE_CWE = {
     "KUB014": "CWE-693",
     # GitHub Actions (issue #931): untrusted PR code run with a write
     # token (CWE-829), script injection into run: (CWE-78).
-    "GHA001": "CWE-829", "GHA002": "CWE-78",
+    "GHA001": "CWE-829", "GHA002": "CWE-78", "GHA004": "CWE-829",
     "KUB017": "CWE-693",
     "KUB008": "CWE-200", "TF008": "CWE-311",
     # SQL injection (CWE-89).
