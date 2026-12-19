@@ -78,3 +78,11 @@ securityContext: {runAsUser: 0, runAsNonRoot: false}
 
 # KUB014 flow form must keep firing.
 securityContext: {appArmorProfile: {type: Unconfined}}
+
+# KUB025: hostAliases overrides DNS resolution (block + flow).
+hostAliases:
+  - ip: "203.0.113.10"
+    hostnames:
+      - "internal.example.com"
+hostAliases: [{ip: "203.0.113.11", hostnames: ["registry.example.com"]}]
+spec: {hostAliases: [{ip: "203.0.113.12", hostnames: ["metadata.example.com"]}]}

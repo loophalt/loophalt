@@ -130,3 +130,12 @@ data:
 # KUB014: flow RuntimeDefault, and the pair quoted as a string, stay silent.
 securityContext: {appArmorProfile: {type: RuntimeDefault}}
 note: "appArmorProfile: {type: Unconfined}"
+# KUB025: empty hostAliases, a commented-out block, and the setting
+# named only in a ConfigMap data: string stay silent.
+hostAliases: []
+spec: {hostAliases: []}
+# hostAliases:
+#   - ip: "203.0.113.10"
+#     hostnames: ["internal.example.com"]
+data:
+  note: "hostAliases: [{ip: 203.0.113.10}]"

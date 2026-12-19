@@ -31805,6 +31805,65 @@ def rule_KUB020(ctx):
     return out
 
 
+def rule_KUB025(ctx):
+    """Kubernetes hostAliases overrides DNS resolution in the pod.
+
+    Judged on the parsed block values (like KUB020), not the raw
+    line: a non-empty block list fires once, at its first entry;
+    the flow form (``hostAliases: [{ip: ..., hostnames: [...]}]``,
+    also nested inside a flow ``spec:``) fires on its line with
+    quoted strings stripped first. ``hostAliases: []``, an omitted
+    field, commented-out lines, the pair quoted as a string and
+    ConfigMap ``data:`` mentions stay silent.
+    """
+    out = []
+    in_block = False
+    for number, path, value in _yaml_block_values(ctx):
+        # A ConfigMap data: payload naming the setting is text, not
+        # a pod spec; commented-out lines never reach here.
+        if "data" in path:
+            in_block = False
+            continue
+        fire = False
+        if "hostAliases" in path[:-1]:
+            # Block form: fire once per contiguous entry list.
+            fire = not in_block
+            in_block = True
+        elif path and path[-1] == "hostAliases":
+            in_block = False
+            scalar = re.sub(r"^(?:&[\w-]+|!!?\w+)\s+", "",
+                            value.strip())
+            fire = scalar.startswith("[") and bool(
+                scalar.strip("[] \t,"))
+        elif "{" in value:
+            in_block = False
+            # Flow form nested in a mapping: spec: {hostAliases: [{...}]}
+            # Quoted strings are stripped first so the pair named only
+            # inside a string stays silent; an empty list stays silent.
+            flow = re.sub(r"\"(?:\\.|[^\"\\])*\"|'(?:[^']|'')*'", "''",
+                          value)
+            fire = bool(re.search(
+                r"\bhostAliases\s*:\s*\[\s*\{", flow))
+        else:
+            in_block = False
+        if fire:
+            out.append(ctx.hit(
+                "KUB025", "medium",
+                "Kubernetes hostAliases overrides DNS resolution",
+                number,
+                "hostAliases injects entries into the pod's "
+                "/etc/hosts, overriding DNS for the chosen hostnames "
+                "— traffic meant for an internal service, registry "
+                "or metadata hostname can be silently redirected to "
+                "an arbitrary IP, bypassing cluster DNS and any "
+                "DNS-based controls.",
+                "Remove hostAliases and let cluster DNS resolve the "
+                "hostname; if a fixed address is truly needed, "
+                "point a Service at it so the redirection is "
+                "visible and reviewable."))
+    return out
+
+
 def rule_KUB005(ctx):
     """Container runs as root (runAsUser: 0 / runAsNonRoot: false).
 
@@ -32909,6 +32968,7 @@ RULES = [
     ("KUB018", ("yaml",), rule_KUB018),
     ("KUB019", ("yaml",), rule_KUB019),
     ("KUB020", ("yaml",), rule_KUB020),
+    ("KUB025", ("yaml",), rule_KUB025),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs", "go"), rule_XPATH001),
     ("SES001", ("php", "py", "rb", "rs", "js", "go", "cs"), rule_SES001),
     ("GQL001", ("js", "py"), rule_GQL001),
@@ -32980,7 +33040,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF025": "CWE-250", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
-    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
+    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "KUB025": "CWE-350", "TF005": "CWE-200", "KUB005": "CWE-250",
     "TF006": "CWE-200",
     "KUB009": "CWE-522",
     "KUB011": "CWE-200", "KUB010": "CWE-250",
@@ -33121,6 +33181,7 @@ CACHE_VERSION = _derive_cache_version()
 # Used for the SARIF taxa entries.
 _CWE_NAMES = {
     "CWE-320": "Key Management Errors",
+    "CWE-350": "Reliance on Reverse DNS Resolution",
     "CWE-200": "Exposure of Sensitive Information to an "
                "Unauthorized Actor",
     "CWE-284": "Improper Access Control",
