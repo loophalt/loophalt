@@ -130,3 +130,14 @@ data:
 # KUB014: flow RuntimeDefault, and the pair quoted as a string, stay silent.
 securityContext: {appArmorProfile: {type: RuntimeDefault}}
 note: "appArmorProfile: {type: Unconfined}"
+
+# KUB026: non-zero supplemental groups, the pair quoted as a string,
+# and a ConfigMap data payload stay silent.
+securityContext:
+  supplementalGroups: [1000, 2000]
+securityContext: {supplementalGroups: [1000]}
+note: "supplementalGroups: [0]"
+data:
+  pod.yaml: |
+    securityContext:
+      supplementalGroups: [0]

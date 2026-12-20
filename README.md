@@ -20,7 +20,7 @@ This project is tested with BrowserStack.
 **Loophalt** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
 crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#
-and Dockerfiles, plus Terraform and Kubernetes manifests**. 183 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
+and Dockerfiles, plus Terraform and Kubernetes manifests**. 184 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
 
@@ -417,7 +417,7 @@ Loophalt found 3 issue(s): 1 critical, 2 high, 0 medium
   (no shell). Never concatenate input into a command string.
 ```
 
-## Rules (183)
+## Rules (184)
 The catalogue is also available as JSON — the same fields
 `scan --explain` shows — so docs and tooling need not maintain the
 list by hand:
@@ -598,6 +598,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-kub018"></a>KUB018 | high | Kubernetes: `windowsOptions.runAsUserName: ContainerAdministrator` runs the container as the local administrator |
 | <a name="rule-kub019"></a>KUB019 | high | Kubernetes: `hostUsers: true` disables user-namespace isolation |
 | <a name="rule-kub020"></a>KUB020 | high | Kubernetes: volumeMount `mountPropagation: Bidirectional` |
+| <a name="rule-kub026"></a>KUB026 | high | Kubernetes: `supplementalGroups` includes 0 (root group) |
 | <a name="rule-xpath001"></a>XPATH001 | high | XPath injection — user input concatenated into an XPath expression (Python lxml, JS `document.evaluate`, PHP `DOMXPath::query`, Ruby Nokogiri `.xpath`/`.search`/`.at_xpath`/`.at`, C# `SelectSingleNode`/`XPathNavigator`, Rust sxd-xpath `evaluate_xpath`/`Factory::build`), Go `xmlquery.Query`/`QueryAll`/`xpath.Compile`) |
 | <a name="rule-ses001"></a>SES001 | medium | Session fixation — PHP `session_id()` called with user-controlled input; Python Django login that writes `request.session[...]` after `authenticate()` with no `cycle_key()`/`flush()`; Rails login assigning `session[:user_id]` without `reset_session` first; ASP.NET Core login writing `Session.SetString("user_id", ...)` without `Session.Clear()` first (CWE-384) |
 | <a name="rule-gql001"></a>GQL001 | high | GraphQL query built from user input — interpolated `gql` template, `graphql()` / `gql()` call, or `client.execute()` with a dynamic query (JS/Python); literal and parameterised (variables) queries stay silent |

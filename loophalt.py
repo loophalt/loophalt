@@ -31817,6 +31817,50 @@ def rule_KUB020(ctx):
     return out
 
 
+def rule_KUB026(ctx):
+    """Kubernetes supplementalGroups includes the root group (0)."""
+    out = []
+    for number, path, value in _yaml_block_values(ctx):
+        # A ConfigMap data:/stringData:/binaryData: payload naming the
+        # setting is text, not a pod spec.
+        if any(key in ("data", "stringData", "binaryData") for key in path):
+            continue
+        fire = False
+        if path and path[-1] == "supplementalGroups":
+            # Flow list (supplementalGroups: [0, 1000]), a block-list
+            # item (- 0), or a bare scalar; quoted "0" counts, like
+            # KUB016's quoted runAsGroup.
+            text = value.strip()
+            if text.startswith("[") and text.endswith("]"):
+                items = text[1:-1].split(",")
+            else:
+                items = [text]
+            fire = any(item.strip().strip("\"'") == "0" for item in items)
+        elif "supplementalGroups" in value:
+            # Flow form: securityContext: {supplementalGroups: [0]}
+            # Quoted strings are stripped first so the pair named only
+            # inside a string stays silent.
+            flow = re.sub(r"\"(?:\\.|[^\"\\])*\"|'[^']*'", "''", value)
+            match = re.search(r"\bsupplementalGroups\s*:\s*\[([^\]]*)\]",
+                              flow)
+            if match:
+                fire = any(item.strip() == "0"
+                           for item in match.group(1).split(","))
+        if fire:
+            out.append(ctx.hit(
+                "KUB026", "high",
+                "Kubernetes supplementalGroups includes 0 (root group)",
+                number,
+                "supplementalGroups containing 0 adds the root group "
+                "to the process supplementary groups, so it can write "
+                "group-writable host files, devices and volumes even "
+                "when the UID is unprivileged, weakening the "
+                "container boundary (the KUB016 exposure via the "
+                "supplemental list).",
+                "Drop 0 from supplementalGroups and list only the "
+                "non-zero group ids the workload actually needs."))
+    return out
+
 def rule_KUB005(ctx):
     """Container runs as root (runAsUser: 0 / runAsNonRoot: false).
 
@@ -32962,6 +33006,7 @@ RULES = [
     ("KUB018", ("yaml",), rule_KUB018),
     ("KUB019", ("yaml",), rule_KUB019),
     ("KUB020", ("yaml",), rule_KUB020),
+    ("KUB026", ("yaml",), rule_KUB026),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs", "go"), rule_XPATH001),
     ("SES001", ("php", "py", "rb", "rs", "js", "go", "cs"), rule_SES001),
     ("GQL001", ("js", "py"), rule_GQL001),
@@ -33033,7 +33078,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF025": "CWE-250", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
-    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
+    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "KUB026": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
     "TF006": "CWE-200",
     "KUB009": "CWE-522",
     "KUB011": "CWE-200", "KUB010": "CWE-250",

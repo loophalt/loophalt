@@ -78,3 +78,13 @@ securityContext: {runAsUser: 0, runAsNonRoot: false}
 
 # KUB014 flow form must keep firing.
 securityContext: {appArmorProfile: {type: Unconfined}}
+
+# KUB026 (issue #1242): supplementalGroups includes the root group,
+# flow list and block list forms.
+securityContext:
+  supplementalGroups: [0, 1000]
+securityContext:
+  supplementalGroups:
+    - 1000
+    - 0
+securityContext: {supplementalGroups: [0]}
