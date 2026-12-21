@@ -81,3 +81,14 @@ securityContext: {appArmorProfile: {type: Unconfined}}
 
 # KUB007 flow form must keep firing.
 securityContext: {seccompProfile: {type: Unconfined}}
+
+# KUB027 (issue #1249): Service externalIPs claims an external
+# address, block-list, flow-list and flow-map forms.
+spec:
+  type: ClusterIP
+  externalIPs:
+    - 203.0.113.10
+    - 203.0.113.11
+spec:
+  externalIPs: [203.0.113.12]
+spec: {externalIPs: [203.0.113.13]}

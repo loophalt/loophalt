@@ -31910,6 +31910,64 @@ def rule_KUB020(ctx):
     return out
 
 
+def rule_KUB027(ctx):
+    """Kubernetes Service externalIPs intercepts external traffic."""
+    out = []
+    last_item = None  # (path, line) of the last block-list item fired on
+    for number, path, value in _yaml_block_values(ctx):
+        # A ConfigMap data:/stringData:/binaryData: payload naming the
+        # setting is text, not a Service spec.
+        if any(key in ("data", "stringData", "binaryData") for key in path):
+            continue
+        fire = False
+        if path and path[-1] == "externalIPs" and (
+                len(path) == 1 or path[-2] == "spec"):
+            # Flow list (externalIPs: [203.0.113.10]), a block-list
+            # item (- 203.0.113.10), or a bare scalar. An empty list
+            # claims nothing and stays silent; consecutive block
+            # items are one list, so they fire once, on the first.
+            text = value.strip()
+            if text.startswith("[") and text.endswith("]"):
+                fire = bool(text[1:-1].strip().strip(",").strip())
+                last_item = None
+            elif text:
+                if last_item is not None and last_item[0] == path \
+                        and number - last_item[1] <= 2:
+                    fire = False
+                else:
+                    fire = True
+                last_item = (path, number)
+        elif "externalIPs" in value:
+            # Flow form: spec: {externalIPs: [203.0.113.10]}
+            # Quoted strings are stripped first so the pair named only
+            # inside a string stays silent.
+            flow = re.sub(r"\"(?:\\.|[^\"\\])*\"|'[^']*'", "''", value)
+            match = re.search(r"\bexternalIPs\s*:\s*\[([^\]]*)\]", flow)
+            if match:
+                fire = bool(match.group(1).strip().strip(",").strip())
+            last_item = None
+        else:
+            last_item = None
+        if fire:
+            out.append(ctx.hit(
+                "KUB027", "high",
+                "Kubernetes Service externalIPs intercepts traffic "
+                "to external addresses",
+                number,
+                "externalIPs makes the cluster accept and route "
+                "traffic destined for those external addresses to "
+                "this Service's pods, so whoever can write the "
+                "Service can claim arbitrary external IPs -- "
+                "including other services' or infrastructure "
+                "addresses -- and intercept or black-hole traffic "
+                "to them from inside the cluster (the CVE-2020-8554 "
+                "man-in-the-middle class).",
+                "Remove externalIPs and expose the workload through "
+                "a LoadBalancer Service or an Ingress, letting the "
+                "platform allocate the external address."))
+    return out
+
+
 def rule_KUB005(ctx):
     """Container runs as root (runAsUser: 0 / runAsNonRoot: false).
 
@@ -33055,6 +33113,7 @@ RULES = [
     ("KUB018", ("yaml",), rule_KUB018),
     ("KUB019", ("yaml",), rule_KUB019),
     ("KUB020", ("yaml",), rule_KUB020),
+    ("KUB027", ("yaml",), rule_KUB027),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs", "go"), rule_XPATH001),
     ("SES001", ("php", "py", "rb", "rs", "js", "go", "cs"), rule_SES001),
     ("GQL001", ("js", "py"), rule_GQL001),
@@ -33126,7 +33185,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF025": "CWE-250", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
-    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
+    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "KUB027": "CWE-918", "TF005": "CWE-200", "KUB005": "CWE-250",
     "TF006": "CWE-200",
     "KUB009": "CWE-522",
     "KUB011": "CWE-200", "KUB010": "CWE-250",

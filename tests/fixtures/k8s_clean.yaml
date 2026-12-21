@@ -134,3 +134,15 @@ note: "appArmorProfile: {type: Unconfined}"
 # KUB007: flow RuntimeDefault, and the pair quoted as a string, stay silent.
 securityContext: {seccompProfile: {type: RuntimeDefault}}
 note: "seccompProfile: {type: Unconfined}"
+
+# KUB027: no externalIPs, an empty list, the pair quoted as a
+# string, and a ConfigMap data payload stay silent.
+spec:
+  type: LoadBalancer
+  externalIPs: []
+note: "externalIPs: [203.0.113.10]"
+data:
+  svc.yaml: |
+    spec:
+      externalIPs:
+        - 203.0.113.10
