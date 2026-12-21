@@ -29985,6 +29985,131 @@ def rule_DOCK011(ctx):
     return out
 
 
+# DOCK012 (issue #1073): debug/development mode baked into the image
+# through ENV. Only ENV instructions are parsed, so a commented-out
+# line, a RUN echo/LABEL that names the pattern, and a value that only
+# happens to look like one inside another variable stay silent. Both
+# `ENV KEY=value` and the legacy `ENV KEY value` syntax are handled,
+# including quoted values and backslash continuations.
+_DOCK012_DEBUG_VALUES = {
+    "FLASK_DEBUG": {"1", "true"},
+    "DEBUG": {"1", "true"},
+    "NODE_ENV": {"development"},
+}
+
+
+def _dock012_tokens(text):
+    tokens, buf = [], []
+    quote = None
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if quote:
+            buf.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < n:
+                buf.append(text[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in "'\"":
+            quote = ch
+            buf.append(ch)
+        elif ch.isspace():
+            if buf:
+                tokens.append("".join(buf))
+                buf = []
+        else:
+            buf.append(ch)
+        i += 1
+    if buf:
+        tokens.append("".join(buf))
+    return tokens
+
+
+def _dock012_strip_comment(line):
+    quote, escaped = None, False
+    for idx, ch in enumerate(line):
+        if quote:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "#" and (idx == 0 or line[idx - 1].isspace()):
+            return line[:idx]
+    return line
+
+
+def _dock012_unquote(value):
+    v = value.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+        v = v[1:-1]
+    return v.strip().lower()
+
+
+def _dock012_env_pairs(line):
+    """(key, value) pairs from a Dockerfile ENV instruction line."""
+    m = re.match(r"(?i)^\s*ENV\s+(.+)$", line)
+    if not m:
+        return []
+    rest = _dock012_strip_comment(m.group(1)).strip()
+    if not rest:
+        return []
+    tokens = _dock012_tokens(rest)
+    if not tokens:
+        return []
+    if "=" in tokens[0]:
+        pairs = []
+        for tok in tokens:
+            if "=" not in tok:
+                continue
+            key, value = tok.split("=", 1)
+            pairs.append((key.strip(), _dock012_unquote(value)))
+        return pairs
+    key = tokens[0].strip()
+    return [(key, _dock012_unquote(rest[len(tokens[0]):]))]
+
+
+def rule_DOCK012(ctx):
+    """Dockerfile ENV bakes in debug/development mode (issue #1073)."""
+    why = ("Debug or development mode baked into an image ENV ships "
+           "verbose error pages and interactive debuggers to production, "
+           "where anyone who can reach the app can read code, config and "
+           "secrets from the debugger (CWE-489).")
+    fix = ("Do not bake debug flags into the image: set NODE_ENV=production, "
+           "DEBUG=false and FLASK_DEBUG=0, or pass them at runtime only "
+           "for local development.")
+    out = []
+    lines = ctx.lines
+    i = 0
+    while i < len(lines):
+        start = i
+        logical = lines[i]
+        while logical.rstrip().endswith("\\") and i + 1 < len(lines):
+            i += 1
+            nxt = lines[i].strip()
+            if not nxt or nxt.startswith("#"):
+                continue
+            logical = logical.rstrip()[:-1] + " " + nxt
+        i += 1
+        if not re.match(r"(?i)^\s*ENV\s+", logical):
+            continue
+        keys = [key for key, value in _dock012_env_pairs(logical)
+                if value in _DOCK012_DEBUG_VALUES.get(key.upper(), ())]
+        if keys:
+            out.append(ctx.hit(
+                "DOCK012", "medium",
+                "Dockerfile bakes debug/development mode into ENV",
+                start + 1, why, fix))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # IaC wave (giants study 2026-12-01): the Snyk IaC / Checkmarx KICS /
 # Sonar IaC lesson — misconfiguration scanning is pattern work a
@@ -33011,6 +33136,7 @@ RULES = [
     ("DOCK007", ("docker",), rule_DOCK007),
     ("DOCK008", ("docker",), rule_DOCK008),
     ("DOCK011", ("docker",), rule_DOCK011),
+    ("DOCK012", ("docker",), rule_DOCK012),
     ("XSS007", ("rb",), rule_XSS007),
     ("XSS008", ("cs",), rule_XSS008),
     ("LS001", ("js",), rule_LS001),
@@ -33111,7 +33237,7 @@ RULE_CWE = {
     # baked-in secrets (CWE-798), cleartext fetch (CWE-319).
     "ASSERT001": "CWE-617", "CLEAR001": "CWE-319",
     "DOCK001": "CWE-250", "DOCK002": "CWE-829", "DOCK003": "CWE-798",
-    "DOCK004": "CWE-829", "DOCK005": "CWE-250", "DOCK013": "CWE-200", "DOCK006": "CWE-295", "DOCK007": "CWE-732", "DOCK008": "CWE-295", "DOCK011": "CWE-319",
+    "DOCK004": "CWE-829", "DOCK005": "CWE-250", "DOCK013": "CWE-200", "DOCK006": "CWE-295", "DOCK007": "CWE-732", "DOCK008": "CWE-295", "DOCK011": "CWE-319", "DOCK012": "CWE-489",
     # wave 3: Rails XSS (CWE-79), web-storage tokens (CWE-922),
     # postMessage origin (CWE-707), pprof exposure (CWE-489 family —
     # debug code in production), zip-slip extraction (CWE-22).
