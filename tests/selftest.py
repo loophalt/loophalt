@@ -411,6 +411,7 @@ EXPECTED = {
     "php_csrf_vuln.php": {"CSRF002", "SQLI004", "HDR001"},
     "mktemp_vuln.cs": {"PATH003"},
     "Dockerfile_dock008_vuln": {"DOCK008"},
+    "js_proxy_vuln.js": {"PROXY001"},
     ".github/workflows/gha_vuln.yml": {"GHA001", "GHA002"},
 }
 
@@ -429,7 +430,8 @@ CLEAN = ["kestrel_clean.cs", "py_concat_clean.py", "php_concat_clean.php",
          "rs_clean.rs", "Dockerfile_clean", "Dockerfile_root_switch_clean", "vue_clean.vue",
          "svelte_clean.svelte", "py_django_csrf_clean.py", "go_gorilla_csrf_clean.go", "py_django_proxy_clean.py",
          "ruby_sinatra_csrf_clean.rb",
-         "deser_torch_clean.py", "Dockerfile_dock008_clean",  "Dockerfile_dock008_clean", ]
+         "deser_torch_clean.py", "Dockerfile_dock008_clean",  "Dockerfile_dock008_clean",
+         "js_proxy_clean.js", ]
 
 # Rule x language firing matrix (issue #99). The EXPECTED lists above
 # are subset assertions: they cannot notice when a rule stops firing for
@@ -508,7 +510,7 @@ PINNED_MATRIX = {
     ("PATH001", "cs"), ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
     ("PATH002", "py"), ("PATH002", "rs"), ("PATH003", "py"), ("PATH003", "js"), ("PATH003", "php"), ("PATH003", "rs"), ("PATH003", "cs"), ("PERM001", "rs"), ("PERM001", "cs"), ("PATH003", "go"),
-    ("PPROF001", "go"), ("PROXY002", "py"), ("PROTO001", "js"), ("RAND001", "js"), ("RAND002", "py"),
+    ("PPROF001", "go"), ("PROXY001", "js"), ("PROXY002", "py"), ("PROTO001", "js"), ("RAND001", "js"), ("RAND002", "py"),
     ("RAND003", "go"), ("RAND004", "php"), ("RAND005", "rb"), ("REDIR001", "go"),
     ("REDIR001", "js"), ("REDIR001", "php"), ("REDIR001", "py"), ("REDIR001", "rb"),
     ("REDIR002", "js"), ("REDOS001", "cs"), ("REDOS001", "go"), ("REDOS001", "js"), ("REDOS001", "php"),
@@ -978,6 +980,44 @@ class TestFixtures(unittest.TestCase):
             with self.subTest(case=name):
                 found = [f for f in self._scan_source(code, ".py")
                          if f["rule_id"] == "PROXY002"]
+                self.assertEqual(found, [], name)
+
+    def test_proxy001_express_trust_proxy(self):
+        """PROXY001 (issue #1082): only unsafe Express trust-proxy
+        values fire; hop counts, loopback, IP lists, comments and
+        string-only mentions stay silent."""
+        vuln = (
+            "const app = require('express')();\n"
+            "app.set('trust proxy', true);\n"
+            "app.set(\"trust proxy\", '*');\n"
+            "app.enable('trust proxy');\n")
+        found = [f for f in self._scan_source(vuln, ".js")
+                 if f["rule_id"] == "PROXY001"]
+        self.assertEqual([f["line"] for f in found], [2, 3, 4])
+        multiline = (
+            "const app = require('express')();\n"
+            "app.set(\n"
+            "  'trust proxy',\n"
+            "  true\n"
+            ");\n")
+        found = [f for f in self._scan_source(multiline, ".js")
+                 if f["rule_id"] == "PROXY001"]
+        self.assertEqual([f["line"] for f in found], [2])
+        clean = {
+            "hop count": "app.set('trust proxy', 1);\n",
+            "loopback": "app.set('trust proxy', 'loopback');\n",
+            "specific ip": "app.set('trust proxy', '127.0.0.1');\n",
+            "ip list": "app.set('trust proxy', ['127.0.0.1', '10.0.0.1']);\n",
+            "disabled": "app.set('trust proxy', false);\n",
+            "comment": "// app.set('trust proxy', true);\n",
+            "string": "const note = \"app.enable('trust proxy')\";\n",
+            "other object": "foo.app.set('trust proxy', true);\n",
+            "myapp": "myapp.set('trust proxy', true);\n",
+        }
+        for name, code in clean.items():
+            with self.subTest(case=name):
+                found = [f for f in self._scan_source(code, ".js")
+                         if f["rule_id"] == "PROXY001"]
                 self.assertEqual(found, [], name)
 
     def test_path003_cs_predictable_temp_path(self):
@@ -2693,8 +2733,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 183, "SARIF should list all 183 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 183,
+        self.assertEqual(len(rules), 184, "SARIF should list all 184 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 184,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -3034,7 +3074,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 183)
+        self.assertEqual(len(rules), 184)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -3495,7 +3535,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("183 rules total", proc.stdout)
+        self.assertIn("184 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -3836,8 +3876,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 183,
-                         "--rules should list 183 rule IDs")
+        self.assertEqual(len(ids), 184,
+                         "--rules should list 184 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
