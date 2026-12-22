@@ -361,7 +361,7 @@ EXPECTED = {
     "mktemp_vuln.js": {"PATH003", "PATH001"},
     "mktemp_vuln.php": {"PATH003", "PATH001"},
     "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", "TF007", "TF012", "TF011", "TF016", "TF020", "TF021", "TF022", "TF024", "TF025", "TF005", "TF006", "TF010", "TF009", "TF013", "TF014", "TF019", "TF017", "TF018", "TF015", "TF023", "TF008"},
-    "k8s_vuln.yaml": {"KUB016", "KUB006", "KUB007", "KUB001", "KUB002", "KUB003", "KUB004", "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "KUB018", "KUB019", "KUB020", "KUB005", "KUB009", "KUB011", "KUB010", "KUB012", "KUB015", "KUB013", "KUB014", "KUB017", "KUB008"},
+    "k8s_vuln.yaml": {"KUB016", "KUB006", "KUB007", "KUB001", "KUB002", "KUB003", "KUB004", "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "KUB018", "KUB019", "KUB020", "KUB005", "KUB009", "KUB011", "KUB010", "KUB012", "KUB015", "KUB013", "KUB014", "KUB017", "KUB008", "KUB028"},
     "go_vuln.go": {"SEC006", "SEC001", "SEC002", "SEC005", "SQLI003", "CMD003", "CRY003", "CRY004", "RAND003",
                    "TLS004", "TLS002", "REDOS001", "LOG001", "LOG002", "XSS005", "AUTH001",
                    "HDR001", "UPL001", "CRY005", "ERR001", "CORS001", "JWT002",
@@ -500,7 +500,7 @@ PINNED_MATRIX = {
      ("JWT001", "rb"), ("JWT001", "rs"), ("HDR001", "rb"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
-    ("KUB004", "yaml"), ("KUB007", "yaml"), ("KUB006", "yaml"), ("KUB016", "yaml"), ("KUB018", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"), ("KUB019", "yaml"), ("KUB020", "yaml"), ("KUB005", "yaml"), ("KUB009", "yaml"), ("KUB011", "yaml"), ("KUB010", "yaml"), ("KUB012", "yaml"), ("KUB015", "yaml"), ("KUB013", "yaml"), ("KUB014", "yaml"), ("GHA001", "yaml"), ("GHA002", "yaml"), ("KUB017", "yaml"), ("KUB008", "yaml"),
+    ("KUB004", "yaml"), ("KUB007", "yaml"), ("KUB006", "yaml"), ("KUB016", "yaml"), ("KUB018", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"), ("KUB019", "yaml"), ("KUB020", "yaml"), ("KUB005", "yaml"), ("KUB009", "yaml"), ("KUB011", "yaml"), ("KUB010", "yaml"), ("KUB012", "yaml"), ("KUB015", "yaml"), ("KUB013", "yaml"), ("KUB014", "yaml"), ("GHA001", "yaml"), ("GHA002", "yaml"), ("KUB017", "yaml"), ("KUB008", "yaml"), ("KUB028", "yaml"),
     ("LDAP001", "rb"), ("LDAP001", "cs"), ("LDAP001", "rs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LOG001", "cs"), ("LOG001", "rs"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
     ("LOG002", "py"), ("LOG002", "rb"), ("LOG002", "cs"), ("LOG002", "rs"), ("LS001", "js"), ("MASS001", "go"), ("MASS001", "php"), ("MASS001", "py"), ("MASS001", "rb"), ("MASS001", "rs"), ("MASS001", "js"), ("MSG001", "js"), ("MASS001", "cs"), ("WS002", "js"),
@@ -2727,8 +2727,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 183, "SARIF should list all 183 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 183,
+        self.assertEqual(len(rules), 184, "SARIF should list all 184 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 184,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -3068,7 +3068,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 183)
+        self.assertEqual(len(rules), 184)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -3529,7 +3529,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("183 rules total", proc.stdout)
+        self.assertIn("184 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -3870,8 +3870,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 183,
-                         "--rules should list 183 rule IDs")
+        self.assertEqual(len(ids), 184,
+                         "--rules should list 184 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -27543,6 +27543,53 @@ class TestIssue1140Gql002(unittest.TestCase):
                 self.assertEqual(len(hits), expected)
                 for hit in hits:
                     self.assertEqual(hit["severity"], "medium")
+
+
+class TestKubernetesLoadBalancerSourceRanges(unittest.TestCase):
+    """Issue #1255: KUB028 — a Service loadBalancerSourceRanges list
+    containing 0.0.0.0/0 or ::/0 explicitly allows the whole
+    internet to reach the LoadBalancer."""
+
+    def test_load_balancer_source_ranges(self):
+        cases = [
+            ('spec:\n  type: LoadBalancer\n'
+             '  loadBalancerSourceRanges:\n    - 0.0.0.0/0\n', 1),
+            # Two world-open block items are one list: one finding.
+            ('spec:\n  loadBalancerSourceRanges:\n'
+             '    - 0.0.0.0/0\n    - ::/0\n', 1),
+            ('spec:\n  loadBalancerSourceRanges: '
+             '[203.0.113.0/24, 0.0.0.0/0]\n', 1),
+            ('spec: {loadBalancerSourceRanges: ["::/0"]}\n', 1),
+            ('spec:\n  loadBalancerSourceRanges:\n'
+             '    - "0.0.0.0/0"\n', 1),
+            ('spec:\n  type: LoadBalancer\n  ports:\n'
+             '    - port: 80\n', 0),
+            ('spec:\n  loadBalancerSourceRanges:\n'
+             '    - 203.0.113.0/24\n    - 2001:db8::/32\n', 0),
+            ('spec:\n  loadBalancerSourceRanges: []\n', 0),
+            ('spec: {loadBalancerSourceRanges: '
+             '[203.0.113.0/24]}\n', 0),
+            ('# loadBalancerSourceRanges: [0.0.0.0/0]\n', 0),
+            ('note: "loadBalancerSourceRanges: [0.0.0.0/0]"\n', 0),
+            ("other: 'loadBalancerSourceRanges: [::/0]'\n", 0),
+            ('data:\n  svc.yaml: |\n    spec:\n'
+             '      loadBalancerSourceRanges:\n'
+             '        - 0.0.0.0/0\n', 0),
+            ('spec:\n  loadBalancerSourceRanges: '
+             '[203.0.113.0/24] # was [0.0.0.0/0]\n', 0),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source), \
+                    tempfile.TemporaryDirectory() as directory:
+                path = os.path.join(directory, "svc.yaml")
+                with open(path, "w", encoding="utf-8") as stream:
+                    stream.write(source)
+                _, findings = scan(path)
+                hits = [f for f in findings
+                        if f["rule_id"] == "KUB028"]
+                self.assertEqual(len(hits), expected)
+                for hit in hits:
+                    self.assertEqual(hit["severity"], "high")
 
 
 class TestKubernetesBooleanSettings(unittest.TestCase):

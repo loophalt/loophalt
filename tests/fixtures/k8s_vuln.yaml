@@ -86,3 +86,14 @@ securityContext: {seccompProfile: {type: Unconfined}}
 securityContext: {readOnlyRootFilesystem: false}
 securityContext:
   readOnlyRootFilesystem: False
+
+# KUB028 (issue #1255): Service loadBalancerSourceRanges open to
+# the whole internet, block-list, flow-list and flow-map forms.
+spec:
+  type: LoadBalancer
+  loadBalancerSourceRanges:
+    - 0.0.0.0/0
+    - ::/0
+spec:
+  loadBalancerSourceRanges: [203.0.113.0/24, 0.0.0.0/0]
+spec: {loadBalancerSourceRanges: ["::/0"]}
