@@ -86,3 +86,10 @@ securityContext: {seccompProfile: {type: Unconfined}}
 securityContext: {readOnlyRootFilesystem: false}
 securityContext:
   readOnlyRootFilesystem: False
+
+# KUB030 (issue #1268): maskedPaths emptied, block, flow and
+# nested-flow forms.
+securityContext:
+  maskedPaths: []
+securityContext: {maskedPaths: []}
+spec: {containers: [{name: app, securityContext: {maskedPaths: [ ]}}]}
