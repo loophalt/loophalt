@@ -411,6 +411,7 @@ EXPECTED = {
     "php_csrf_vuln.php": {"CSRF002", "SQLI004", "HDR001"},
     "mktemp_vuln.cs": {"PATH003"},
     "Dockerfile_dock008_vuln": {"DOCK008"},
+    "Dockerfile_dock012_vuln": {"DOCK012"},
     ".github/workflows/gha_vuln.yml": {"GHA001", "GHA002"},
 }
 
@@ -429,7 +430,8 @@ CLEAN = ["kestrel_clean.cs", "py_concat_clean.py", "php_concat_clean.php",
          "rs_clean.rs", "Dockerfile_clean", "Dockerfile_root_switch_clean", "vue_clean.vue",
          "svelte_clean.svelte", "py_django_csrf_clean.py", "go_gorilla_csrf_clean.go", "py_django_proxy_clean.py",
          "ruby_sinatra_csrf_clean.rb",
-         "deser_torch_clean.py", "Dockerfile_dock008_clean",  "Dockerfile_dock008_clean", ]
+         "deser_torch_clean.py", "Dockerfile_dock008_clean",  "Dockerfile_dock008_clean",
+         "Dockerfile_dock012_clean", ]
 
 # Rule x language firing matrix (issue #99). The EXPECTED lists above
 # are subset assertions: they cannot notice when a rule stops firing for
@@ -487,7 +489,7 @@ PINNED_MATRIX = {
     ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF001", "cs"), ("CSRF001", "rb"), ("CSRF002", "rb"), ("CSRF002", "py"), ("CSRF002", "go"), ("DBG001", "go"), ("DBG001", "js"),    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DBG001", "rs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"), ("DESER001", "cs"), ("CSRF002", "cs"), ("CSRF002", "php"), ("CSRF002", "js"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
     ("DISP001", "cs"), ("DISP001", "go"), ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DISP001", "rs"), ("DOCK001", "docker"), ("DOCK002", "docker"),
-    ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOCK013", "docker"), ("DOS001", "go"), ("DOS001", "py"), ("DOS001", "cs"), ("DOS001", "js"), ("PLG001", "go"), ("LIB002", "rs"), ("DESER005", "rs"), ("DOS001", "php"), ("DOCK006", "docker"), ("DOCK007", "docker"), ("DOS001", "rb"), ("DISP001", "js"), ("DOCK008", "docker"), ("DOCK011", "docker"), ("DOS001", "rs"),
+    ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOCK013", "docker"), ("DOS001", "go"), ("DOS001", "py"), ("DOS001", "cs"), ("DOS001", "js"), ("PLG001", "go"), ("LIB002", "rs"), ("DESER005", "rs"), ("DOS001", "php"), ("DOCK006", "docker"), ("DOCK007", "docker"), ("DOS001", "rb"), ("DISP001", "js"), ("DOCK008", "docker"), ("DOCK011", "docker"), ("DOCK012", "docker"), ("DOS001", "rs"),
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("ERR001", "cs"), ("ERR001", "rs"),
     ("EVAL001", "cs"), ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"), ("EVAL001", "rs"),
@@ -2727,8 +2729,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 183, "SARIF should list all 183 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 183,
+        self.assertEqual(len(rules), 184, "SARIF should list all 184 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 184,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -3068,7 +3070,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 183)
+        self.assertEqual(len(rules), 184)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -3529,7 +3531,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("183 rules total", proc.stdout)
+        self.assertIn("184 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -3870,8 +3872,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 183,
-                         "--rules should list 183 rule IDs")
+        self.assertEqual(len(ids), 184,
+                         "--rules should list 184 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -25967,6 +25969,69 @@ class TestDock011CleartextFetch(unittest.TestCase):
         self.assertEqual(
             {f["severity"] for f in findings
              if f["rule_id"] == "DOCK011"}, {"high"})
+
+
+class TestDock012DebugEnv(unittest.TestCase):
+    """Issue #1073: DOCK012 - Dockerfile ENV bakes debug/development
+    mode into the image. Safe values, ARG-only forms, comments and
+    patterns named only in strings stay silent."""
+
+    def _dock012_lines(self, src):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "Dockerfile")
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write(src)
+            _, findings = scan(path)
+        return sorted(f["line"] for f in findings
+                      if f["rule_id"] == "DOCK012")
+
+    def test_debug_env_forms_fire(self):
+        src = (
+            "FROM python:3.12.1-slim\n"                  # 1
+            "ENV FLASK_DEBUG=1\n"                        # 2
+            "ENV DEBUG=true\n"                           # 3
+            "ENV DEBUG=1\n"                              # 4
+            "ENV NODE_ENV=development\n"                 # 5
+            "ENV NODE_ENV=\"development\"\n"             # 6
+            "ENV FLASK_DEBUG true\n"                     # 7
+            "ENV APP_ENV=prod DEBUG=true\n"              # 8
+            "ENV FLASK_DEBUG=1 \\\n"                     # 9
+            "    DEBUG=true\n"                           # 10
+            "USER app\n"                                 # 11
+        )
+        self.assertEqual(self._dock012_lines(src),
+                         [2, 3, 4, 5, 6, 7, 8, 9])
+
+    def test_safe_comments_strings_and_args_stay_silent(self):
+        src = (
+            "FROM python:3.12.1-slim\n"
+            "USER app\n"
+            "ARG FLASK_DEBUG=1\n"
+            "ARG DEBUG=true\n"
+            "ARG NODE_ENV=development\n"
+            "ENV NODE_ENV=production\n"
+            "ENV DEBUG=false\n"
+            "ENV DEBUG=0\n"
+            "ENV FLASK_DEBUG=0\n"
+            "# ENV DEBUG=true\n"
+            "ENV APP_NOTE=\"ENV DEBUG=true\"\n"
+            "RUN echo \"ENV NODE_ENV=development\"\n"
+            "LABEL note=\"FLASK_DEBUG=1\"\n"
+        )
+        self.assertEqual(self._dock012_lines(src), [])
+
+    def test_fixture_lines(self):
+        """Every DOCK012 line in the vuln fixture fires, clean stays silent."""
+        _code, findings = scan(os.path.join(FIX, "Dockerfile_dock012_vuln"))
+        hit_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "DOCK012"}
+        self.assertEqual(hit_lines, {3, 4, 5})
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "DOCK012"}, {"medium"})
+        _code, clean = scan(os.path.join(FIX, "Dockerfile_dock012_clean"))
+        self.assertEqual(
+            [f for f in clean if f["rule_id"] == "DOCK012"], [])
 
 
 class TestTf007(unittest.TestCase):
