@@ -86,3 +86,16 @@ securityContext: {seccompProfile: {type: Unconfined}}
 securityContext: {readOnlyRootFilesystem: false}
 securityContext:
   readOnlyRootFilesystem: False
+
+# KUB029 (issue #1262): NetworkPolicy ipBlock cidr open to the whole
+# internet, block, flow and nested-flow forms.
+spec:
+  podSelector: {}
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+  egress:
+    - to:
+        - ipBlock: {cidr: "::/0"}
+spec: {ingress: [{from: [{ipBlock: {cidr: 0.0.0.0/0}}]}]}

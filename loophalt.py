@@ -32188,6 +32188,62 @@ def rule_KUB020(ctx):
     return out
 
 
+def rule_KUB029(ctx):
+    """Kubernetes NetworkPolicy ipBlock cidr open to the world."""
+    out = []
+    world = ("0.0.0.0/0", "::/0")
+    for number, path, value in _yaml_block_values(ctx):
+        # A ConfigMap data:/stringData:/binaryData: payload naming the
+        # setting is text, not a NetworkPolicy; commented-out lines
+        # never reach here.
+        if any(key in ("data", "stringData", "binaryData") for key in path):
+            continue
+        fire = False
+        if path and path[-1] == "cidr" and "ipBlock" in path:
+            # Block form: ipBlock: / cidr: 0.0.0.0/0. Only a
+            # world-open range fires; restricted CIDRs stay silent.
+            # An except: list only carves out sub-ranges, so the
+            # world-open cidr still fires.
+            scalar = re.sub(r"^(?:&[\w-]+|!!?\w+)\s+", "",
+                            value.strip())
+            fire = scalar.strip("\"'").rstrip(",") in world
+        elif "ipBlock" in value or (path and path[-1] == "ipBlock"):
+            # Flow form: ipBlock: {cidr: 0.0.0.0/0}, possibly nested
+            # (from: [{ipBlock: {cidr: ::/0}}]); when ipBlock is the
+            # block key the value is just the flow map. Quoted
+            # strings are stripped first so the pair named only
+            # inside a string stays silent; a quoted cidr value
+            # still counts when the ipBlock/cidr structure survives
+            # stripping.
+            prefix = (r"^\{" if path and path[-1] == "ipBlock"
+                      else r"\bipBlock\s*:\s*\{")
+            flow = re.sub(r"\"(?:\\.|[^\"\\])*\"|'[^']*'", "''", value)
+            fire = bool(re.search(
+                prefix + r"[^}]*\bcidr\s*:\s*"
+                r"(?:0\.0\.0\.0/0|::/0)(?![\w/])", flow))
+            if not fire and re.search(
+                    prefix + r"[^}]*\bcidr\s*:\s*''", flow):
+                fire = bool(re.search(
+                    r"\bcidr\s*:\s*[\"'](?:0\.0\.0\.0/0|::/0)[\"']",
+                    value))
+        if fire:
+            out.append(ctx.hit(
+                "KUB029", "high",
+                "Kubernetes NetworkPolicy ipBlock cidr open to 0.0.0.0/0",
+                number,
+                "A NetworkPolicy ipBlock peer with cidr 0.0.0.0/0 (or "
+                "::/0) allows traffic from or to every address on "
+                "the internet, so the policy that exists to restrict "
+                "which peers may reach the selected pods instead "
+                "admits the whole world; an except list only carves "
+                "out sub-ranges and does not close it.",
+                "Restrict the ipBlock cidr to the specific networks "
+                "that need access (for example the VPC or office "
+                "egress range), or select peers by namespace/pod "
+                "labels instead of an open ipBlock."))
+    return out
+
+
 def rule_KUB005(ctx):
     """Container runs as root (runAsUser: 0 / runAsNonRoot: false).
 
@@ -33406,6 +33462,7 @@ RULES = [
     ("KUB018", ("yaml",), rule_KUB018),
     ("KUB019", ("yaml",), rule_KUB019),
     ("KUB020", ("yaml",), rule_KUB020),
+    ("KUB029", ("yaml",), rule_KUB029),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs", "go"), rule_XPATH001),
     ("SES001", ("php", "py", "rb", "rs", "js", "go", "cs"), rule_SES001),
     ("GQL001", ("js", "py"), rule_GQL001),
@@ -33477,7 +33534,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF025": "CWE-250", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
-    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
+    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "KUB029": "CWE-284", "TF005": "CWE-200", "KUB005": "CWE-250",
     "TF006": "CWE-200",
     "KUB009": "CWE-522",
     "KUB011": "CWE-200", "KUB010": "CWE-250",
