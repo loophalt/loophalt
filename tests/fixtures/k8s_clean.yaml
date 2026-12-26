@@ -141,3 +141,16 @@ securityContext: {readOnlyRootFilesystem: true}
 securityContext:
   readOnlyRootFilesystem: "false"
 note: "securityContext: {readOnlyRootFilesystem: false}"
+
+# KUB031: a non-empty readonlyPaths list (block and flow), the pair
+# quoted as a string, and a ConfigMap data payload stay silent.
+securityContext:
+  readonlyPaths:
+    - /proc/sys
+    - /proc/sysrq-trigger
+securityContext: {readonlyPaths: [/proc/sys, /sys/firmware]}
+note: "securityContext: {readonlyPaths: []}"
+data:
+  pod.yaml: |
+    securityContext:
+      readonlyPaths: []

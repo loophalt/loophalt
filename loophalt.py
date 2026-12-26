@@ -32188,6 +32188,52 @@ def rule_KUB020(ctx):
     return out
 
 
+
+def rule_KUB031(ctx):
+    """Kubernetes readonlyPaths: [] makes default read-only paths writable."""
+    out = []
+    for number, path, value in _yaml_block_values(ctx):
+        # A ConfigMap data:/stringData:/binaryData: payload naming the
+        # setting is text, not a securityContext; commented-out lines
+        # never reach here.
+        if any(key in ("data", "stringData", "binaryData") for key in path):
+            continue
+        fire = False
+        if path and path[-1] == "readonlyPaths":
+            # Block form: readonlyPaths: [] -- only the empty list
+            # fires; a non-empty list (block items or flow) keeps the
+            # read-only mounts, and omitting the field keeps the
+            # kubelet defaults.
+            scalar = re.sub(r"^(?:&[\w-]+|!!?\w+)\s+", "",
+                            value.strip())
+            fire = bool(re.fullmatch(r"\[\s*\],?", scalar))
+        elif "readonlyPaths" in value:
+            # Flow form: securityContext: {readonlyPaths: []}, possibly
+            # nested. Quoted strings are stripped first so the pair
+            # named only inside a string stays silent.
+            flow = re.sub(r"\"(?:\\.|[^\"\\])*\"|'[^']*'", "''", value)
+            fire = bool(re.search(r"\breadonlyPaths\s*:\s*\[\s*\]", flow))
+        if fire:
+            out.append(ctx.hit(
+                "KUB031", "high",
+                "Kubernetes readonlyPaths: [] makes default read-only "
+                "/proc paths writable",
+                number,
+                "readonlyPaths: [] explicitly overrides the kubelet's "
+                "default read-only paths with an empty list, so paths "
+                "such as /proc/sys, /proc/sysrq-trigger and "
+                "/sys/firmware become writable inside the container "
+                "-- a compromised container can then write kernel "
+                "tunables under /proc/sys, the same host kernel "
+                "surface that procMount: Unmasked (KUB012) opens, "
+                "reached through a different field.",
+                "Omit readonlyPaths so the kubelet defaults apply, or "
+                "list at least the default read-only paths "
+                "(/proc/sys, /proc/sysrq-trigger, /sys/firmware) so "
+                "they stay read-only."))
+    return out
+
+
 def rule_KUB005(ctx):
     """Container runs as root (runAsUser: 0 / runAsNonRoot: false).
 
@@ -33406,6 +33452,7 @@ RULES = [
     ("KUB018", ("yaml",), rule_KUB018),
     ("KUB019", ("yaml",), rule_KUB019),
     ("KUB020", ("yaml",), rule_KUB020),
+    ("KUB031", ("yaml",), rule_KUB031),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs", "go"), rule_XPATH001),
     ("SES001", ("php", "py", "rb", "rs", "js", "go", "cs"), rule_SES001),
     ("GQL001", ("js", "py"), rule_GQL001),
@@ -33477,7 +33524,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF025": "CWE-250", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
-    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
+    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "KUB031": "CWE-693", "TF005": "CWE-200", "KUB005": "CWE-250",
     "TF006": "CWE-200",
     "KUB009": "CWE-522",
     "KUB011": "CWE-200", "KUB010": "CWE-250",
