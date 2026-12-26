@@ -33100,6 +33100,66 @@ def rule_EXTRACT001(ctx):
     return out
 
 
+# PROXY001 (issue #1082): Express `app.set('trust proxy', true)` (or
+# the wildcard/all-addresses equivalents) and `app.enable('trust
+# proxy')` make Express trust X-Forwarded-For from any client, so a
+# direct caller can spoof its source IP and bypass IP-based limits or
+# allow-lists. Calls are parsed from comment-blanked JS lines with
+# _call_args_ml, so comments and string-only mentions are inert; the
+# value must be the second top-level argument and specifically unsafe
+# (true, '*', 0.0.0.0/0, ::/0). A hop count (1), loopback, named
+# ranges and explicit IP lists stay silent.
+_PROXY001_UNSAFE = {"true", "'*'", '"*"', "'0.0.0.0/0'",
+                    '"0.0.0.0/0"', "'::/0'", '"::/0"'}
+
+
+def _proxy001_proxy_setting(arg):
+    """True when arg is the quoted 'trust proxy' setting name."""
+    a = arg.strip()
+    if len(a) >= 2 and a[0] == a[-1] and a[0] in "'\"":
+        return a[1:-1] == "trust proxy"
+    return False
+
+
+def rule_PROXY001(ctx):
+    """Express app.set('trust proxy', true) / app.enable('trust proxy')."""
+    code = _js_code_lines(ctx.lines)
+    why = ("Setting Express 'trust proxy' to true trusts the "
+           "client-supplied X-Forwarded-For header from any address, "
+           "letting a direct caller spoof its source IP and bypass "
+           "rate limits, IP allow-lists and audit logs.")
+    fix = ("Set 'trust proxy' to the exact hop count, a specific proxy "
+           "IP/subnet, 'loopback' or a list of trusted proxy addresses "
+           "instead of true or a wildcard.")
+    out = []
+    for i, line in enumerate(code, 1):
+        if "app" not in line:
+            continue
+        for args in _call_args_ml(
+                code, i, r"(?<![\w$.])app\s*\.\s*set\b", "js"):
+            parts = _split_top_level_args(args)
+            if len(parts) < 2:
+                continue
+            if not _proxy001_proxy_setting(parts[0]):
+                continue
+            if parts[1].strip() not in _PROXY001_UNSAFE:
+                continue
+            out.append(ctx.hit(
+                "PROXY001", "high",
+                "Express 'trust proxy' trusts X-Forwarded-For from any "
+                "client", i, why, fix))
+        for args in _call_args_ml(
+                code, i, r"(?<![\w$.])app\s*\.\s*enable\b", "js"):
+            parts = _split_top_level_args(args)
+            if not parts or not _proxy001_proxy_setting(parts[0]):
+                continue
+            out.append(ctx.hit(
+                "PROXY001", "high",
+                "Express 'trust proxy' trusts X-Forwarded-For from any "
+                "client", i, why, fix))
+    return out
+
+
 # PROXY002 (issue #1141): Django settings that trust forwarded headers.
 # The assignment must start a statement (so a read, an attribute write
 # like settings.USE_X_FORWARDED_HOST = True, an == comparison, or an
@@ -33418,6 +33478,7 @@ RULES = [
     ("KUB017", ("yaml",), rule_KUB017),
     ("GQL002", ("py",), rule_GQL002),
     ("KUB008", ("yaml",), rule_KUB008),
+    ("PROXY001", ("js",), rule_PROXY001),
     ("PROXY002", ("py",), rule_PROXY002),
 
 ]
@@ -33559,8 +33620,8 @@ RULE_CWE = {
     "CMP001": "CWE-208",
     # Session fixation (CWE-384).
     "SES001": "CWE-384",
-    # Forwarded-header trust / host-header poisoning (CWE-345,
-    # matching the Express trust-proxy rule in flight as PROXY001).
+    # Forwarded-header trust / host-header poisoning (CWE-345).
+    "PROXY001": "CWE-345",
     "PROXY002": "CWE-345",
     # WebSocket origin check disabled (CWE-346: origin validation).
     "WS001": "CWE-346",
