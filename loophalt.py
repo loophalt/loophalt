@@ -33221,6 +33221,124 @@ def rule_GQL002(ctx):
     return out
 
 
+_CS_GQL_DEV = re.compile(
+    r"\.IsDevelopment\s*\(\s*\)"
+    r"|\.IsEnvironment\s*\(\s*\"Development\"\s*\)"
+    r"|\bEnvironmentName\s*==\s*\"Development\""
+    r"|\bIsDevelopment\s*\(\s*\)")
+_CS_GQL_TOKEN = re.compile(
+    r"\bif\s*\(|\belse\b|[{};]"
+    r"|\.AllowIntrospection\s*\("
+    r"|AllowIntrospection\s*=\s*(?:true|false)")
+
+
+def _cs_gql_condition_gate(cond):
+    """True/False if an if-condition gates on the Development
+    environment, else None (not an environment check)."""
+    m = _CS_GQL_DEV.search(cond)
+    if not m:
+        return None
+    before = cond[:m.start()].rstrip()
+    after = cond[m.end():].lstrip()
+    negated = bool(re.search(r"!\s*[\w.]*$", before)) \
+        or after.startswith("== false") or after.startswith("!= true")
+    return not negated
+
+
+def rule_GQL003(ctx):
+    """C# HotChocolate GraphQL introspection enabled unconditionally.
+
+    .AllowIntrospection() and `AllowIntrospection = true` wire the
+    full GraphQL schema via introspection to anyone who queries the
+    endpoint. A call inside an `if (...IsDevelopment())` block (braced,
+    brace-less, or the else branch of a negated check), or after an
+    early return for non-Development environments, stays silent;
+    `AllowIntrospection = false` stays silent. Calls named only in a
+    comment or a string stay silent (ctx.lines already blanks comments).
+    """
+    if ctx.lang != "cs":
+        return []
+    out = []
+    stack = []
+    pending = None
+    pending_is_if = False
+    last_if_gate = None
+    early_gate_depth = None
+    for i, raw in enumerate(ctx.lines, 1):
+        code = _code_line(raw, "cs")
+        pos = 0
+        while True:
+            m = _CS_GQL_TOKEN.search(code, pos)
+            if not m:
+                break
+            tok = m.group(0)
+            pos = m.end()
+            if _in_string(code, m.start(), "cs"):
+                continue
+            if tok.startswith("if"):
+                depth = 1
+                j = m.end()
+                while j < len(code) and depth:
+                    if code[j] == "(":
+                        depth += 1
+                    elif code[j] == ")":
+                        depth -= 1
+                    j += 1
+                gate = _cs_gql_condition_gate(code[m.end():j - 1])
+                if pending is not None and not pending_is_if:
+                    gate = pending if gate is None \
+                        else bool(pending and gate)
+                pending = gate
+                pending_is_if = True
+                pos = j
+            elif tok == "else":
+                pending = (not last_if_gate) if last_if_gate is not None \
+                    else False
+                pending_is_if = False
+            elif tok == "{":
+                stack.append((bool(pending),
+                              pending if pending_is_if else None))
+                pending = None
+                pending_is_if = False
+            elif tok == "}":
+                if stack:
+                    _gated, if_gate = stack.pop()
+                    if if_gate is not None:
+                        last_if_gate = if_gate
+                if early_gate_depth is not None \
+                        and len(stack) < early_gate_depth:
+                    early_gate_depth = None
+                pending = None
+                pending_is_if = False
+            elif tok == ";":
+                if pending is False and pending_is_if and re.search(
+                        r"\b(?:return|throw)\b", code[:m.start()]):
+                    early_gate_depth = len(stack)
+                pending = None
+                pending_is_if = False
+            else:
+                enabling = tok.startswith(".AllowIntrospection(") \
+                    or re.search(r"=\s*true\s*$", tok)
+                if not enabling:
+                    continue
+                gated = bool(pending) or any(g for g, _ in stack) \
+                    or (early_gate_depth is not None
+                        and len(stack) >= early_gate_depth)
+                if not gated:
+                    out.append(ctx.hit(
+                        "GQL003", "medium",
+                        "GraphQL introspection enabled unconditionally (C#)", i,
+                        "HotChocolate's .AllowIntrospection() / "
+                        "AllowIntrospection = true ships the full GraphQL "
+                        "schema via introspection to anyone who queries the "
+                        "endpoint, letting attackers plan abuse (CWE-200).",
+                        "Enable introspection only in development: gate it "
+                        "behind env.IsDevelopment() (or set "
+                        "AllowIntrospection = false) so it never ships in "
+                        "production builds."))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Rule registry
 
@@ -33417,6 +33535,7 @@ RULES = [
     ("GHA002", ("yaml",), rule_GHA002),
     ("KUB017", ("yaml",), rule_KUB017),
     ("GQL002", ("py",), rule_GQL002),
+    ("GQL003", ("cs",), rule_GQL003),
     ("KUB008", ("yaml",), rule_KUB008),
     ("PROXY002", ("py",), rule_PROXY002),
 
@@ -33567,6 +33686,9 @@ RULE_CWE = {
     # GraphQL GraphiQL IDE enabled in Python (CWE-200,
     # same family as the JS introspection rule #1081).
     "GQL002": "CWE-200",
+    # GraphQL introspection enabled unconditionally in C# (CWE-200,
+    # same family as GQL002).
+    "GQL003": "CWE-200",
 }
 
 
