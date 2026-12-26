@@ -405,7 +405,7 @@ EXPECTED = {
                    "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "CRY005", "TLS002", "CLEAR001", "XPATH001", "MASS001", "LIB002", "DBG001", "CRY003", "LOG001", "CRY008", "CRY009", "CRY010", "CRY011", "PATH003", "LOG002", "ERR001", "REDIR001", "XSS005", "DISP001", "TMO001", "SES001", "UPL001", "CRLF001", "EVAL001", "ASSERT001", "REDOS002", "DOS001", "CMP001"},
     "rs_hdr002_vuln.rs": {"HDR002", "SEC002"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005", "DOCK013",
-                        "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "DOCK006", "DOCK007", "DOCK011"},
+                        "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "DOCK006", "DOCK007", "DOCK011", "DOCK010"},
     "vue_vuln.vue": {"EVAL001"},
     "svelte_vuln.svelte": {"EVAL001"},
     "php_csrf_vuln.php": {"CSRF002", "SQLI004", "HDR001"},
@@ -487,7 +487,7 @@ PINNED_MATRIX = {
     ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF001", "cs"), ("CSRF001", "rb"), ("CSRF002", "rb"), ("CSRF002", "py"), ("CSRF002", "go"), ("DBG001", "go"), ("DBG001", "js"),    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DBG001", "rs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"), ("DESER001", "cs"), ("CSRF002", "cs"), ("CSRF002", "php"), ("CSRF002", "js"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
     ("DISP001", "cs"), ("DISP001", "go"), ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DISP001", "rs"), ("DOCK001", "docker"), ("DOCK002", "docker"),
-    ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOCK013", "docker"), ("DOS001", "go"), ("DOS001", "py"), ("DOS001", "cs"), ("DOS001", "js"), ("PLG001", "go"), ("LIB002", "rs"), ("DESER005", "rs"), ("DOS001", "php"), ("DOCK006", "docker"), ("DOCK007", "docker"), ("DOS001", "rb"), ("DISP001", "js"), ("DOCK008", "docker"), ("DOCK011", "docker"), ("DOS001", "rs"),
+    ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOCK013", "docker"), ("DOS001", "go"), ("DOS001", "py"), ("DOS001", "cs"), ("DOS001", "js"), ("PLG001", "go"), ("LIB002", "rs"), ("DESER005", "rs"), ("DOS001", "php"), ("DOCK006", "docker"), ("DOCK007", "docker"), ("DOS001", "rb"), ("DISP001", "js"), ("DOCK008", "docker"), ("DOCK011", "docker"), ("DOCK010", "docker"), ("DOS001", "rs"),
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("ERR001", "cs"), ("ERR001", "rs"),
     ("EVAL001", "cs"), ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"), ("EVAL001", "rs"),
@@ -2727,8 +2727,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 183, "SARIF should list all 183 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 183,
+        self.assertEqual(len(rules), 184, "SARIF should list all 184 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 184,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -3068,7 +3068,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 183)
+        self.assertEqual(len(rules), 184)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -3529,7 +3529,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("183 rules total", proc.stdout)
+        self.assertIn("184 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -3870,8 +3870,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 183,
-                         "--rules should list 183 rule IDs")
+        self.assertEqual(len(ids), 184,
+                         "--rules should list 184 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -26467,6 +26467,48 @@ class TestDock013(unittest.TestCase):
             _, findings = scan(path)
             self.assertEqual(
                 [f for f in findings if f["rule_id"] == "DOCK013"], [])
+
+
+class TestDock010(unittest.TestCase):
+    """Issue #1071: DOCK010 — EXPOSE of a sensitive admin port
+    (2375 Docker daemon, 22 SSH, 3389 RDP) fires, naming the port,
+    including /tcp suffixes, multi-port lines, ranges and
+    continuations; ordinary app ports, commented-out instructions,
+    the pattern named only in a string and variable ports stay
+    silent."""
+
+    def test_sensitive_expose(self):
+        cases = [
+            ("FROM python:3.12-slim\nEXPOSE 2375\nUSER app\n", [2375]),
+            ("EXPOSE 22\n", [22]),
+            ("EXPOSE 3389/tcp\n", [3389]),
+            ("EXPOSE 8080 2375 22/udp\n", [2375, 22]),
+            ("expose 2375\n", [2375]),
+            ("EXPOSE 2370-2380/tcp\n", [2375]),
+            ("EXPOSE 8080 \\\n    3389\n", [3389]),
+            ("EXPOSE 80 443 8000 8080\n", []),
+            ("EXPOSE $PORT ${APP_PORT}\n", []),
+            ("# EXPOSE 2375\n", []),
+            ("EXPOSE 8080 # not 2375 or 22\n", []),
+            ('LABEL note="EXPOSE 2375"\n', []),
+            ('RUN echo "EXPOSE 22"\n', []),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source), \
+                    tempfile.TemporaryDirectory() as directory:
+                path = os.path.join(directory, "Dockerfile")
+                with open(path, "w", encoding="utf-8") as stream:
+                    stream.write(source)
+                _, findings = scan(path)
+                hits = [f for f in findings if f["rule_id"] == "DOCK010"]
+                self.assertEqual(len(hits), len(expected))
+                for port in expected:
+                    self.assertTrue(
+                        any(str(port) in f["title"] for f in hits),
+                        "port %d not named in %r" % (port, hits))
+                self.assertEqual(
+                    {f["severity"] for f in hits},
+                    {"medium"} if expected else set())
 
 
 class TestDock006(unittest.TestCase):
