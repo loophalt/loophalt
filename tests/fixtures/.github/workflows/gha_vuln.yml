@@ -3,6 +3,7 @@
 # path because that is what makes a YAML file a workflow.
 name: ci
 on: pull_request_target
+permissions: write-all # GHA003
 jobs:
   build:
     runs-on: ubuntu-latest

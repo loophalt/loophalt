@@ -23,7 +23,7 @@ itself (`loophalt scan --rules`); regenerate after any rule change.
 Exit codes: `0` clean at the `--fail-on` threshold, `1` findings at or
 above it, `2` usage/environment errors (missing path, bad git ref).
 
-## Rules (183)
+## Rules (184)
 
 | Rule | CWE | Languages |
 | --- | --- | --- |
@@ -206,6 +206,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | WS001 | CWE-346 | go,rb |
 | GHA001 | CWE-829 | yaml |
 | GHA002 | CWE-78 | yaml |
+| GHA003 | CWE-732 | yaml |
 | KUB017 | CWE-693 | yaml |
 | GQL002 | CWE-200 | py |
 | KUB008 | CWE-200 | yaml |
