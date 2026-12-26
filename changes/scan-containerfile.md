@@ -1,0 +1,1 @@
+- **`Containerfile` files are now scanned** — Podman/Buildah's name for the same build file (`Containerfile`, `Containerfile.prod`, `prod.containerfile`) was not recognised by `detect_lang`, so it was skipped entirely while the Dockerfile spellings were scanned; it now maps to the Docker rules, with a selftest case covering a no-`USER` file (DOCK001) and a clean one.

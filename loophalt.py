@@ -378,6 +378,8 @@ LANG_BY_EXT = {
     ".yaml": "yaml", ".yml": "yaml",    # Kubernetes manifests live here
     ".dockerfile": "docker",             # prod.dockerfile, the suffix
     # form of the Dockerfile.<env> naming detect_lang already handles
+    ".containerfile": "docker",          # prod.containerfile, the same
+    # suffix form for Podman/Buildah's Containerfile naming
 }
 
 # Extensionless (or oddly suffixed) files whose name alone settles the
@@ -451,8 +453,8 @@ def detect_lang(path, allow_shebang=True):
     to sit at --stdin-filename on disk (PR #417 review fix).
     """
     base = os.path.basename(path)
-    if base.lower().startswith("dockerfile"):
-        return "docker"  # Dockerfile, Dockerfile.prod, Dockerfile.dev…
+    if base.lower().startswith(("dockerfile", "containerfile")):
+        return "docker"  # Dockerfile[.prod], Containerfile[.prod]…
     _, ext = os.path.splitext(base)
     if ext:
         return (LANG_BY_EXT.get(ext.lower()) or
@@ -31629,12 +31631,47 @@ def rule_KUB018(ctx):
 
 
 def rule_KUB012(ctx):
-    """Kubernetes procMount is Unmasked."""
+    """Kubernetes procMount is Unmasked.
+
+    Block form (``securityContext:`` / ``procMount: Unmasked``, an
+    anchor/tag prefix on the scalar does not hide it) and flow form
+    (``securityContext: {procMount: Unmasked}``, also nested inside a
+    flow ``containers:`` list) alike, mirroring KUB014/KUB007. The
+    flow ``procMount`` must be a flow-mapping key (after ``{`` or
+    ``,``), and quoted strings naming the pair are blanked first, so
+    a string value merely quoting the setting cannot fire; a quoted
+    value (``procMount: 'Unmasked'``) still counts. A ConfigMap
+    data:/stringData:/binaryData: payload is text, not a pod spec.
+    """
     out = []
+    pair = (r"[\"']?procMount[\"']?\s*:\s*"
+            r"(?:(?:&[\w-]+|!!?\w+)\s+)?[\"']?Unmasked[\"']?\s*(?=[,}])")
+    flow_pair = r"(?:^|[,{]\s*)" + pair
     for number, path, value in _yaml_block_values(ctx):
-        if path[-2:] != ("securityContext", "procMount"):
+        if any(key in ("data", "stringData", "binaryData")
+               for key in path):
             continue
-        unsafe = value.strip("\"'") == "Unmasked"
+        scalar = re.sub(r"^(?:(?:&[\w-]+|!!?\w+)\s+)+", "",
+                        value.strip())
+        unsafe = (path[-2:] == ("securityContext", "procMount")
+                  and scalar.strip("\"'") == "Unmasked")
+        if not unsafe and "{" in scalar:
+            flow = re.sub(
+                r"\"(?:\\.|[^\"\\])*\"|'[^']*'",
+                lambda m: m.group(0)
+                if not any(c in m.group(0)[1:-1] for c in ": ")
+                else "''", scalar)
+            if path and path[-1] == "securityContext":
+                unsafe = re.search(flow_pair, flow) is not None
+            else:
+                # Nested flow: containers: [{securityContext:
+                # {procMount: Unmasked}}] — the pair must sit inside
+                # the securityContext mapping, not merely somewhere
+                # else on the line.
+                unsafe = re.search(
+                    r"[\"']?securityContext[\"']?\s*:\s*"
+                    r"(?:(?:&[\w-]+|!!?\w+)\s+)?\{[^{}]*?"
+                    r"(?:[,{]\s*)?(?<![\w-])" + pair, flow) is not None
         if unsafe:
             out.append(ctx.hit(
                 "KUB012", "high", "Kubernetes procMount is Unmasked", number,
@@ -32201,10 +32238,41 @@ def rule_KUB005(ctx):
 
 
 def rule_KUB011(ctx):
-    """Container binds a hostPort on the node network."""
+    """Container binds a hostPort on the node network.
+
+    Block form (``hostPort: 8080``, an anchor/tag prefix does not
+    hide the port) and flow form (``ports: [{hostPort: 8080}]``)
+    alike. The port must be an unquoted positive integer — a quoted
+    ``"8080"`` is a YAML string the API would reject, and
+    ``hostPort: 0`` binds nothing — and the flow key must be a
+    flow-mapping key (after ``{`` or ``,``) with quoted strings
+    naming the pair blanked first, so a string merely quoting the
+    setting cannot fire. A ConfigMap data:/stringData:/binaryData:
+    payload is text, not a pod spec.
+    """
     out = []
+    pair = (r"[\"']?hostPort[\"']?\s*:\s*"
+            r"(?:(?:&[\w-]+|!!?\w+)\s+)?[1-9][0-9]*\s*(?=[,}])")
+    flow_pair = r"(?:^|[,{]\s*)" + pair
     for number, path, value in _yaml_block_values(ctx):
-        if path[-1] != "hostPort":
+        if any(key in ("data", "stringData", "binaryData")
+               for key in path):
+            continue
+        scalar = re.sub(r"^(?:(?:&[\w-]+|!!?\w+)\s+)+", "",
+                        value.strip())
+        unsafe = (path[-1:] == ("hostPort",)
+                  and re.fullmatch(r"[1-9][0-9]*", scalar.rstrip(","))
+                  is not None)
+        if not unsafe and "{" in scalar:
+            flow = re.sub(
+                r"\"(?:\\.|[^\"\\])*\"|'[^']*'",
+                lambda m: m.group(0)
+                if not any(c in m.group(0)[1:-1] for c in ": ")
+                else "''", scalar)
+            unsafe = re.search(flow_pair, flow) is not None or \
+                re.search(r"(?:[,{]\s*)?(?<![\w-])" + pair,
+                          flow) is not None
+        if not unsafe:
             continue
         out.append(ctx.hit(
             "KUB011", "medium", "Kubernetes container exposes a hostPort", number,

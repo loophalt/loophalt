@@ -8304,6 +8304,35 @@ class TestFixtures(unittest.TestCase):
             self.assertEqual(data["summary"]["files_scanned"], 1,
                              "the *.dockerfile should count as scanned")
 
+    def test_containerfile_files_are_scanned_as_docker(self):
+        """A Containerfile was never scanned.
+
+        Podman/Buildah name the same build file `Containerfile`
+        (`Containerfile.prod`, `prod.containerfile`), but detect_lang
+        only knew the Dockerfile spellings, so the whole file was
+        skipped and DOCK001 never fired. A clean Containerfile must
+        still count as scanned with no findings.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            no_user = os.path.join(tmp, "Containerfile")
+            with open(no_user, "w") as fh:
+                fh.write("FROM python:3.12\n")
+            clean = os.path.join(tmp, "prod.containerfile")
+            with open(clean, "w") as fh:
+                fh.write("FROM python:3.12\nUSER app\n")
+
+            _code, data = scan_json(no_user)
+            self.assertEqual([f["rule_id"] for f in data["findings"]],
+                             ["DOCK001"],
+                             "Containerfile with no USER was not scanned")
+            self.assertEqual(data["summary"]["files_scanned"], 1)
+
+            _code, data = scan_json(clean)
+            self.assertEqual(data["findings"], [],
+                             "a clean *.containerfile should report nothing")
+            self.assertEqual(data["summary"]["files_scanned"], 1,
+                             "the *.containerfile should count as scanned")
+
     def test_leaves_non_source_files_alone(self):
         """Issue #226: sniffing a shebang must not drag in files that
         are not source — a README, a Makefile and a shell script stay
@@ -27131,6 +27160,20 @@ class TestKubernetesHostPort(unittest.TestCase):
             ('note: "hostPort: 8080"\n', 0),
             ('note: |\n  hostPort: 8080\n', 0),
             ('metadata:\n  annotations:\n    example: "a # comment"\nspec:\n  containers:\n    - ports:\n        - containerPort: 8080\n          hostPort: 8080\n', 1),
+            # Anchor/tag prefixes do not hide the port.
+            ('ports:\n  - hostPort: &hp 8080\n', 1),
+            ('ports:\n  - hostPort: !!int 8080\n', 1),
+            # Flow form, also nested in a flow containers list.
+            ('ports: [{containerPort: 8080, hostPort: 8080}]\n', 1),
+            ('containers: [{name: web, ports: [{hostPort: 80}]}]\n', 1),
+            # A quoted "8080" is a string and hostPort: 0 binds
+            # nothing; the pair named only inside a quoted string
+            # or a ConfigMap data: payload stays silent.
+            ('ports:\n  - hostPort: "8080"\n', 0),
+            ('ports:\n  - hostPort: 0\n', 0),
+            ('ports: [{hostPort: 0}]\n', 0),
+            ('ports: [{note: "hostPort: 8080"}]\n', 0),
+            ('data: {ports: [{hostPort: 8080}]}\n', 0),
         ]
         for source, expected in cases:
             with self.subTest(source=source), tempfile.TemporaryDirectory() as directory:
@@ -27160,7 +27203,25 @@ class TestKubernetesProcMount(unittest.TestCase):
           'data:\n  pod.yaml: |\n    securityContext:\n'
           '      procMount: Unmasked\n', 0),
          ('note: "securityContext: procMount: Unmasked"\n', 0),
-         ('other:\n  procMount: Unmasked\n', 0)]
+         ('other:\n  procMount: Unmasked\n', 0),
+         # Anchor/tag prefixes do not hide the scalar.
+         ('securityContext:\n  procMount: &pm Unmasked\n', 1),
+         ('securityContext:\n  procMount: !!str Unmasked\n', 1),
+         # Flow form, also nested in a flow containers list and
+         # behind an anchor on the mapping itself.
+         ('securityContext: {procMount: Unmasked}\n', 1),
+         ("securityContext: {procMount: 'Unmasked'}\n", 1),
+         ('securityContext: {runAsUser: 1000, procMount: Unmasked}\n', 1),
+         ('containers: [{name: web, securityContext: '
+          '{procMount: Unmasked}}]\n', 1),
+         ('securityContext: &sc {procMount: Unmasked}\n', 1),
+         # Safe / quoted-string / wrong-parent flow forms stay silent.
+         ('securityContext: {procMount: Default}\n', 0),
+         ('securityContext: {note: "procMount: Unmasked"}\n', 0),
+         ('other: {procMount: Unmasked}\n', 0),
+         ('containers: [{name: web, note: '
+          '"securityContext: {procMount: Unmasked}"}]\n', 0),
+         ('data: {securityContext: {procMount: Unmasked}}\n', 0)]
         for source, expected in cases:
             with self.subTest(source=source), tempfile.TemporaryDirectory() as directory:
                 path = os.path.join(directory, "pod.yaml")
