@@ -32188,6 +32188,44 @@ def rule_KUB020(ctx):
     return out
 
 
+def rule_KUB025(ctx):
+    """Pod spec hostAliases overrides DNS resolution inside the pod."""
+    out = []
+    in_list = False
+    for number, path, value in _yaml_block_values(ctx):
+        # A ConfigMap data: payload naming the field is text, not a
+        # pod spec; commented-out lines never reach here, and the
+        # pair quoted as a string has a different key path.
+        if "data" in path or "hostAliases" not in path:
+            in_list = False
+            continue
+        if in_list:
+            continue
+        if path[-1] == "hostAliases":
+            # Flow form: hostAliases: [{ip: ..., hostnames: [...]}].
+            # An empty list (hostAliases: []) stays silent.
+            scalar = re.sub(r"^(?:&[\w-]+|!!?\w+)\s+", "",
+                            value.strip())
+            if scalar in ("[]", "[ ]", "null", "~"):
+                continue
+        # Block form reaches here on the first entry under the
+        # hostAliases key; fire once per non-empty list.
+        in_list = True
+        out.append(ctx.hit(
+            "KUB025", "medium",
+            "Kubernetes hostAliases overrides DNS resolution "
+            "inside the pod", number,
+            "hostAliases injects entries into the pod's /etc/hosts, "
+            "silently redirecting traffic meant for an internal "
+            "service, package registry or metadata hostname to an "
+            "arbitrary IP and bypassing cluster DNS and any "
+            "DNS-based controls.",
+            "Remove hostAliases and let cluster DNS resolve "
+            "hostnames, or point the name at the real service "
+            "through a Service instead."))
+    return out
+
+
 def rule_KUB005(ctx):
     """Container runs as root (runAsUser: 0 / runAsNonRoot: false).
 
@@ -33406,6 +33444,7 @@ RULES = [
     ("KUB018", ("yaml",), rule_KUB018),
     ("KUB019", ("yaml",), rule_KUB019),
     ("KUB020", ("yaml",), rule_KUB020),
+    ("KUB025", ("yaml",), rule_KUB025),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs", "go"), rule_XPATH001),
     ("SES001", ("php", "py", "rb", "rs", "js", "go", "cs"), rule_SES001),
     ("GQL001", ("js", "py"), rule_GQL001),
@@ -33477,7 +33516,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF025": "CWE-250", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
-    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
+    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "KUB025": "CWE-350", "TF005": "CWE-200", "KUB005": "CWE-250",
     "TF006": "CWE-200",
     "KUB009": "CWE-522",
     "KUB011": "CWE-200", "KUB010": "CWE-250",

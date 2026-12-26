@@ -194,6 +194,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | KUB018 | CWE-250 | yaml |
 | KUB019 | CWE-250 | yaml |
 | KUB020 | CWE-250 | yaml |
+| KUB025 | CWE-350 | yaml |
 | XPATH001 | CWE-643 | js,py,php,rb,cs,rs,go |
 | SES001 | CWE-384 | php,py,rb,rs,js,go,cs |
 | GQL001 | CWE-943 | js,py |

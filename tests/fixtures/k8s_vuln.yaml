@@ -56,6 +56,13 @@ volumeMounts:
     mountPropagation: Bidirectional
 volumeMounts: [{name: host, mountPath: /host, mountPropagation: Bidirectional}]
 
+# KUB025: hostAliases overrides pod DNS, block and flow form.
+hostAliases:
+  - ip: "203.0.113.10"
+    hostnames:
+      - "internal.example.com"
+hostAliases: [{ip: "203.0.113.11", hostnames: ["registry.example.com"]}]
+
 # KUB011
 ports:
   - containerPort: 8080
