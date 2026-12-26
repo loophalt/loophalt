@@ -30155,6 +30155,77 @@ def rule_DOCK011(ctx):
     return out
 
 
+_DOCK010_SENSITIVE_PORTS = {
+    22: "SSH",
+    2375: "the unauthenticated Docker daemon",
+    3389: "RDP",
+}
+
+
+def rule_DOCK010(ctx):
+    """EXPOSE of a sensitive admin port (2375 Docker daemon, 22 SSH,
+    3389 RDP), including /tcp or /udp suffixes, multi-port lines and
+    port ranges covering one of them. Ordinary app ports, commented-out
+    instructions and the pattern named only in a string (LABEL / echo)
+    stay silent: only an EXPOSE instruction in command position counts.
+    """
+    out = []
+    lines = ctx.lines
+    i = 0
+    while i < len(lines):
+        start = i
+        logical = lines[i]
+        # Join backslash continuations (comment/blank lines inside a
+        # continuation are dropped by Docker, so drop them here too).
+        while logical.rstrip().endswith("\\") and i + 1 < len(lines):
+            i += 1
+            nxt = lines[i].strip()
+            if not nxt or nxt.startswith("#"):
+                continue
+            logical = logical.rstrip()[:-1] + " " + nxt
+        i += 1
+        m = re.match(r"(?i)\s*EXPOSE\s+(.+)$", logical)
+        if not m:
+            continue
+        # A trailing comment names ports; it does not expose them.
+        rest = m.group(1).split("#", 1)[0]
+        seen = set()
+        for token in rest.split():
+            token = token.strip("\"'")
+            pm = re.fullmatch(
+                r"(\d+)(?:-(\d+))?(?:/(?:tcp|udp|sctp))?",
+                token, re.IGNORECASE)
+            if not pm:
+                # Variables ($PORT / ${PORT}) and anything else that
+                # is not a literal port or range cannot be judged.
+                continue
+            lo = int(pm.group(1))
+            hi = int(pm.group(2)) if pm.group(2) else lo
+            if hi < lo:
+                lo, hi = hi, lo
+            for port, service in _DOCK010_SENSITIVE_PORTS.items():
+                if not lo <= port <= hi or port in seen:
+                    continue
+                seen.add(port)
+                out.append(ctx.hit(
+                    "DOCK010", "medium",
+                    "Dockerfile EXPOSEs sensitive admin port %d (%s)"
+                    % (port, service), start + 1,
+                    "EXPOSE is documentation that orchestrators and "
+                    "developers act on: publishing port %d invites %s "
+                    "to be mapped and attacked from outside the "
+                    "container%s." % (
+                        port, service,
+                        " — the Docker daemon API on 2375 is "
+                        "unauthenticated remote root on the host when "
+                        "reachable" if port == 2375 else ""),
+                    "Do not EXPOSE admin ports from an application "
+                    "image; reach SSH/RDP/Docker through a bastion, "
+                    "VPN or orchestrator exec, and expose only the "
+                    "application's own ports."))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # IaC wave (giants study 2026-12-01): the Snyk IaC / Checkmarx KICS /
 # Sonar IaC lesson — misconfiguration scanning is pattern work a
@@ -33359,6 +33430,7 @@ RULES = [
     ("DOCK007", ("docker",), rule_DOCK007),
     ("DOCK008", ("docker",), rule_DOCK008),
     ("DOCK011", ("docker",), rule_DOCK011),
+    ("DOCK010", ("docker",), rule_DOCK010),
     ("XSS007", ("rb",), rule_XSS007),
     ("XSS008", ("cs",), rule_XSS008),
     ("LS001", ("js",), rule_LS001),
@@ -33459,7 +33531,7 @@ RULE_CWE = {
     # baked-in secrets (CWE-798), cleartext fetch (CWE-319).
     "ASSERT001": "CWE-617", "CLEAR001": "CWE-319",
     "DOCK001": "CWE-250", "DOCK002": "CWE-829", "DOCK003": "CWE-798",
-    "DOCK004": "CWE-829", "DOCK005": "CWE-250", "DOCK013": "CWE-200", "DOCK006": "CWE-295", "DOCK007": "CWE-732", "DOCK008": "CWE-295", "DOCK011": "CWE-319",
+    "DOCK004": "CWE-829", "DOCK005": "CWE-250", "DOCK013": "CWE-200", "DOCK006": "CWE-295", "DOCK007": "CWE-732", "DOCK008": "CWE-295", "DOCK011": "CWE-319", "DOCK010": "CWE-200",
     # wave 3: Rails XSS (CWE-79), web-storage tokens (CWE-922),
     # postMessage origin (CWE-707), pprof exposure (CWE-489 family —
     # debug code in production), zip-slip extraction (CWE-22).
@@ -33964,6 +34036,21 @@ _ALL_RULE_META = None
 # SARIF rule cards showed `{name}()` to users (issue #581). Each such rule gets
 # a static catalogue title here; per-finding titles are untouched.
 CATALOGUE_TEXT = {
+    "DOCK010": {
+        "title": "Dockerfile EXPOSEs a sensitive admin port "
+                 "(2375 Docker daemon, 22 SSH, 3389 RDP)",
+        "severity": "medium",
+        "why": "EXPOSE is documentation that orchestrators and "
+               "developers act on: publishing a sensitive admin port "
+               "invites the service to be mapped and attacked from "
+               "outside the container — the Docker daemon API on "
+               "2375 is unauthenticated remote root on the host when "
+               "reachable.",
+        "fix": "Do not EXPOSE admin ports from an application image; "
+               "reach SSH/RDP/Docker through a bastion, VPN or "
+               "orchestrator exec, and expose only the application's "
+               "own ports.",
+    },
     "CMD004": {"title": "Command injection via a PHP shell function"},
     "TF011": {"title": "Terraform: S3 public access block guardrail disabled"},
     "TF017": {"title": "Terraform: ElastiCache encryption disabled"},
