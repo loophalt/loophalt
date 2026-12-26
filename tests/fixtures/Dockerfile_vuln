@@ -31,3 +31,6 @@ ARG DB_PASSWORD
 # DOCK002: the colon is the registry port, not a tag — untagged / :latest
 FROM localhost:5000/python
 FROM registry.example.com:5000/team/python:latest
+# DOCK010 (issue #1071): sensitive admin ports exposed
+EXPOSE 2375 # DOCK010
+EXPOSE 8080 22/tcp 3389 # DOCK010
