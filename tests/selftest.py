@@ -411,7 +411,7 @@ EXPECTED = {
     "php_csrf_vuln.php": {"CSRF002", "SQLI004", "HDR001"},
     "mktemp_vuln.cs": {"PATH003"},
     "Dockerfile_dock008_vuln": {"DOCK008"},
-    ".github/workflows/gha_vuln.yml": {"GHA001", "GHA002"},
+    ".github/workflows/gha_vuln.yml": {"GHA001", "GHA002", "GHA004"},
 }
 
 # Same rules must fire for the alternate extensions as for their .php counterpart.
@@ -500,7 +500,7 @@ PINNED_MATRIX = {
      ("JWT001", "rb"), ("JWT001", "rs"), ("HDR001", "rb"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
-    ("KUB004", "yaml"), ("KUB007", "yaml"), ("KUB006", "yaml"), ("KUB016", "yaml"), ("KUB018", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"), ("KUB019", "yaml"), ("KUB020", "yaml"), ("KUB005", "yaml"), ("KUB009", "yaml"), ("KUB011", "yaml"), ("KUB010", "yaml"), ("KUB012", "yaml"), ("KUB015", "yaml"), ("KUB013", "yaml"), ("KUB014", "yaml"), ("GHA001", "yaml"), ("GHA002", "yaml"), ("KUB017", "yaml"), ("KUB008", "yaml"),
+    ("KUB004", "yaml"), ("KUB007", "yaml"), ("KUB006", "yaml"), ("KUB016", "yaml"), ("KUB018", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"), ("KUB019", "yaml"), ("KUB020", "yaml"), ("KUB005", "yaml"), ("KUB009", "yaml"), ("KUB011", "yaml"), ("KUB010", "yaml"), ("KUB012", "yaml"), ("KUB015", "yaml"), ("KUB013", "yaml"), ("KUB014", "yaml"), ("GHA001", "yaml"), ("GHA002", "yaml"), ("GHA004", "yaml"), ("KUB017", "yaml"), ("KUB008", "yaml"),
     ("LDAP001", "rb"), ("LDAP001", "cs"), ("LDAP001", "rs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LOG001", "cs"), ("LOG001", "rs"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
     ("LOG002", "py"), ("LOG002", "rb"), ("LOG002", "cs"), ("LOG002", "rs"), ("LS001", "js"), ("MASS001", "go"), ("MASS001", "php"), ("MASS001", "py"), ("MASS001", "rb"), ("MASS001", "rs"), ("MASS001", "js"), ("MSG001", "js"), ("MASS001", "cs"), ("WS002", "js"),
@@ -2727,8 +2727,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 183, "SARIF should list all 183 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 183,
+        self.assertEqual(len(rules), 184, "SARIF should list all 184 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 184,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -3068,7 +3068,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 183)
+        self.assertEqual(len(rules), 184)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -3529,7 +3529,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("183 rules total", proc.stdout)
+        self.assertIn("184 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -3870,8 +3870,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 183,
-                         "--rules should list 183 rule IDs")
+        self.assertEqual(len(ids), 184,
+                         "--rules should list 184 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -27186,7 +27186,7 @@ class TestIssue931GithubActions(unittest.TestCase):
                 fh.write(src)
             _code, findings = scan(path)
         return [(f["rule_id"], f["line"]) for f in findings
-                if f["rule_id"] in ("GHA001", "GHA002")]
+                if f["rule_id"] in ("GHA001", "GHA002", "GHA004")]
 
     def test_issue_snippet_fires_both(self):
         src = ("name: ci\n"
@@ -27296,6 +27296,34 @@ class TestIssue931GithubActions(unittest.TestCase):
             [f["rule_id"] for f in findings
              if f["rule_id"] == "GHA002"], ["GHA002"])
 
+    def test_branch_pinned_action_fires_gha004(self):
+        # Issue #1181: a branch ref (@main/@master/any bare branch
+        # name) executes whatever lands on that branch; version
+        # tags, full SHAs, local and Docker actions and commented
+        # lines stay silent.
+        def wf(*uses_lines):
+            return ("on: push\njobs:\n  build:\n"
+                    "    runs-on: ubuntu-latest\n    steps:\n"
+                    + "".join("      - uses: %s\n" % u
+                              for u in uses_lines))
+        self.assertEqual(self._gha(wf("actions/checkout@main")),
+                         [("GHA004", 6)])
+        self.assertEqual(
+            self._gha(wf("some/action@master", "other/action@develop",
+                         "third/action@feature/new-thing")),
+            [("GHA004", 6), ("GHA004", 7), ("GHA004", 8)])
+        self.assertEqual(self._gha(wf(
+            "actions/checkout@v4", "actions/setup-python@v5.1.0",
+            "actions/cache@1c9c8c94cf16435a6db9a31b1a5a1a1a1a1a1a1a",
+            "./.github/actions/local-action", "docker://alpine:3.19")),
+            [])
+        commented = wf("actions/checkout@v4").replace(
+            "- uses:", "# - uses:").replace("@v4", "@main")
+        self.assertEqual(self._gha(commented), [])
+        # The same text outside .github/workflows stays silent.
+        self.assertEqual(
+            self._gha(wf("actions/checkout@main"), rel="pod.yaml"), [])
+
     def test_fixture_lines(self):
         _code, findings = scan(os.path.join(
             FIX, ".github", "workflows", "gha_vuln.yml"))
@@ -27303,7 +27331,7 @@ class TestIssue931GithubActions(unittest.TestCase):
                                "gha_vuln.yml"),
                   encoding="utf-8") as fh:
             lines = fh.readlines()
-        for rule in ("GHA001", "GHA002"):
+        for rule in ("GHA001", "GHA002", "GHA004"):
             hit_lines = {f["line"] for f in findings
                          if f["rule_id"] == rule}
             expected_lines = {
@@ -27313,7 +27341,8 @@ class TestIssue931GithubActions(unittest.TestCase):
             self.assertEqual(hit_lines, expected_lines, rule)
             self.assertEqual(
                 {f["severity"] for f in findings
-                 if f["rule_id"] == rule}, {"high"})
+                 if f["rule_id"] == rule},
+                {"medium" if rule == "GHA004" else "high"})
 
 
 class TestKubernetesSeccomp(unittest.TestCase):

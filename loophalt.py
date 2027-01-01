@@ -32875,6 +32875,59 @@ def rule_GHA002(ctx):
     return out
 
 
+_GHA_PINNED_REF = re.compile(
+    r"^(?:[0-9a-fA-F]{40}"                       # full commit SHA
+    r"|v?\d+(?:\.\d+){0,3}(?:[-+][0-9A-Za-z.-]+)?)$")  # version tag
+
+
+def rule_GHA004(ctx):
+    """Action pinned to a branch (uses: owner/repo@main)."""
+    if not _is_github_workflow(ctx):
+        return []
+    out = []
+    block_indent = None       # inside a block scalar: content, not YAML
+    for i, line in enumerate(ctx.lines, 1):
+        stripped = line.strip()
+        if block_indent is not None:
+            if not stripped or _gha_indent(line) > block_indent:
+                continue
+            block_indent = None
+        if not stripped or stripped.startswith("#"):
+            continue
+        uses = re.match(r"\s*(?:-\s+)?[\"']?uses[\"']?\s*:\s*(.*)$",
+                        line)
+        if uses:
+            value, _q = _yaml_scalar_text(uses.group(1))
+            ref_value = value.strip().strip("\"'").strip()
+            # Local actions, Docker actions and expression-built refs
+            # are not branch pins; a ref with no @ is not valid
+            # Actions syntax for a remote action, so stay silent.
+            if ref_value and "@" in ref_value \
+                    and not ref_value.startswith(
+                        ("./", "../", "/", "docker://")) \
+                    and "${{" not in ref_value:
+                _action, _at, ref = ref_value.rpartition("@")
+                if ref and not _GHA_PINNED_REF.match(ref):
+                    out.append(ctx.hit(
+                        "GHA004", "medium",
+                        "GitHub Action pinned to a branch "
+                        "instead of a tag or SHA", i,
+                        "A branch ref executes whatever code lands "
+                        "on that branch at run time, with the "
+                        "workflow's token and secrets in reach. A "
+                        "compromised or force-pushed upstream branch "
+                        "silently becomes code execution in CI; "
+                        "unlike a tag or SHA, the ref itself never "
+                        "changes, so nothing in review shows the "
+                        "code moved.",
+                        "Pin the action to a release tag or, best, "
+                        "a full commit SHA (uses: owner/repo@<sha>), "
+                        "and let Dependabot bump the pin."))
+            continue
+        block_indent = _gha_block_key(line)
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Wave 3 (competitor study §3 remainder): Brakeman's Rails XSS idiom,
 # Bearer-style browser-storage / postMessage checks, Gosec's pprof
@@ -33713,6 +33766,7 @@ RULES = [
     ("WS001", ("go", "rb"), rule_WS001),
     ("GHA001", ("yaml",), rule_GHA001),
     ("GHA002", ("yaml",), rule_GHA002),
+    ("GHA004", ("yaml",), rule_GHA004),
     ("KUB017", ("yaml",), rule_KUB017),
     ("GQL002", ("py",), rule_GQL002),
     ("KUB008", ("yaml",), rule_KUB008),
@@ -33782,7 +33836,7 @@ RULE_CWE = {
     "KUB014": "CWE-693",
     # GitHub Actions (issue #931): untrusted PR code run with a write
     # token (CWE-829), script injection into run: (CWE-78).
-    "GHA001": "CWE-829", "GHA002": "CWE-78",
+    "GHA001": "CWE-829", "GHA002": "CWE-78", "GHA004": "CWE-829",
     "KUB017": "CWE-693",
     "KUB008": "CWE-200", "TF008": "CWE-311",
     # SQL injection (CWE-89).
