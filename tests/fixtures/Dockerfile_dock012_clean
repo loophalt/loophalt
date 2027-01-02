@@ -1,0 +1,10 @@
+# Fixture: clean Dockerfile for DOCK012 (safe values, comments, strings, ARG).
+FROM python:3.12.1-slim
+ARG FLASK_DEBUG=1
+ENV NODE_ENV=production
+ENV DEBUG=false
+ENV APP_NOTE="ENV DEBUG=true"
+RUN echo "ENV NODE_ENV=development"
+# ENV FLASK_DEBUG=1
+USER app
+CMD ["python", "app.py"]

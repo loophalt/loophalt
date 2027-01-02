@@ -1,0 +1,7 @@
+# Fixture: vulnerable Dockerfile baking debug mode into ENV (issue #1073).
+FROM python:3.12.1-slim
+ENV FLASK_DEBUG=1
+ENV DEBUG=true
+ENV NODE_ENV=development
+USER app
+CMD ["python", "app.py"]
