@@ -5,6 +5,8 @@
 name: ci
 on: pull_request
 # on: pull_request_target
+# permissions: write-all
+permissions: {}
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -18,3 +20,4 @@ jobs:
           TITLE: ${{ github.event.issue.title }}
           BRANCH: ${{ github.head_ref }}
         run: echo "$TITLE $BRANCH"
+      - run: echo "permissions: write-all"

@@ -1,0 +1,1 @@
+- **GHA003 — GitHub Actions `permissions: write-all` (fixes #1180)** — a workflow- or job-level `permissions: write-all` now fires GHA003 (high, CWE-732); scoped permissions (`contents: read`, `permissions: {}`), a mention inside a `run:` script and commented-out lines stay silent. The GHA fixture pair and selftest cover both.
