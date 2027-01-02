@@ -141,3 +141,19 @@ securityContext: {readOnlyRootFilesystem: true}
 securityContext:
   readOnlyRootFilesystem: "false"
 note: "securityContext: {readOnlyRootFilesystem: false}"
+
+# KUB028: restricted source ranges, an empty list, the pair quoted
+# as a string, and a ConfigMap data payload stay silent.
+spec:
+  type: LoadBalancer
+  loadBalancerSourceRanges:
+    - 203.0.113.0/24
+    - 2001:db8::/32
+spec:
+  loadBalancerSourceRanges: []
+note: "loadBalancerSourceRanges: [0.0.0.0/0]"
+data:
+  svc.yaml: |
+    spec:
+      loadBalancerSourceRanges:
+        - 0.0.0.0/0
