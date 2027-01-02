@@ -141,3 +141,16 @@ securityContext: {readOnlyRootFilesystem: true}
 securityContext:
   readOnlyRootFilesystem: "false"
 note: "securityContext: {readOnlyRootFilesystem: false}"
+
+# KUB030: a non-empty maskedPaths list (block and flow), the pair
+# quoted as a string, and a ConfigMap data payload stay silent.
+securityContext:
+  maskedPaths:
+    - /proc/kcore
+    - /proc/keys
+securityContext: {maskedPaths: [/proc/kcore, /proc/sysrq-trigger]}
+note: "securityContext: {maskedPaths: []}"
+data:
+  pod.yaml: |
+    securityContext:
+      maskedPaths: []
