@@ -28,3 +28,7 @@ ENV API_KEY=
 # DOCK002: a registry port does not hide a pinned tag or digest
 FROM localhost:5000/python:3.12.1
 FROM localhost:5000/python:latest@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+EXPOSE 80 443 8000 8080/tcp
+# EXPOSE 2375
+LABEL note="EXPOSE 2375"
+RUN echo "EXPOSE 22"
