@@ -86,3 +86,11 @@ securityContext: {seccompProfile: {type: Unconfined}}
 securityContext: {readOnlyRootFilesystem: false}
 securityContext:
   readOnlyRootFilesystem: False
+
+# KUB032 (issue #1287): admission webhook failurePolicy Ignore,
+# block, flow and nested-flow forms.
+webhooks:
+- name: validate.example.com
+  failurePolicy: Ignore
+webhooks: [{name: mutate.example.com, failurePolicy: Ignore}]
+spec: {webhooks: [{failurePolicy: "Ignore"}]}
