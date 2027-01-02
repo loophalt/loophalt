@@ -1,0 +1,1 @@
+- Scan plain `.hcl` files as Terraform — Packer templates (`.pkr.hcl`), Nomad jobs, Vault policies and Terragrunt configs use the same HCL syntax as `.tf` but were skipped entirely, so hardcoded secrets and insecure settings in them were invisible.
