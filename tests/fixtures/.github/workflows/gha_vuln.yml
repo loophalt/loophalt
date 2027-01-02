@@ -14,3 +14,5 @@ jobs:
       - name: branch name in a block script
         run: |
           echo "${{ github.head_ref }}" # GHA002
+      - uses: actions/checkout@main # GHA004
+      - uses: actions/setup-node@master # GHA004
