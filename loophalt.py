@@ -32465,6 +32465,137 @@ def rule_KUB020(ctx):
     return out
 
 
+def rule_KUB033(ctx):
+    """Kubernetes toleration operator: Exists with no key tolerates
+    every taint."""
+    out = []
+    seen = set()
+
+    # Collect line numbers first and emit the hits in this
+    # function's own body below: the --explain metadata reader
+    # does not descend into nested functions, so a ctx.hit()
+    # inside add() would leave KUB033 with no metadata.
+    def add(number):
+        seen.add(number)
+
+    def blanket(segment):
+        # One flow mapping {operator: Exists, ...}: fires only when
+        # operator is Exists and key is absent or empty.
+        if not re.search(
+                r"(?:^|[,{]\s*)[\"']?operator[\"']?\s*:\s*"
+                r"[\"']?Exists[\"']?\s*(?=[,}])", segment):
+            return False
+        key = re.search(
+            r"(?:^|[,{]\s*)[\"']?key[\"']?\s*:\s*([^,}]+)", segment)
+        return key is None or key.group(1).strip(
+            " \"'") in ("", "~", "null", "Null", "NULL")
+
+    # Flow forms: tolerations: [{operator: Exists}], possibly nested
+    # (spec: {tolerations: [{operator: Exists}]}). Quoted strings
+    # naming the pair are blanked first, so a string merely quoting
+    # the setting stays silent; a quoted scalar ("Exists") counts.
+    for number, path, value in _yaml_block_values(ctx):
+        if any(key in ("data", "stringData", "binaryData")
+               for key in path):
+            continue
+        if "{" not in value:
+            continue
+        if not (path and path[-1] == "tolerations") \
+                and "tolerations" not in value:
+            continue
+        flow = re.sub(
+            r"\"(?:\\.|[^\"\\])*\"|'[^']*'",
+            lambda m: m.group(0)
+            if not any(c in m.group(0)[1:-1] for c in ": {}[],")
+            else "''", value)
+        if path and path[-1] == "tolerations":
+            text = flow
+        else:
+            match = re.search(r"\btolerations\s*:\s*\[", flow)
+            if match is None:
+                continue
+            text = flow[match.end():]
+        if any(blanket(segment)
+               for segment in re.findall(r"\{[^{}]*\}", text)):
+            add(number)
+
+    # Block form: tolerations: followed by - key: value items. Item
+    # boundaries come from the sequence dashes, so a scoped item
+    # after a blanket one (or vice versa) is judged on its own
+    # fields. A ConfigMap data:/stringData:/binaryData: payload is
+    # text, not a pod spec; commented-out lines never reach here.
+    data_indent = None
+    tol_indent = None
+    item = None
+
+    def flush():
+        if item is not None and item.get("operator") == "Exists" \
+                and item.get("key", "") in (
+                        "", "~", "null", "Null", "NULL"):
+            add(item["line"])
+
+    for number, line in _iac_lines(ctx):
+        indent = len(line) - len(line.lstrip())
+        if data_indent is not None:
+            if indent > data_indent:
+                continue
+            data_indent = None
+        data = re.match(
+            r"(\s*)(?:-\s+)?(?:data|stringData|binaryData):\s*$",
+            line)
+        if data:
+            flush()
+            item = None
+            tol_indent = None
+            data_indent = len(data.group(1))
+            continue
+        if tol_indent is not None and indent <= tol_indent \
+                and not line.lstrip().startswith("-"):
+            flush()
+            item = None
+            tol_indent = None
+        if tol_indent is not None:
+            dash = re.match(r"\s*-\s*(.*)$", line)
+            if dash and indent >= tol_indent:
+                flush()
+                item = {"line": number}
+                rest = dash.group(1).strip()
+                if rest.startswith("{"):
+                    if blanket(rest):
+                        add(number)
+                    item = None
+                    continue
+                line = rest
+            if item is not None:
+                pair = re.match(
+                    r"(key|operator):\s*(.*?)\s*(?:#.*)?$", line.strip())
+                if pair:
+                    item[pair.group(1)] = pair.group(2).strip("\"'")
+            continue
+        start = re.match(
+            r"(\s*)(?:-\s+)?tolerations:\s*(?:#.*)?$", line)
+        if start:
+            tol_indent = len(start.group(1))
+    flush()
+    for number in sorted(seen):
+        out.append(ctx.hit(
+            "KUB033", "medium",
+            "Kubernetes toleration operator: Exists with no key "
+            "tolerates every taint",
+            number,
+            "A toleration with operator: Exists and no key matches "
+            "all taint keys, values and effects, so the pod can "
+            "schedule onto any node -- including control-plane "
+            "nodes and nodes tainted to reserve them for sensitive "
+            "or isolated workloads. The taints operators rely on "
+            "to keep ordinary workloads off those nodes are "
+            "silently defeated.",
+            "Scope the toleration to the taint it is meant for: "
+            "set key (and effect) to the specific taint, e.g. "
+            "key: dedicated, operator: Exists, effect: NoSchedule."))
+    return out
+
+
 def rule_KUB005(ctx):
     """Container runs as root (runAsUser: 0 / runAsNonRoot: false).
 
@@ -33715,6 +33846,7 @@ RULES = [
     ("KUB018", ("yaml",), rule_KUB018),
     ("KUB019", ("yaml",), rule_KUB019),
     ("KUB020", ("yaml",), rule_KUB020),
+    ("KUB033", ("yaml",), rule_KUB033),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs", "go"), rule_XPATH001),
     ("SES001", ("php", "py", "rb", "rs", "js", "go", "cs"), rule_SES001),
     ("GQL001", ("js", "py"), rule_GQL001),
@@ -33786,7 +33918,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF025": "CWE-250", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
-    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
+    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "KUB033": "CWE-284", "TF005": "CWE-200", "KUB005": "CWE-250",
     "TF006": "CWE-200",
     "KUB009": "CWE-522",
     "KUB011": "CWE-200", "KUB010": "CWE-250",

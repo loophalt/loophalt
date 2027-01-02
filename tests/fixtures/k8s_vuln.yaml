@@ -86,3 +86,11 @@ securityContext: {seccompProfile: {type: Unconfined}}
 securityContext: {readOnlyRootFilesystem: false}
 securityContext:
   readOnlyRootFilesystem: False
+
+# KUB033 (issue #1293): blanket toleration operator Exists with no
+# key, block, flow and nested-flow forms.
+tolerations:
+  - operator: Exists
+    effect: NoSchedule
+tolerations: [{operator: Exists}]
+spec: {tolerations: [{operator: "Exists"}]}

@@ -141,3 +141,16 @@ securityContext: {readOnlyRootFilesystem: true}
 securityContext:
   readOnlyRootFilesystem: "false"
 note: "securityContext: {readOnlyRootFilesystem: false}"
+
+# KUB033: scoped tolerations (key set, block and flow), the pair
+# quoted as a string, and a ConfigMap data payload stay silent.
+tolerations:
+  - key: dedicated
+    operator: Exists
+    effect: NoSchedule
+tolerations: [{key: dedicated, operator: Exists}]
+note: "tolerations: [{operator: Exists}]"
+data:
+  pod.yaml: |
+    tolerations:
+      - operator: Exists
