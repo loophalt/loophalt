@@ -8606,6 +8606,42 @@ class TestFixtures(unittest.TestCase):
             self.assertEqual(data["summary"]["files_scanned"], 1,
                              "the .astro file should count as scanned")
 
+    def test_hcl_files_are_scanned_as_terraform(self):
+        """A plain .hcl file was never scanned.
+
+        .tf and .tfvars scan as Terraform, but plain HCL — Packer
+        templates (.pkr.hcl), Nomad jobs, Vault policies, Terragrunt
+        configs — had no LANG_BY_EXT entry, so it was skipped
+        entirely while the same code in a .tf file fired SEC002 and
+        TF005. A clean file must still count as scanned with no
+        findings.
+        """
+        body = ('resource "aws_db_instance" "x" {\n'
+                '  password = "Sup3rSecretPassw0rd!"\n'
+                '  publicly_accessible = true\n'
+                '}\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("main.hcl", "image.pkr.hcl"):
+                vuln = os.path.join(tmp, name)
+                with open(vuln, "w") as fh:
+                    fh.write(body)
+                _code, data = scan_json(vuln)
+                rules = [f["rule_id"] for f in data["findings"]]
+                self.assertIn("SEC002", rules,
+                              name + " was not scanned as Terraform")
+                self.assertIn("TF005", rules,
+                              name + " was not scanned as Terraform")
+                self.assertEqual(data["summary"]["files_scanned"], 1)
+
+            clean = os.path.join(tmp, "clean.hcl")
+            with open(clean, "w") as fh:
+                fh.write('variable "region" {\n  default = "us-east-1"\n}\n')
+            _code, data = scan_json(clean)
+            self.assertEqual(data["findings"], [],
+                             "a clean .hcl file should report nothing")
+            self.assertEqual(data["summary"]["files_scanned"], 1,
+                             "the .hcl file should count as scanned")
+
     def test_leaves_non_source_files_alone(self):
         """Issue #226: sniffing a shebang must not drag in files that
         are not source — a README, a Makefile and a shell script stay
