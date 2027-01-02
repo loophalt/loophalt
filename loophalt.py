@@ -32468,6 +32468,106 @@ def rule_KUB020(ctx):
     return out
 
 
+def rule_KUB037(ctx):
+    """Kubernetes Ingress nginx snippet annotations inject raw config.
+
+    The ingress-nginx ``configuration-snippet``, ``server-snippet``
+    and ``location-snippet`` annotations splice raw nginx
+    configuration into the generated server config. Block form
+    (inline value or a ``|`` / ``>`` text block, quoted key or not)
+    and flow form (``annotations: {nginx.ingress.kubernetes.io/
+    server-snippet: "..."}``, also nested under a flow
+    ``metadata:``) alike. An empty snippet value, a commented-out
+    annotation, the annotation named only inside a quoted string,
+    and a ConfigMap data:/stringData:/binaryData: payload are text,
+    not an Ingress annotation, and stay silent.
+    """
+    out = []
+    snippet_keys = {
+        "nginx.ingress.kubernetes.io/configuration-snippet",
+        "nginx.ingress.kubernetes.io/server-snippet",
+        "nginx.ingress.kubernetes.io/location-snippet",
+    }
+    key_alt = "|".join(re.escape(k) for k in sorted(snippet_keys))
+    flow_pair = (r"(?:^|[,{]\s*)[\"']?(?:" + key_alt + r")[\"']?\s*:\s*"
+                 r"(?:(?:&[\w-]+|!!?\w+)\s+)*"
+                 r"(\"(?:\\.|[^\"\\])*\"|'[^']*'|[^,}]+)")
+    parents = []
+    text_indent = None
+    quote = None
+    for number, line in _iac_lines(ctx, include_comments=True):
+        if quote is not None:
+            _, quote = _yaml_scalar_text(line, quote)
+            continue
+        indent = len(line) - len(line.lstrip())
+        if text_indent is not None:
+            if indent > text_indent:
+                continue
+            text_indent = None
+        if line.lstrip().startswith("#"):
+            continue
+        match = re.match(
+            r"\s*(?:-\s+)?[\"']?(?P<key>[\w./-]+)[\"']?:\s*"
+            r"(?P<value>.*)$", line)
+        item = re.match(r"\s*-\s+(.+)$", line) if match is None else None
+        while parents and (indent < parents[-1][0] or
+                           (indent == parents[-1][0] and item is None)):
+            parents.pop()
+        if not match:
+            if item:
+                _, quote = _yaml_scalar_text(item.group(1))
+            else:
+                parents.clear()
+            continue
+        key = match.group("key")
+        value, quote = _yaml_scalar_text(match.group("value"))
+        if quote is not None:
+            continue
+        path = tuple(k for _, k in parents) + (key,)
+        scalar = re.sub(r"^(?:(?:&[\w-]+|!!?\w+)\s+)+", "", value)
+        if re.fullmatch(r"[|>][1-9+-]*", scalar):
+            text_indent = match.start("key")
+            scalar = "|"  # a text block is a non-empty snippet body
+        fire = False
+        if not any(k in ("data", "stringData", "binaryData")
+                   for k in path):
+            if key in snippet_keys and len(path) >= 2 \
+                    and path[-2] == "annotations":
+                fire = scalar.strip("\"'") not in ("", "null", "~")
+            elif "{" in scalar and "snippet" in scalar:
+                # Flow form: the snippet key must sit inside an
+                # annotations mapping, as a flow-mapping key.
+                if key == "annotations":
+                    flow = scalar
+                else:
+                    nested = re.search(
+                        r"[\"']?annotations[\"']?\s*:\s*\{(.*)$",
+                        scalar)
+                    flow = nested.group(1) if nested else ""
+                found = re.search(flow_pair, flow)
+                fire = bool(found) and \
+                    found.group(1).strip("\"'").strip() not in \
+                    ("", "null", "~")
+        if fire:
+            out.append(ctx.hit(
+                "KUB037", "high",
+                "Kubernetes Ingress nginx snippet annotation injects "
+                "raw nginx config",
+                number,
+                "The ingress-nginx configuration/server/location "
+                "snippet annotations splice raw nginx configuration "
+                "into the generated server config — anyone who can "
+                "create an Ingress can read controller secrets, "
+                "proxy to internal services, or weaken TLS/auth "
+                "for other tenants (the CVE-2021-25742 class).",
+                "Remove the snippet annotation and use a supported "
+                "Ingress feature instead; keep ingress-nginx "
+                "--allow-snippet-annotations=false."))
+        if not value:
+            parents.append((match.start("key"), key))
+    return out
+
+
 def rule_KUB005(ctx):
     """Container runs as root (runAsUser: 0 / runAsNonRoot: false).
 
@@ -33718,6 +33818,7 @@ RULES = [
     ("KUB018", ("yaml",), rule_KUB018),
     ("KUB019", ("yaml",), rule_KUB019),
     ("KUB020", ("yaml",), rule_KUB020),
+    ("KUB037", ("yaml",), rule_KUB037),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs", "go"), rule_XPATH001),
     ("SES001", ("php", "py", "rb", "rs", "js", "go", "cs"), rule_SES001),
     ("GQL001", ("js", "py"), rule_GQL001),
@@ -33789,7 +33890,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF025": "CWE-250", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
-    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
+    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "KUB037": "CWE-94", "TF005": "CWE-200", "KUB005": "CWE-250",
     "TF006": "CWE-200",
     "KUB009": "CWE-522",
     "KUB011": "CWE-200", "KUB010": "CWE-250",
