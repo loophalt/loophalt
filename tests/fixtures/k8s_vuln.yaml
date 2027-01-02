@@ -86,3 +86,9 @@ securityContext: {seccompProfile: {type: Unconfined}}
 securityContext: {readOnlyRootFilesystem: false}
 securityContext:
   readOnlyRootFilesystem: False
+
+# KUB035 (issue #1305): reserved system PriorityClass, block,
+# flow and nested-flow forms.
+priorityClassName: system-node-critical
+spec: {priorityClassName: system-cluster-critical}
+template: {spec: {priorityClassName: "system-node-critical"}}

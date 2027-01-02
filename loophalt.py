@@ -32465,6 +32465,64 @@ def rule_KUB020(ctx):
     return out
 
 
+def rule_KUB035(ctx):
+    """Kubernetes priorityClassName claims a reserved system
+    PriorityClass (system-node-critical / system-cluster-critical),
+    letting the pod preempt almost any other pod."""
+    out = []
+    system_classes = ("system-node-critical",
+                      "system-cluster-critical")
+    for number, path, value in _yaml_block_values(ctx):
+        # A ConfigMap data:/stringData:/binaryData: payload naming
+        # the setting is text, not a pod spec; commented-out lines
+        # never reach here.
+        if any(key in ("data", "stringData", "binaryData")
+               for key in path):
+            continue
+        fire = False
+        if path and path[-1] == "priorityClassName":
+            scalar = re.sub(r"^(?:(?:&[\w-]+|!!?\w+)\s+)+", "",
+                            value.strip())
+            fire = scalar.strip("\"'").rstrip(",") in system_classes
+        elif "{" in value and "priorityClassName" in value:
+            # Flow form: spec: {priorityClassName:
+            # system-node-critical}, also nested. Quoted strings
+            # naming the pair are blanked first, so a string merely
+            # quoting the setting stays silent; a quoted class name
+            # ("system-node-critical") still counts.
+            flow = re.sub(
+                r"\"(?:\\.|[^\"\\])*\"|'[^']*'",
+                lambda m: m.group(0)
+                if not any(c in m.group(0)[1:-1] for c in ": {}[],")
+                else "''", value)
+            match = re.search(
+                r"(?:^|[,{]\s*)[\"']?priorityClassName[\"']?\s*:\s*"
+                r"(?:(?:&[\w-]+|!!?\w+)\s+)*([^,}]+)",
+                flow)
+            if match:
+                fire = match.group(1).strip().strip(
+                    "\"'") in system_classes
+        if fire:
+            out.append(ctx.hit(
+                "KUB035", "medium",
+                "Kubernetes priorityClassName claims a reserved "
+                "system PriorityClass and can preempt other pods",
+                number,
+                "system-node-critical and system-cluster-critical "
+                "are built-in PriorityClasses reserved for system "
+                "components, with values near the maximum a pod "
+                "can hold. A workload claiming one can preempt "
+                "(evict) almost any other pod on a node to get "
+                "placed -- including genuinely critical system "
+                "and tenant workloads -- so misuse is a "
+                "denial-of-service against everything else "
+                "scheduled there.",
+                "Use a custom PriorityClass with a bounded value "
+                "for elevated priority; leave the system-* "
+                "classes to system components."))
+    return out
+
+
 def rule_KUB005(ctx):
     """Container runs as root (runAsUser: 0 / runAsNonRoot: false).
 
@@ -33715,6 +33773,7 @@ RULES = [
     ("KUB018", ("yaml",), rule_KUB018),
     ("KUB019", ("yaml",), rule_KUB019),
     ("KUB020", ("yaml",), rule_KUB020),
+    ("KUB035", ("yaml",), rule_KUB035),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs", "go"), rule_XPATH001),
     ("SES001", ("php", "py", "rb", "rs", "js", "go", "cs"), rule_SES001),
     ("GQL001", ("js", "py"), rule_GQL001),
@@ -33786,7 +33845,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF025": "CWE-250", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
-    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
+    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "KUB035": "CWE-400", "TF005": "CWE-200", "KUB005": "CWE-250",
     "TF006": "CWE-200",
     "KUB009": "CWE-522",
     "KUB011": "CWE-200", "KUB010": "CWE-250",
