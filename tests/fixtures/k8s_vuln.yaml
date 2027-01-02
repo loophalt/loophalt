@@ -86,3 +86,13 @@ securityContext: {seccompProfile: {type: Unconfined}}
 securityContext: {readOnlyRootFilesystem: false}
 securityContext:
   readOnlyRootFilesystem: False
+
+# KUB036 (issue #1315): secret volume defaultMode with group/other
+# bits, block, flow and nested-flow forms.
+volumes:
+  - name: creds
+    secret:
+      secretName: creds
+      defaultMode: 511
+secret: {secretName: creds, defaultMode: 420}
+template: {spec: {volumes: [{name: creds, secret: {secretName: creds, defaultMode: "0o777"}}]}}

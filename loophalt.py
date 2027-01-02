@@ -32465,6 +32465,90 @@ def rule_KUB020(ctx):
     return out
 
 
+def rule_KUB036(ctx):
+    """Kubernetes secret volume defaultMode grants group/other access.
+
+    Block form (``secret:`` / ``defaultMode: 511``) and flow form
+    (``secret: {secretName: creds, defaultMode: 420}``, also nested
+    inside a flow ``volumes:`` list) alike, mirroring KUB020. The
+    mode is a decimal permission bitmask (511 = 0777, 420 = 0644);
+    an octal spelling (``0o600`` / ``0600``) is decoded as octal.
+    Any group/other bit fires; owner-only modes (256 = 0400,
+    384 = 0600) and configMap volumes stay silent. Quoted strings
+    naming the pair are blanked first, so a string merely quoting
+    the setting cannot fire; a quoted mode still counts. A
+    ConfigMap data:/stringData:/binaryData: payload is text, not
+    a pod spec.
+    """
+    out = []
+
+    def grants_group_or_other(token):
+        token = token.strip().strip("\"'").rstrip(",")
+        try:
+            if token.lower().startswith("0o"):
+                mode = int(token, 8)
+            elif len(token) > 1 and token[0] == "0" and \
+                    all(c in "01234567" for c in token):
+                mode = int(token, 8)
+            else:
+                mode = int(token, 10)
+        except ValueError:
+            return False
+        return bool(mode & 0o077)
+
+    pair = (r"(?:^|[,{]\s*)[\"']?defaultMode[\"']?\s*:\s*"
+            r"(?:(?:&[\w-]+|!!?\w+)\s+)*"
+            r"[\"']?(0[oO][0-7]+|[0-9]+)[\"']?\s*(?=[,}]|$)")
+    for number, path, value in _yaml_block_values(ctx):
+        if any(key in ("data", "stringData", "binaryData")
+               for key in path):
+            continue
+        fire = False
+        if path and path[-1] == "defaultMode":
+            # Block form: only a secret volume's mode counts; a
+            # configMap volume holding non-secret config is fine.
+            scalar = re.sub(r"^(?:(?:&[\w-]+|!!?\w+)\s+)+", "",
+                            value.strip())
+            fire = (len(path) >= 2 and path[-2] == "secret"
+                    and grants_group_or_other(scalar))
+        elif "{" in value and "defaultMode" in value:
+            flow = re.sub(
+                r"\"(?:\\.|[^\"\\])*\"|'[^']*'",
+                lambda m: m.group(0)
+                if not any(c in m.group(0)[1:-1] for c in ": ")
+                else "''", value)
+            if path and path[-1] == "secret":
+                match = re.search(pair, flow)
+                fire = bool(match) and grants_group_or_other(
+                    match.group(1))
+            else:
+                # Nested flow: volumes: [{secret: {secretName:
+                # creds, defaultMode: 511}}] — the pair must sit
+                # inside the secret mapping, not merely somewhere
+                # else on the line.
+                match = re.search(
+                    r"[\"']?secret[\"']?\s*:\s*"
+                    r"(?:(?:&[\w-]+|!!?\w+)\s+)?"
+                    r"\{[^{}]*?" + pair, flow)
+                fire = bool(match) and grants_group_or_other(
+                    match.group(1))
+        if fire:
+            out.append(ctx.hit(
+                "KUB036", "high",
+                "Kubernetes secret volume defaultMode grants "
+                "group/other access to secret files",
+                number,
+                "defaultMode is the permission bitmask for files "
+                "mounted from a secret volume (511 = 0777, "
+                "420 = 0644). Group/other bits let any process or "
+                "sidecar sharing the mount namespace read (or "
+                "overwrite) credentials that only the workload "
+                "user needs.",
+                "Set defaultMode to an owner-only mode such as "
+                "256 (0400) or 384 (0600) on secret volumes."))
+    return out
+
+
 def rule_KUB005(ctx):
     """Container runs as root (runAsUser: 0 / runAsNonRoot: false).
 
@@ -33715,6 +33799,7 @@ RULES = [
     ("KUB018", ("yaml",), rule_KUB018),
     ("KUB019", ("yaml",), rule_KUB019),
     ("KUB020", ("yaml",), rule_KUB020),
+    ("KUB036", ("yaml",), rule_KUB036),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs", "go"), rule_XPATH001),
     ("SES001", ("php", "py", "rb", "rs", "js", "go", "cs"), rule_SES001),
     ("GQL001", ("js", "py"), rule_GQL001),
@@ -33786,7 +33871,7 @@ RULE_CWE = {
     "TF001": "CWE-732", "TF002": "CWE-200", "TF003": "CWE-311",
     "TF004": "CWE-284", "TF007": "CWE-306", "TF012": "CWE-200", "TF011": "CWE-284", "TF016": "CWE-311", "KUB001": "CWE-250", "KUB002": "CWE-250", "TF020": "CWE-200", "TF021": "CWE-319", "TF022": "CWE-200", "TF024": "CWE-200", "TF025": "CWE-250", "TF010": "CWE-320", "TF009": "CWE-918", "TF013": "CWE-778", "TF014": "CWE-200", "TF019": "CWE-732", "TF017": "CWE-311", "TF018": "CWE-200", "TF015": "CWE-284", "TF023": "CWE-311",
     "KUB003": "CWE-200", "KUB004": "CWE-829", "KUB007": "CWE-693", "KUB006": "CWE-250",
-    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "TF005": "CWE-200", "KUB005": "CWE-250",
+    "KUB016": "CWE-250", "KUB018": "CWE-250", "KUB019": "CWE-250", "KUB020": "CWE-250", "KUB036": "CWE-732", "TF005": "CWE-200", "KUB005": "CWE-250",
     "TF006": "CWE-200",
     "KUB009": "CWE-522",
     "KUB011": "CWE-200", "KUB010": "CWE-250",
