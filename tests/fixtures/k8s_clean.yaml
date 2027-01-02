@@ -141,3 +141,26 @@ securityContext: {readOnlyRootFilesystem: true}
 securityContext:
   readOnlyRootFilesystem: "false"
 note: "securityContext: {readOnlyRootFilesystem: false}"
+
+# KUB029: restricted ipBlock CIDRs, the pair quoted as a string, a
+# bare cidr with no ipBlock parent, and a ConfigMap data payload
+# stay silent.
+spec:
+  podSelector: {}
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 10.0.0.0/8
+            except:
+              - 10.1.0.0/16
+  egress:
+    - to:
+        - ipBlock: {cidr: "2001:db8::/32"}
+note: "ipBlock: {cidr: 0.0.0.0/0}"
+cidr: 0.0.0.0/0
+data:
+  policy.yaml: |
+    ingress:
+      - from:
+          - ipBlock:
+              cidr: 0.0.0.0/0
