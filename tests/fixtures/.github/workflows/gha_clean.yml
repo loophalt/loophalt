@@ -1,4 +1,5 @@
-# Clean GitHub Actions fixture (issue #931) — no GHA rule may fire:
+# Clean GitHub Actions fixture (issues #931, #1181) — no GHA rule
+# may fire:
 # a plain pull_request trigger may check out the PR head, and
 # untrusted values reach the shell through env:, not ${{ }} in run:.
 # The commented-out forms below must stay silent too.
@@ -18,3 +19,8 @@ jobs:
           TITLE: ${{ github.event.issue.title }}
           BRANCH: ${{ github.head_ref }}
         run: echo "$TITLE $BRANCH"
+      # - uses: actions/checkout@main
+      - uses: actions/setup-python@v5.1.0
+      - uses: actions/cache@1c9c8c94cf16435a6db9a31b1a5a1a1a1a1a1a1a
+      - uses: ./.github/actions/local-action
+      - uses: docker://alpine:3.19
