@@ -86,3 +86,9 @@ securityContext: {seccompProfile: {type: Unconfined}}
 securityContext: {readOnlyRootFilesystem: false}
 securityContext:
   readOnlyRootFilesystem: False
+
+# KUB034 (issue #1299): nodeName bypasses the scheduler, block,
+# flow and nested-flow forms.
+nodeName: control-plane-1
+spec: {nodeName: node-2}
+template: {spec: {nodeName: "node-3"}}
