@@ -86,3 +86,12 @@ securityContext: {seccompProfile: {type: Unconfined}}
 securityContext: {readOnlyRootFilesystem: false}
 securityContext:
   readOnlyRootFilesystem: False
+
+# KUB037 (issue #1322): nginx snippet annotations, block text-block,
+# inline and flow forms.
+metadata:
+  annotations:
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      more_set_headers "X-Debug: on";
+    nginx.ingress.kubernetes.io/server-snippet: "location /internal { proxy_pass http://10.0.0.1; }"
+annotations: {nginx.ingress.kubernetes.io/location-snippet: "more_set_headers 'X: y';"}

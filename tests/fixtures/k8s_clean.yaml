@@ -141,3 +141,17 @@ securityContext: {readOnlyRootFilesystem: true}
 securityContext:
   readOnlyRootFilesystem: "false"
 note: "securityContext: {readOnlyRootFilesystem: false}"
+
+# KUB037: empty snippet, ordinary annotation, the annotation named
+# only in a string, and a ConfigMap data payload stay silent.
+metadata:
+  annotations:
+    nginx.ingress.kubernetes.io/configuration-snippet: ""
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+note: "nginx.ingress.kubernetes.io/configuration-snippet: more_set_headers"
+data:
+  ingress.yaml: |
+    metadata:
+      annotations:
+        nginx.ingress.kubernetes.io/server-snippet: |
+          location /x { return 200; }
