@@ -391,6 +391,9 @@ LANG_BY_EXT = {
     ".rs": "rs",                        # Rust (issue #43)
     ".tf": "tf", ".tfvars": "tf",         # Terraform; .tfvars variable
     # files routinely hold the secrets themselves
+    ".hcl": "tf",                         # plain HCL: Packer templates
+    # (.pkr.hcl), Nomad jobs, Vault policies, Terragrunt configs —
+    # the same syntax as .tf, and the same secrets live there
     ".yaml": "yaml", ".yml": "yaml",    # Kubernetes manifests live here
     ".dockerfile": "docker",             # prod.dockerfile, the suffix
     # form of the Dockerfile.<env> naming detect_lang already handles
